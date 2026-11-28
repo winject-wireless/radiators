@@ -75,7 +75,24 @@ class CenteredYagiLoopTests(unittest.TestCase):
         self.assertEqual(boom["stop"][0], 408)
         self.assertEqual(director["start"][0], 336)
         self.assertEqual(reflector["start"][0], 396)
-        self.assertEqual(self.config["mesh"]["uniform_step_mm"], 1.6)
+
+    def test_feed_is_meshed_by_a_grid_that_places_lines_at_the_port(self):
+        # The port spans the 4 mm air gap exactly, so the grid must have lines
+        # at z = +-2. Feature mode adds lines at the geometry and at the ports;
+        # a uniform grid is a plain linspace over the domain and adds none, so
+        # on the former 1.6 mm uniform grid this port fell between lines and
+        # openEMS silently found no cells to excite (energy stayed at zero and
+        # the run reported "Unused primitive ... port_excite_1").
+        mesh = self.config["mesh"]
+        self.assertEqual(mesh.get("grid_mode"), "feature")
+        self.assertIsNone(mesh.get("uniform_step_mm"))
+        port = self.config["ports"][0]
+        covering = [r for r in mesh["refinements"]
+                    if all(r["start"][i] <= min(port["start"][i], port["stop"][i])
+                           and max(port["start"][i], port["stop"][i]) <= r["stop"][i]
+                           for i in range(3))]
+        self.assertTrue(covering, "a refinement must cover the feed")
+        self.assertLessEqual(min(r["resolution_mm"] for r in covering), 1)
 
 
 if __name__ == "__main__":

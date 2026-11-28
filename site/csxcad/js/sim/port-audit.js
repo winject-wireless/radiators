@@ -6,6 +6,10 @@ const C0 = 299792458;
 // A lumped port is a point feed. Past this fraction of a wavelength its voltage
 // path and its mid-plane current loop stop being one consistent terminal pair.
 export const MAX_PORT_LENGTH_WAVELENGTHS = 0.05;
+// A port coordinate this close to a grid line counts as on it: openEMS compares
+// the box against the grid in absolute coordinates, and configs are written in
+// round millimetres, so the slack only has to absorb float formatting.
+const GRID_TOLERANCE_MM = 1e-6;
 export const LOSSLESS_EFFICIENCY_MIN = 0.95;
 
 export const nearestLine = (lines, value) => {
@@ -68,6 +72,16 @@ export function conductorAt(previews, point, { unchecked } = {}) {
 
 // (record, messages) for one port, each message {level, message} with level
 // "error" (the result is meaningless), "warning" or "note".
+// The grid lines either side of `value`, or null where it is off the grid: a
+// port can be audited before the domain is checked, so `value` may lie outside
+// this axis entirely, and naming a line on the wrong side of it reads as
+// nonsense ("y = 200 mm lies between 96 and 96").
+function bracketingLines(lines, value) {
+  const below = lines.filter(v => v <= value + GRID_TOLERANCE_MM);
+  const above = lines.filter(v => v >= value - GRID_TOLERANCE_MM);
+  return [below.length ? Math.max(...below) : null, above.length ? Math.min(...above) : null];
+}
+
 export function portDiscretization(meshLines, port, f0, previews) {
   const direction = port.direction ?? port.excitation_direction ?? "z";
   if (!["x", "y", "z"].includes(direction)) {
@@ -85,11 +99,17 @@ export function portDiscretization(meshLines, port, f0, previews) {
   const cells = indices.map(([i, j]) => j - i);
   const wavelength = (C0 / Number(f0)) * 1000;
   const length = meshLines[axis][indices[axis][1]] - meshLines[axis][indices[axis][0]];
+  // How far the port had to move to reach the grid it is reported on. openEMS
+  // does NOT snap: a zero-thickness face strictly between two lines encloses
+  // no primary edge, so the excitation box is simply unused.
+  const offsets = [0, 1, 2].map(n => Math.max(
+    Math.abs(meshLines[n][indices[n][0]] - lo[n]), Math.abs(meshLines[n][indices[n][1]] - hi[n])));
   const record = {
     port_id: Math.trunc(Number(port.id ?? port.port_number ?? 1)),
     type: port.type, direction: "xyz"[axis],
     snapped_start_mm: indices.map(([i], n) => meshLines[n][i]),
     snapped_stop_mm: indices.map(([, j], n) => meshLines[n][j]),
+    off_grid_mm: offsets.map(o => (o > GRID_TOLERANCE_MM ? o : 0)),
     cells, cells_along_excitation: cells[axis],
     cells_transverse: cells.filter((_, i) => i !== axis),
     length_mm: length,
@@ -101,6 +121,29 @@ export function portDiscretization(meshLines, port, f0, previews) {
   if (port.type !== "lumped" && port.type !== "lumped_port") return { record, messages };
   if (cells[axis] < 1) {
     messages.push({ level: "error", message: `${name} snaps to zero length along ${record.direction}: openEMS skips its lumped element, so the port has no reference resistance and the result is meaningless. Align the port with grid lines.` });
+    return { record, messages };
+  }
+  // A port with no extent along an axis must SIT ON a line of that axis.
+  // openEMS takes the box as given, so a zero-thickness face between two lines
+  // has no edge to excite: the run reports "Unused primitive ... port_excite_<n>",
+  // every energy sample is zero, and nothing else in the output looks wrong. A
+  // uniform grid is built from the domain alone, adding no line for geometry or
+  // ports, so this is easy to hit there.
+  const flat = [0, 1, 2].filter(n => cells[n] === 0 && record.off_grid_mm[n]);
+  if (flat.length) {
+    const where = flat.map(n => {
+      const [below, above] = bracketingLines(meshLines[n], lo[n]);
+      if (below === null || above === null) {
+        return `${"xyz"[n]} = ${g(lo[n], 6)} mm is outside the ${"xyz"[n]} grid `
+          + `(${g(Math.min(...meshLines[n]), 6)} to ${g(Math.max(...meshLines[n]), 6)})`;
+      }
+      return `${"xyz"[n]} = ${g(lo[n], 6)} mm lies between ${g(below, 6)} and ${g(above, 6)}`;
+    }).join(", ");
+    messages.push({ level: "error", message: `${name} has no extent along `
+      + `${flat.map(n => "xyz"[n]).join(", ")} and does not sit on a grid line of `
+      + `${flat.length === 1 ? "that axis" : "those axes"}: ${where}. openEMS will find no cells `
+      + "for the excitation and the run will produce no fields. Move the port onto the grid, or "
+      + "use grid_mode 'feature', which adds lines at the port." });
     return { record, messages };
   }
   if (record.cells_transverse.some(n => n === 0)) {
