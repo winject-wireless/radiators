@@ -713,6 +713,10 @@ print(json.dumps([refinement_seeds(*args) for args in json.load(sys.stdin)]))
     [coarse,port({start:[0,0,1],stop:[0,0,2]})],                // snaps to zero length
     [lines,port({type:"coaxial"})],                             // not a lumped feed
     [lines,port({direction:"x",start:[-4,0,0],stop:[4,0,0]})],  // along x
+    [[[358.4,360,361.6],[12.8,14.4,16],[-4,-2.4,-0.8,.8,2.4,4]],
+     port({start:[360,14.7,-2],stop:[360,14.7,2]})],            // off-grid flat face
+    [[[358.4,360,361.6],[12.8,14.4,16],[-4,-2.4,-0.8,.8,2.4,4]],
+     port({start:[360,14.4,-.8],stop:[360,14.4,.8]})],          // the same port, on grid
   ];
   const native=py(`
 import json,sys

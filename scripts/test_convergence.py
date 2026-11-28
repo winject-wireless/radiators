@@ -341,6 +341,35 @@ class PortAuditTests(unittest.TestCase):
         self.assertEqual(messages, [])
         self.assertEqual(record["type"], "coaxial")
 
+    def test_a_flat_port_face_off_the_grid_is_an_error(self):
+        # The 2.45 GHz Yagi on its uniform 1.6 mm grid: the port sits on the
+        # conductor axis at y = 14.7, between the lines at 14.4 and 16.0, so
+        # openEMS finds no cells and the run produces no fields at all.
+        lines = [[358.4, 360.0, 361.6], [12.8, 14.4, 16.0], [-4.0, -2.4, -0.8, 0.8, 2.4, 4.0]]
+        record, messages = port_discretization(
+            lines, {"id": 1, "type": "lumped", "direction": "z",
+                    "start": [360, 14.7, -2], "stop": [360, 14.7, 2]}, 2.45e9)
+        self.assertEqual([level for level, _ in messages], ["error"])
+        self.assertIn("does not sit on a grid line", messages[0][1])
+        self.assertIn("y = 14.7 mm lies between 14.4 and 16", messages[0][1])
+        self.assertAlmostEqual(record["off_grid_mm"][1], 0.3)
+        # Moved onto the grid and inside the air gap, it is accepted.
+        record, messages = port_discretization(
+            lines, {"id": 1, "type": "lumped", "direction": "z",
+                    "start": [360, 14.4, -0.8], "stop": [360, 14.4, 0.8]}, 2.45e9)
+        self.assertEqual([level for level, _ in messages], ["note"])
+        self.assertEqual(record["off_grid_mm"], [0.0, 0.0, 0.0])
+        self.assertEqual(record["cells_along_excitation"], 1)
+
+    def test_a_port_with_transverse_extent_need_not_sit_on_a_line(self):
+        # Only a face with NO extent has to coincide with a line; a box that
+        # spans cells always contains edges to excite.
+        lines = [[-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]]
+        _, messages = port_discretization(
+            lines, {"id": 1, "type": "lumped", "direction": "z",
+                    "start": [-0.9, -0.9, -1], "stop": [0.9, 0.9, 1]}, 2.45e9)
+        self.assertEqual([level for level, _ in messages], [])
+
     def test_an_unusable_direction_is_reported_rather_than_raised(self):
         for direction in ("Z", "r", ""):
             record, messages = port_discretization(
