@@ -181,14 +181,11 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
     stop = [float(v) for v in port["stop"]]
     low = [min(a, b) for a, b in zip(start, stop)]
     high = [max(a, b) for a, b in zip(start, stop)]
-    cells = []
-    snapped_low = []
-    snapped_high = []
-    for n in range(3):
-        i, j = nearest_line(mesh_lines[n], low[n]), nearest_line(mesh_lines[n], high[n])
-        cells.append(j - i)
-        snapped_low.append(float(mesh_lines[n][i]))
-        snapped_high.append(float(mesh_lines[n][j]))
+    indices = [(nearest_line(mesh_lines[n], low[n]), nearest_line(mesh_lines[n], high[n]))
+               for n in range(3)]
+    cells = [j - i for i, j in indices]
+    snapped_low = [float(mesh_lines[n][i]) for n, (i, _) in enumerate(indices)]
+    snapped_high = [float(mesh_lines[n][j]) for n, (_, j) in enumerate(indices)]
     wavelength_mm = 299792458.0 / float(f0_hz) * 1000.0
     length_mm = snapped_high[axis] - snapped_low[axis]
     transverse = [cells[n] for n in range(3) if n != axis]
@@ -216,8 +213,10 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
                         "and the result is meaningless. Align the port with grid lines."))
         return record, messages
     if any(n == 0 for n in transverse):
-        width = [f"{mesh_lines[n][max(nearest_line(mesh_lines[n], low[n]), 1)] - mesh_lines[n][max(nearest_line(mesh_lines[n], low[n]) - 1, 0)]:.3g}"
-                 for n in range(3) if n != axis]
+        def cell_width(n):
+            k = max(indices[n][0], 1)
+            return f"{mesh_lines[n][k] - mesh_lines[n][k - 1]:.3g}"
+        width = [cell_width(n) for n in range(3) if n != axis]
         messages.append(("note",
             f"{name} has no transverse extent, so its feed cross-section is whatever one "
             f"mesh cell happens to be (about {' x '.join(width)} mm here). Input impedance, "
@@ -235,10 +234,10 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
     if occupied is not None:
         hits = {}
         total = 0
+        # Sample the centre of every cell the port covers, as the solver's
+        # material assignment would see it.
         axes = []
-        for n in range(3):
-            i = nearest_line(mesh_lines[n], low[n])
-            j = nearest_line(mesh_lines[n], high[n])
+        for n, (i, j) in enumerate(indices):
             edges = [float(v) for v in mesh_lines[n][i:j + 1]]
             axes.append([0.5 * (a + b) for a, b in zip(edges, edges[1:])] if len(edges) > 1 else edges)
         for x in axes[0]:
