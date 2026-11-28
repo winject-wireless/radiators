@@ -100,10 +100,30 @@ jobs:
             echo "::error::Refusing to repair a symlinked checkout"
             exit 1
           fi
-          if [[ -d "$checkout" ]]; then
-            sudo -n chown -hR "$(id -u):$(id -g)" "$checkout"
-          else
+          if [[ ! -d "$checkout" ]]; then
             echo "No persisted source checkout; nothing to repair"
+            exit 0
+          fi
+          # Only a container running as root could leave files we cannot
+          # rewrite here, and every container now runs with
+          # --user "$(id -u):$(id -g)", so this repairs legacy leftovers only.
+          # Do not fail the run when passwordless sudo is unavailable: a file
+          # we cannot take back fails a later step that names that file, which
+          # says far more than "sudo: a password is required" at second 11,
+          # and when there is nothing to repair this step must not be the
+          # thing that stops the build.
+          if sudo -n chown -hR "$(id -u):$(id -g)" "$checkout" 2>/dev/null; then
+            echo "Ownership repaired"
+            exit 0
+          fi
+          stray="$(find "$checkout" -xdev ! -user "$(id -un)" -printf '%u %p\n' \
+                   2>/dev/null | head -20)"
+          if [[ -n "$stray" ]]; then
+            echo "::warning::Cannot repair ownership (no passwordless sudo) and these" \
+                 "files are owned by someone else; a later step will fail on them:"
+            echo "$stray"
+          else
+            echo "No passwordless sudo, and nothing to repair: every file is already ours"
           fi
       - uses: actions/checkout@v4
         with:
