@@ -89,16 +89,21 @@ jobs:
       - name: Repair persisted self-hosted checkout ownership
         if: needs.select-runner.outputs.selected-type == 'self-hosted'
         shell: bash
+        # This runs before checkout creates source; override the job default.
+        working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          workspace="$(realpath "$GITHUB_WORKSPACE")"
-          runner_workspace="$(realpath "$RUNNER_WORKSPACE")"
-          [[ "$workspace" == "$runner_workspace/"* ]] || {
-            echo "::error::Refusing to modify ownership outside runner workspace"
+          workspace="$(realpath -e "$GITHUB_WORKSPACE")"
+          checkout="$workspace/source"
+          # Only repair the isolated checkout, never follow a symlink outside it.
+          if [[ -L "$checkout" ]]; then
+            echo "::error::Refusing to repair a symlinked checkout"
             exit 1
-          }
-          if [[ -d "$workspace" ]]; then
-            sudo -n chown -R "$(id -u):$(id -g)" "$workspace"
+          fi
+          if [[ -d "$checkout" ]]; then
+            sudo -n chown -hR "$(id -u):$(id -g)" "$checkout"
+          else
+            echo "No persisted source checkout; nothing to repair"
           fi
       - uses: actions/checkout@v4
         with:
