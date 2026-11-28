@@ -151,13 +151,16 @@ function previewSphere(p,index){
 function previewWire(p,index){
  const points=p.points||[],radius=Number(p.radius)||.5;
  if(points.length<2)return [];
- const vertices=[],faces=[],n=12;
+ const vertices=[],faces=[],n=12,rings=4;
+ let firstAxis=null,firstBasis=null,lastAxis=null,lastBasis=null;
  for(let i=0;i<points.length;i++){
   const tangent=i===0?points[1].map((v,k)=>v-points[0][k]):
    i===points.length-1?points[i].map((v,k)=>v-points[i-1][k]):
    points[i+1].map((v,k)=>v-points[i-1][k]);
   const unit=normalize(tangent),trial=Math.abs(unit[2])<.9?[0,0,1]:[0,1,0];
   const u=normalize(cross(unit,trial)),v=cross(unit,u);
+  if(i===0){firstAxis=unit;firstBasis=[u,v];}
+  if(i===points.length-1){lastAxis=unit;lastBasis=[u,v];}
   for(let j=0;j<n;j++){
    const theta=2*Math.PI*j/n;
    vertices.push(add(points[i],add(scale(u,radius*Math.cos(theta)),scale(v,radius*Math.sin(theta)))));
@@ -167,6 +170,32 @@ function previewWire(p,index){
    faces.push([a,b,d],[a,d,c]);
   }
  }
+ // CSXCAD's wire primitive is a capsule: its metal reaches one radius past
+ // the first and last centreline point. Draw those domes, so a feed gap read
+ // off this picture is the gap the solver actually sees.
+ const dome=(centre,axis,[u,v],equator)=>{
+  let previous=equator;
+  for(let k=1;k<rings;k++){
+   const phi=Math.PI/2*k/rings,base=vertices.length;
+   const c=add(centre,scale(axis,radius*Math.sin(phi))),rr=radius*Math.cos(phi);
+   for(let j=0;j<n;j++){
+    const theta=2*Math.PI*j/n;
+    vertices.push(add(c,add(scale(u,rr*Math.cos(theta)),scale(v,rr*Math.sin(theta)))));
+   }
+   const next=Array.from({length:n},(_,j)=>base+j);
+   for(let j=0;j<n;j++){
+    const m=(j+1)%n;
+    faces.push([previous[j],previous[m],next[m]],[previous[j],next[m],next[j]]);
+   }
+   previous=next;
+  }
+  const pole=vertices.length;
+  vertices.push(add(centre,scale(axis,radius)));
+  for(let j=0;j<n;j++)faces.push([previous[j],previous[(j+1)%n],pole]);
+ };
+ const last=points.length-1;
+ dome(points[0],scale(firstAxis,-1),firstBasis,Array.from({length:n},(_,j)=>j));
+ dome(points[last],lastAxis,lastBasis,Array.from({length:n},(_,j)=>last*n+j));
  return [meshTrace(p.name||"Wire "+index,vertices,faces,materialColor(p.material),.95)];
 }
 function geometryTraces(){
