@@ -1027,9 +1027,10 @@ export function renderResults(box, ctx, run, caseId, stale) {
   const s = summarize(r, r.input_config.excitation.center_hz);
   const latest=caseRunState(caseId);
   const diagnostic = r.diagnostics?.solver ?? {};
-  const earlyExcitation = (Number.isFinite(diagnostic.executed_timesteps) &&
-    diagnostic.excitation_timesteps > diagnostic.executed_timesteps) ||
-    (r.solver_warnings ?? []).some(message => /before excitation finished/i.test(message));
+  const earlyExcitation = diagnostic.termination !== "converged" &&
+    ((Number.isFinite(diagnostic.executed_timesteps) &&
+      diagnostic.excitation_timesteps > diagnostic.executed_timesteps) ||
+     (r.solver_warnings ?? []).some(message => /before (the )?excitation finished/i.test(message)));
   const oldCriteria = Number(r.input_config?.solver?.end_criteria ?? 0.0001);
   const tighterCriteria = Number.isFinite(oldCriteria) && oldCriteria > 0
     ? Math.min(1e-6, oldCriteria / 10) : 1e-6;

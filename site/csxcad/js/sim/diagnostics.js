@@ -56,7 +56,10 @@ export function updateSolverDiagnostics(d,line) {
 
 export function diagnosticWarnings(s,v,i) {
   const warnings=[];
-  if(s.excitation_timesteps&&s.executed_timesteps<s.excitation_timesteps)warnings.push("Run ended before excitation finished; S11 and far-field are not reliable.");
+  // A met energy criterion is convergence, not truncation: whatever is left of
+  // a Gaussian excitation at that point is already below the criterion.
+  if(s.termination==="converged"){/* converged */}
+  else if(s.excitation_timesteps&&s.executed_timesteps<s.excitation_timesteps)warnings.push("Run ended before excitation finished; S11 and far-field are not reliable.");
   else if(s.termination==="max_timesteps")warnings.push("Maximum timesteps reached without confirmed energy convergence.");
   else if(s.termination==="aborted")warnings.push("Run aborted before confirmed convergence.");
   if(s.excitation_timesteps&&s.max_timesteps<3*s.excitation_timesteps)warnings.push("Maximum timesteps is below three times the excitation length.");

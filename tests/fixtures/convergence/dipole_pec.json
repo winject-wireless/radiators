@@ -1,0 +1,14 @@
+{
+  "name": "dipole_pec",
+  "description": "PEC half-wave dipole, 2 mm square section, feed port filling its 2 mm air gap. Reference ladder: a lossless antenna whose directivity, impedance and 100% radiation efficiency must not move when the mesh is refined.",
+  "base": "tests/fixtures/dipole_2450.json",
+  "common": {
+    "solver": {"max_timesteps": 60000, "end_criteria": 1e-06},
+    "outputs": {"radiation_grid": {"theta_step_deg": 5, "phi_step_deg": 5}, "include_realized_gain": true}
+  },
+  "steps": [
+    {"name": "coarse", "mesh": {"max_cell_mm": 6, "local_min_cell_mm": 1}},
+    {"name": "medium", "mesh": {"max_cell_mm": 4, "local_min_cell_mm": 1}},
+    {"name": "fine", "mesh": {"max_cell_mm": 3, "local_min_cell_mm": 1}}
+  ]
+}
