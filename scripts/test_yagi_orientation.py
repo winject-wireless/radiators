@@ -53,12 +53,18 @@ class CenteredYagiLoopTests(unittest.TestCase):
                                    f"Loop shorts the boom near Y={y}, Z={z}")
         port = self.config["ports"][0]
         self.assertEqual(port["direction"], "z")
-        self.assertEqual(port["start"], [360, 14.4, -4])
-        self.assertEqual(port["stop"], [360, 14.4, 4])
         self.assertEqual([loop["points"][-1][2], loop["points"][0][2]], [-4, 4])
+        # A CSXCAD wire has capsule ends, so its metal reaches one wire radius
+        # past the last centreline point: the air gap is only +-(4 - radius).
+        # openEMS applies a lumped element after the metal, so a port that
+        # reaches into the conductor replaces a mesh-dependent number of PEC
+        # cells with feed material and nothing converges with the mesh.
+        self.assertEqual(port["start"][2], -(4 - wire_radius))
+        self.assertEqual(port["stop"][2], 4 - wire_radius)
         for edge, conductor in zip((port["start"], port["stop"]),
                                    (loop["points"][-1], loop["points"][0])):
-            self.assertLess(hypot(edge[0]-conductor[0], edge[1]-conductor[1]), wire_radius)
+            # On the conductor axis, so the feed sits centred in the gap.
+            self.assertEqual(edge[:2], conductor[:2])
         self.assertGreater(clearance(port["start"][1], 0), 0)
 
     def test_loop_station_unchanged(self):

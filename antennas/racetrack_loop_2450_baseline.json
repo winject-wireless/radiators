@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "2.45 GHz standalone racetrack loop baseline (4 mm conductor)",
-  "description": "Isolated in-air racetrack-shaped approximately one-wavelength loop for 2.45 GHz baseline study. PEC round conductor 4 mm diameter; outer dimensions 50.7538 mm tall by 29.2776 mm wide (matching prior measured loop aspect ratio); centerline closed-track perimeter 122.3643 mm before removing feed gap. Right-hand straight section is split; wire centerline ends are 8 mm apart and the nominal metal-to-metal air gap is 4 mm (assuming 2 mm wire radius). 50-ohm differential lumped feed, no balun, reflector, directors, ground or boom. Initial 2 mm uniform mesh is exploratory: converge with finer mesh before treating resonance, S11 or efficiency as reliable. The entire loop is translated by -0.638819 mm in X so the zero-width Z-directed feed lies on the 2 mm uniform Yee grid (X=12 mm, Y=0).",
+  "description": "Isolated in-air racetrack-shaped approximately one-wavelength loop for 2.45 GHz baseline study. PEC round conductor 4 mm diameter; outer dimensions 50.7538 mm tall by 29.2776 mm wide (matching prior measured loop aspect ratio); centerline closed-track perimeter 122.3643 mm before removing feed gap. Right-hand straight section is split; wire centerline ends are 8 mm apart and the metal-to-metal air gap is 4 mm, because the CSXCAD wire has capsule ends and its metal reaches 2 mm past each centerline endpoint. The lumped port spans that 4 mm air gap only: openEMS applies a lumped element after the metal, so a port spanning the full 8 mm centerline gap replaces a mesh-dependent number of PEC cells with feed material and neither the input impedance nor the radiation efficiency converges. 50-ohm differential lumped feed, no balun, reflector, directors, ground or boom. Initial 2 mm uniform mesh is exploratory: converge with finer mesh before treating resonance, S11 or efficiency as reliable. The entire loop is translated by -0.638819 mm in X so the zero-width Z-directed feed lies on the 2 mm uniform Yee grid (X=12 mm, Y=0).",
   "units": "mm",
   "domain": {
     "start": [
@@ -517,17 +517,17 @@
   "ports": [
     {
       "id": 1,
-      "name": "right-straight-gap-50ohm",
+      "name": "right-straight-air-gap-50ohm",
       "type": "lumped",
       "start": [
         12,
         0,
-        -4
+        -2
       ],
       "stop": [
         12,
         0,
-        4
+        2
       ],
       "direction": "z",
       "impedance_ohm": 50,
