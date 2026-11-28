@@ -86,7 +86,7 @@ for result in sorted(args.results.glob("*/result.json")):
         if float(pattern.get("frequency_hz", 0)) != float(entry.get("frequency_hz", -1)):
             raise ValueError(f"Pattern frequency mismatch: {source}")
         (target / name).write_text(json.dumps(pattern, allow_nan=False))
-        if not pattern["radiation_valid"]:
+        if not pattern["radiation_valid"] or pattern.get("radiation_warning"):
             print(f"WARNING: {source}: {pattern['radiation_warning']}", flush=True)
     metadata = info.get("input_config", {}).get("simulation", {})
     simulation_id = metadata.get("id", folder.name)

@@ -1,0 +1,146 @@
+# Feed modelling and mesh convergence
+
+A finished FDTD run is not a converged one. This note records what makes a
+schema-v2 lumped feed converge, what the simulator now checks, and how to run
+the convergence ladders.
+
+## Why a PEC antenna reported 60–90% radiation efficiency
+
+The 2.45 GHz racetrack loop and the 15-director Yagi built on it reported a
+radiation efficiency that fell as the feed mesh was refined, although every
+conductor is PEC and nothing in the model can dissipate power:
+
+| racetrack loop, 4 mm PEC conductor, 3 mm global mesh | feed 1 mm | feed 0.5 mm |
+|---|---|---|
+| port spans the 8 mm centreline gap: radiation efficiency | 89.9% | **77.1%** |
+| port spans the 8 mm centreline gap: R, X | 206.5, +3.8 Ω | 231.9, +19.6 Ω |
+| port spans the 4 mm air gap: radiation efficiency | **99.82%** | **99.81%** |
+| port spans the 4 mm air gap: R, X | 183.9, −32.4 Ω | 179.9, −34.6 Ω |
+| max directivity (both feeds) | 2.75 dBi | 2.77 dBi |
+
+Three separate things were wrong with the feed, in order of severity.
+
+1. **The port box overlapped its own conductor.** A CSXCAD `wire` has capsule
+   ends: its metal reaches one wire radius past the last centreline point. The
+   loop's centreline ends are 8 mm apart with a 2 mm radius, so the air gap is
+   4 mm, not 8 mm. The port was drawn across the full 8 mm.
+   openEMS applies lumped elements *after* the metal
+   (`Operator::CalcPEC()` then `Operator::Calc_LumpedElements()` in
+   `openems.cpp`), so the port replaced the PEC in the overlapping cells, and
+   the number of cells it replaced changed with every mesh change: 2 cells per
+   side at 1 mm, 4 at 0.5 mm. The feed network itself was mesh dependent, which
+   is why the impedance never settled and the accepted power was wrong.
+2. **The port was electrically long.** A lumped port's voltage is the line
+   integral of E over the whole port box, while its current is a single H loop
+   on the port's mid-plane. That pair is only a consistent terminal pair while
+   the gap is electrically short. At 8 mm (0.065 λ) the measured accepted power
+   is roughly 1% off even with no metal overlap; at 4 mm (0.033 λ) it is 0.2%.
+3. **The port has no transverse extent**, so its feed cross-section is one mesh
+   cell. That is tolerable while the feed cells stay comparable to the
+   conductor's width (the loop converges within 2.2% in R and 2.2 Ω in X), but
+   it does not converge in general: a 1 mm PEC dipole wire fed by a zero-width
+   port drifted from X = +11 Ω at a 1 mm feed cell to +34 Ω at 0.25 mm, purely
+   because the feed strip shrank with the mesh.
+
+Nothing was wrong with the solver, the NF2FF box or the post-processing
+formulas. Specifically ruled out by measurement:
+
+- **Angular grid**: `Prad` is openEMS's surface integral of the Poynting vector
+  over the near-field box, not a sum over the requested directions. Re-running
+  `nf2ff` on the same near fields at 1°, 2°, 5°, 10° and 20° steps changes
+  `Prad` by 0 and only coarsens `Dmax` (−0.16 dB at 20°).
+- **Energy decay**: tightening the end criterion from −40 dB to −60 dB (and
+  raising the timestep limit) moved the loop's efficiency from 90.53% to
+  90.69%, i.e. the truncation was never the 10% error.
+- **Realized gain, efficiency and mismatch formulas**: a PEC dipole whose port
+  fills its air gap reports 99.97–99.99% efficiency and 2.154 dBi directivity
+  (analytic: 2.15 dBi) across a 6 → 3 mm mesh ladder.
+- **The missing port resistance**: `--- Series/Parallel Lumped RLC load ---
+  Active cells: 0` in every log is not a fault. A lumped element with only `R`
+  is a parallel RC, which openEMS applies in `Operator::Calc_LumpedElements()`;
+  the RLC *extension* that prints that line only handles series circuits.
+
+## Rules for a lumped feed
+
+- Put the port **inside the air gap**, clear of the metal. Remember that
+  `wire` and `cylinder` radii extend the metal beyond the centreline, with
+  capsule ends for a `wire` and flat caps for a `cylinder`.
+- Keep the gap **electrically short**: under 0.05 λ, and as few cells as the
+  geometry allows.
+- Prefer a port whose transverse extent matches the conductor it feeds when
+  the conductor is a flat terminal pair. For a round conductor, a zero-width
+  port in the gap is usually the better of the two: a wide box adds PEC caps
+  the width of the box, which again overlap a rounded conductor.
+- **Never** read an impedance or an efficiency from a single mesh. Run the
+  ladder.
+
+## The checks the simulator now makes
+
+`antennas/v2_validation.py` (and `site/csxcad/js/sim/port-audit.js`, for the
+in-browser runs) add to `result.json`:
+
+- `diagnostics.solver`: timestep, excitation length, executed timesteps, final
+  energy in dB and the termination reason, parsed from openEMS's own output.
+- `diagnostics.ports[]`: each port snapped onto the final grid — cells along
+  the excitation direction, transverse cells, length in mm and in wavelengths,
+  how many of its cells overlap which conductor, and the messages below.
+- `diagnostics.mesh`: the real minimum and maximum cell per axis.
+- `diagnostics.lossless_model`: true when no material can dissipate power.
+- `patterns[].power_balance`: accepted power, radiated power, their ratio and
+  whether that ratio is acceptable for this model.
+- `solver_warnings[]`: everything worth seeing, including openEMS's own
+  warnings. The editor shows these on the result panel.
+
+A warning is raised when a port snaps to zero length (openEMS would silently
+skip its lumped element), when a port overlaps a conductor, when a port is
+longer than 0.05 λ, when the run did not reach its energy criterion, and when a
+lossless model radiates less than 95% or more than 102% of its accepted power.
+Radiation efficiency is always reported as measured — never clamped, scaled or
+forced towards 100%.
+
+## Running a convergence ladder
+
+A ladder names a base config and a list of mesh-only patches, so every step
+simulates the same antenna:
+
+```bash
+python3 scripts/convergence.py tests/fixtures/convergence/dipole_pec.json \
+    --results results/convergence --run
+```
+
+It prints the measured value per step, the change on each refinement, and
+`CONVERGED` or `NOT CONVERGED` with the reason; the exit status is nonzero when
+a criterion fails. Without `--run` it only judges results that already exist,
+so a long ladder can be simulated elsewhere and evaluated afterwards.
+
+Acceptance criteria, per consecutive pair of steps:
+
+| quantity | limit |
+|---|---|
+| max directivity | 0.3 dB |
+| max realized gain | 0.3 dB |
+| S11 over the band | 0.5 dB |
+| input resistance | 5% |
+| input reactance | 5 Ω |
+| radiation efficiency of a lossless model | 95–105%, above 100% is numerical error |
+| solver | energy criterion met, no warnings |
+
+S11 in dB is unstable through a deep null, where a converged reflection
+coefficient still swings several dB. The criterion is therefore judged on the
+frequencies where at least one of the two runs is above −20 dB, and the worst
+case over every point is printed beside it. Override `tolerances.s11_floor_db`
+in the ladder to change that.
+
+The three committed ladders are:
+
+- `tests/fixtures/convergence/dipole_pec.json` — PEC half-wave dipole, three
+  steps, about a minute each. The reference: it must stay at 100% efficiency.
+- `tests/fixtures/convergence/racetrack_loop_pec.json` — the 2.45 GHz loop,
+  three steps, a few minutes each.
+- `tests/fixtures/convergence/yagi_racetrack_loop.json` — the full Yagi, two
+  steps at roughly 3.3 M cells and half an hour each. Not for CI.
+
+`scripts/test_convergence.py` tests the harness and the validation logic
+against measured numbers from these antennas without running openEMS, and
+`node site/csxcad/check.mjs` checks that the browser path's feed audit and
+power balance agree with the Python ones.

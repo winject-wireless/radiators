@@ -588,7 +588,13 @@ function updateCenterStats(camera=sceneCamera||DEFAULT_CAMERA){
   "Camera center is at the antenna origin: far-field directional gain is undefined. Pan the center away from the origin.":
   "Gain sampled only toward camera center (θ="+format(direction.theta,1)+"°, φ="+format(direction.phi,1)+
   "°). Includes radiation efficiency; excludes mismatch loss.";
- el("eff").textContent=Number.isFinite(efficiency)?"Radiation η "+format(efficiency*100,1)+"% (global)":"Radiation η n/a";
+ // A usable pattern can still carry a physics warning (power balance, feed
+ // discretization): show it rather than presenting the efficiency as sound.
+ const caution=field.radiation_warning||(field.power_balance&&field.power_balance.valid===false?
+  "Accepted and radiated power disagree; see the result diagnostics.":"");
+ el("eff").textContent=Number.isFinite(efficiency)?
+  "Radiation η "+format(efficiency*100,1)+"% (global)"+(caution?" ⚠":""):"Radiation η n/a";
+ el("eff").title=caution||"";
  const point=direction.target;
  el("centerPoint").textContent="Center "+point.map(v=>format(v,1)).join(", ")+" mm";
 }
@@ -1075,7 +1081,8 @@ async function renderPattern(){
   status("Rendering "+format(result.frequency_hz/1e9,3)+" GHz…");
   await renderScene();
   if(token!==selectedPatternVersion||runPath!==el("case").value)return;
-  status("Ready · "+format(result.frequency_hz/1e9,3)+" GHz");
+  status("Ready · "+format(result.frequency_hz/1e9,3)+" GHz"+
+  (result.radiation_warning?" · "+result.radiation_warning:""));
  }catch(error){
   if(token===selectedPatternVersion){
    status("Pattern load failed: "+error.message);

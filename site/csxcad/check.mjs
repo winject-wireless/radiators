@@ -660,3 +660,90 @@ print(json.dumps([refinement_seeds(*args) for args in json.load(sys.stdin)]))
   assert.throws(()=>refinementSeeds(lines,hard,[[0,100,0.00001]],5),/cell budget/);
   console.log("Priority refinement JS/Python partition parity: PASS");
 }
+
+// 10. feed audit and power balance: JS/Python parity -------------------
+{
+  const {portDiscretization,conductorAt,powerBalance,losslessMaterials}=await import("./js/sim/port-audit.js");
+  const lines=[Array.from({length:41},(_,i)=>-10+0.5*i),
+               Array.from({length:41},(_,i)=>-10+0.5*i),
+               Array.from({length:41},(_,i)=>-10+0.5*i)];
+  const coarse=[[0,4,8,12],[0,4,8,12],[0,4,8,12]];
+  const port=extra=>({id:1,type:"lumped",direction:"z",start:[0,0,-4],stop:[0,0,4],...extra});
+  const cases=[
+    [lines,port()],                                             // long, zero width
+    [lines,port({start:[0,0,-2],stop:[0,0,2]})],                // air-gap length
+    [lines,port({start:[-2,-2,-1],stop:[2,2,1]})],              // short and wide
+    [coarse,port({start:[0,0,1],stop:[0,0,2]})],                // snaps to zero length
+    [lines,port({type:"coaxial"})],                             // not a lumped feed
+    [lines,port({direction:"x",start:[-4,0,0],stop:[4,0,0]})],  // along x
+  ];
+  const native=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from v2_validation import port_discretization
+out=[]
+for mesh,port in json.load(sys.stdin):
+    record,messages=port_discretization(mesh,port,2.45e9)
+    out.append({"record":record,"messages":[{"level":l,"message":m} for l,m in messages]})
+print(json.dumps(out))
+`,cases);
+  cases.forEach(([mesh,p],i)=>{
+    const js=portDiscretization(mesh,p,2.45e9,null);
+    const ref=native[i];
+    for(const key of ["port_id","type","direction","cells","cells_along_excitation","cells_transverse",
+                      "snapped_start_mm","snapped_stop_mm"])
+      assert.deepEqual(js.record[key],ref.record[key],`${key} differs for case ${i}`);
+    assert.ok(Math.abs(js.record.length_mm-ref.record.length_mm)<1e-9);
+    assert.ok(Math.abs(js.record.length_wavelengths-ref.record.length_wavelengths)<1e-9);
+    assert.deepEqual(js.messages,ref.messages,`messages differ for case ${i}`);
+  });
+  // conductorAt against the shapes it claims to cover, and what it declines to check
+  const previews=[
+    {shape:"wire",name:"loop",points:[[12,0,4],[12,0,10]],radius:2},
+    {shape:"cylinder",name:"rod",start:[0,0,-20],stop:[0,0,20],radius:4},
+    {shape:"sphere",name:"ball",center:[40,0,0],radius:3},
+    {shape:"box",name:"boom",vertices:[[-32,-8,-8],[8,-8,-8],[8,8,-8],[-32,8,-8],
+                                       [-32,-8,8],[8,-8,8],[8,8,8],[-32,8,8]]},
+    {shape:"hemisphere",name:"cap",vertices:[[0,0,0]],faces:[[0,0,0]]},
+  ];
+  assert.equal(conductorAt(previews,[12,0,5]),"loop");          // inside the wire
+  assert.equal(conductorAt(previews,[12,0,5.9]),"loop");        // capsule end around the vertex
+  assert.equal(conductorAt(previews,[12,0,1.5]),null);          // in the air gap below it
+  assert.equal(conductorAt(previews,[12,0,2.1]),"loop");        // rounded end reaches here
+  assert.equal(conductorAt(previews,[2,2,0]),"rod");
+  assert.equal(conductorAt(previews,[0,0,21]),null);            // past a flat cylinder cap
+  assert.equal(conductorAt(previews,[41,0,0]),"ball");
+  assert.equal(conductorAt(previews,[-10,0,0]),"boom");
+  const unchecked=new Set();
+  conductorAt(previews,[500,500,500],{unchecked});
+  assert.deepEqual([...unchecked],["hemisphere"]);
+  // a feed through the conductor is reported with its cell count
+  const overlap=portDiscretization(lines,{id:1,type:"lumped",direction:"z",
+    start:[0,0,-4],stop:[0,0,4]},2.45e9,[{shape:"wire",name:"loop",
+    points:[[0,0,4],[0,0,9]],radius:2},{shape:"wire",name:"loop",
+    points:[[0,0,-4],[0,0,-9]],radius:2}]);
+  assert.equal(overlap.record.overlapping_conductor_cells,8);
+  assert.deepEqual(overlap.record.overlapping_conductors,["loop"]);
+  assert.ok(overlap.messages.some(m=>m.level==="warning"&&/overlaps 8 of 16/.test(m.message)));
+  // power balance, both directions
+  assert.equal(powerBalance(1,0.998,true,1.02).record.valid,true);
+  assert.equal(powerBalance(1,0.771,true,1.02).record.valid,false);
+  assert.match(powerBalance(1,0.771,true,1.02).warning,/not conserved/);
+  assert.equal(powerBalance(1,0.4,false,1.02).record.valid,true);
+  assert.equal(powerBalance(1,1.1,true,1.02).warning,null);
+  assert.equal(powerBalance(0,0,true,1.02).record.ratio,null);
+  assert.equal(losslessMaterials({materials:[{name:"a",type:"pec"}]}),true);
+  assert.equal(losslessMaterials({materials:[{name:"a",type:"conductive",conductivity_s_per_m:5.8e7}]}),false);
+  const nativeBalance=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from v2_validation import power_balance
+print(json.dumps([power_balance(*a)[0] for a in json.load(sys.stdin)]))
+`,[[1,0.998,true],[1,0.771,true],[1,0.4,false],[1,1.1,true]]);
+  [[1,0.998,true],[1,0.771,true],[1,0.4,false],[1,1.1,true]].forEach((a,i)=>{
+    const js=powerBalance(a[0],a[1],a[2],1.02).record;
+    assert.equal(js.valid,nativeBalance[i].valid);
+    assert.equal(js.lower_limit,nativeBalance[i].lower_limit);
+  });
+  console.log("Feed audit and power balance JS/Python parity: PASS");
+}
