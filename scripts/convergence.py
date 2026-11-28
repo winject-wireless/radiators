@@ -89,15 +89,36 @@ def load_ladder(path):
 def run_case(config, outdir, simulate=None):
     """Run one ladder step with simulate_v2, writing its exact input beside it."""
     outdir.mkdir(parents=True, exist_ok=True)
-    config_path = outdir / "case_config.json"
+    config_path = (outdir / "case_config.json").resolve()
     config_path.write_text(json.dumps(config, indent=1))
+    # simulate_v2 runs with cwd=antennas (it resolves the geometry scripts from
+    # there), so its arguments have to be absolute: a relative --results would
+    # otherwise be read against antennas/ and not exist.
     command = (simulate or [sys.executable, str(REPO / "antennas" / "simulate_v2.py")]) + \
-        [str(config_path), "--output", str(outdir)]
+        [str(config_path), "--output", str(outdir.resolve())]
     with (outdir / "run.log").open("w") as log:
         completed = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
                                    cwd=str(REPO / "antennas"))
     if completed.returncode != 0:
         raise RuntimeError(f"{outdir.name}: simulate_v2 exited {completed.returncode}; see {outdir / 'run.log'}")
+
+
+def stored_config(outdir):
+    """The config a finished step was produced from, or None if unrecorded.
+
+    A ladder step is identified by its config, not by its name: raising the
+    timestep budget or moving a refinement makes the result on disk answer a
+    different question, so reusing it would print a verdict for a ladder that
+    was never run. Results simulated elsewhere have no case_config.json to
+    check against, and are taken at face value.
+    """
+    path = outdir / "case_config.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return None
 
 
 def nearest(values, target):
@@ -135,6 +156,7 @@ def read_case(outdir, evaluate_hz):
         "directivity_dbi": pattern.get("max_directivity_dbi"),
         "realized_gain_dbi": pattern.get("max_realized_gain_dbi"),
         "efficiency": pattern.get("radiation_efficiency"),
+        "efficiency_valid": pattern.get("efficiency_valid"),
         "mismatch_efficiency": record.get("mismatch_efficiency"),
         "power_balance": record.get("power_balance") or {},
         "lossless_model": result.get("diagnostics", {}).get("lossless_model"),
@@ -196,7 +218,16 @@ def compare(previous, current, tolerances):
                        ("reactance_ohm", tolerances["reactance_ohm"])):
         value = row[key]
         if value is None:
-            failures.append(f"{key}: missing in one of the two runs")
+            withheld = [c["name"] for c in (previous, current)
+                        if key == "realized_gain_db" and c.get("efficiency_valid") is False]
+            if withheld:
+                # simulate_v2 omits the realized gain when the efficiency it
+                # would be built from is non-physical. Say that, rather than
+                # reporting the symptom as a missing number.
+                failures.append(f"{key}: withheld for {', '.join(withheld)}, whose radiation "
+                                "efficiency is too far above 100% to build a gain from")
+            else:
+                failures.append(f"{key}: missing in one of the two runs")
         elif abs(value) > limit:
             failures.append(f"{key}: {value:+.3f} exceeds +-{limit}")
     row["failures"] = failures
@@ -262,18 +293,29 @@ def format_report(name, cases, rows, tolerances):
 
 
 def evaluate(name, tolerances, evaluate_hz, cases, results, run=False, simulate=None):
-    """Run what is missing, then judge the ladder. Returns (report, failures)."""
+    """Run what is missing, then judge the ladder.
+
+    Returns (report, failures, measured), where `measured` carries the numbers
+    behind the report so a caller can store or trend them.
+    """
     loaded = []
+    stale = []
     for label, config in cases:
         outdir = results / f"{name}__{label}"
-        if run and not (outdir / "result.json").is_file():
+        stored = stored_config(outdir)
+        changed = stored is not None and stored != config
+        if run and (changed or not (outdir / "result.json").is_file()):
             run_case(config, outdir, simulate)
+        elif changed:
+            stale.append(f"{label}: {outdir / 'case_config.json'} is not what this ladder now "
+                         f"asks for, so its result.json answers a different question; "
+                         f"re-run it with --run")
         if not (outdir / "result.json").is_file():
             raise FileNotFoundError(f"{outdir}: no result.json; pass --run to simulate it")
         case = read_case(outdir, evaluate_hz)
         case["name"] = label
         loaded.append(case)
-    failures = []
+    failures = list(stale)
     for case in loaded:
         for failure in check_case(case, tolerances):
             failures.append(f"{case['name']}: {failure}")
@@ -286,7 +328,13 @@ def evaluate(name, tolerances, evaluate_hz, cases, results, run=False, simulate=
         report += "\n\nNOT CONVERGED:\n" + "\n".join("  - " + f for f in failures)
     else:
         report += "\n\nCONVERGED: every criterion met."
-    return report, failures
+    reported = ("name", "frequency_hz", "cells", "min_cell_mm", "s11_at_db", "resistance_ohm",
+                "reactance_ohm", "directivity_dbi", "realized_gain_dbi", "efficiency",
+                "lossless_model", "solver")
+    measured = {"tolerances": tolerances,
+                "steps": [{key: case[key] for key in reported} for case in loaded],
+                "refinements": rows}
+    return report, failures, measured
 
 
 def main():
@@ -295,17 +343,24 @@ def main():
     parser.add_argument("ladder", type=Path, nargs="+")
     parser.add_argument("--results", type=Path, default=Path("results/convergence"))
     parser.add_argument("--run", action="store_true", help="simulate the steps that have no result yet")
-    parser.add_argument("--json", type=Path, help="also write the measured numbers here")
+    parser.add_argument("--json", type=Path,
+                        help="also write the measured numbers, deltas and verdict here")
     args = parser.parse_args()
     failed = False
     summary = {}
     for path in args.ladder:
         name, tolerances, evaluate_hz, cases = load_ladder(path)
-        report, failures = evaluate(name, tolerances, evaluate_hz, cases,
-                                    args.results, run=args.run)
+        report, failures, measured = evaluate(name, tolerances, evaluate_hz, cases,
+                                              args.results, run=args.run)
         print(report, flush=True)
         print()
-        summary[name] = failures
+        summary[name] = {
+            "converged": not failures,
+            "failures": failures,
+            "evaluated_hz": [case["frequency_hz"] for case in measured["steps"]],
+            "steps": measured["steps"],
+            "refinements": measured["refinements"],
+        }
         failed = failed or bool(failures)
     if args.json:
         args.json.write_text(json.dumps(summary, indent=2))

@@ -69,7 +69,15 @@ export function conductorAt(previews, point, { unchecked } = {}) {
 // (record, messages) for one port, each message {level, message} with level
 // "error" (the result is meaningless), "warning" or "note".
 export function portDiscretization(meshLines, port, f0, previews) {
-  const axis = "xyz".indexOf(port.direction ?? port.excitation_direction ?? "z");
+  const direction = port.direction ?? port.excitation_direction ?? "z";
+  if (!["x", "y", "z"].includes(direction)) {
+    return {
+      record: { port_id: port.id, type: port.type, direction },
+      messages: [{ level: "error", message: `Port ${port.id} has direction '${direction}'; `
+        + "a lumped port needs direction=x, y or z." }],
+    };
+  }
+  const axis = "xyz".indexOf(direction);
   const start = port.start.map(Number), stop = port.stop.map(Number);
   const lo = start.map((v, i) => Math.min(v, stop[i]));
   const hi = start.map((v, i) => Math.max(v, stop[i]));

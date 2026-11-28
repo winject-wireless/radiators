@@ -164,20 +164,72 @@ class ReportTests(unittest.TestCase):
             self.write(root, "b", s11=-4.76, resistance=179.9, reactance=-34.6,
                        directivity=2.767, gain=-0.64, efficiency=0.9981)
             cases = [("a", {}), ("b", {})]
-            report, failures = evaluate("ladder", TOLERANCES, None, cases, root)
+            report, failures, measured = evaluate("ladder", TOLERANCES, None, cases, root)
             self.assertEqual(failures, [])
             self.assertIn("CONVERGED", report)
             self.assertIn("a -> b", report)
             case_a = read_case(root / "ladder__a", None)
             self.assertAlmostEqual(case_a["resistance_ohm"], 183.9)
             self.assertAlmostEqual(case_a["min_cell_mm"], 0.787)
+            self.assertEqual([s["name"] for s in measured["steps"]], ["a", "b"])
+            self.assertAlmostEqual(measured["steps"][0]["resistance_ohm"], 183.9)
+            self.assertEqual(len(measured["refinements"]), 1)
 
             self.write(root, "c", s11=-3.78, resistance=231.9, reactance=19.6,
                        directivity=2.773, gain=-1.41, efficiency=0.771)
-            report, failures = evaluate("ladder", TOLERANCES, None, cases + [("c", {})], root)
+            report, failures, measured = evaluate("ladder", TOLERANCES, None,
+                                                cases + [("c", {})], root)
             self.assertIn("NOT CONVERGED", report)
             self.assertTrue(any("c: radiation efficiency" in f for f in failures))
             self.assertTrue(any("reactance_ohm" in f for f in failures))
+
+    def test_changed_step_config_makes_its_stored_result_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for label in ("a", "b"):
+                self.write(root, label, s11=-4.7, resistance=180.0, reactance=-33.0,
+                           directivity=2.76, gain=-0.64, efficiency=0.998)
+                (root / f"ladder__{label}" / "case_config.json").write_text(
+                    json.dumps({"solver": {"max_timesteps": 40000}}))
+            same = [("a", {"solver": {"max_timesteps": 40000}}),
+                    ("b", {"solver": {"max_timesteps": 40000}})]
+            _, failures, _ = evaluate("ladder", TOLERANCES, None, same, root)
+            self.assertEqual(failures, [])
+            # Raising the budget makes the stored results answer another question.
+            raised = [(label, {"solver": {"max_timesteps": 90000}}) for label, _ in same]
+            report, failures, _ = evaluate("ladder", TOLERANCES, None, raised, root)
+            self.assertIn("NOT CONVERGED", report)
+            self.assertEqual(len(failures), 2)
+            self.assertTrue(all("re-run it with --run" in f for f in failures))
+
+    def test_a_result_without_a_stored_config_is_taken_at_face_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for label in ("a", "b"):
+                self.write(root, label, s11=-4.7, resistance=180.0, reactance=-33.0,
+                           directivity=2.76, gain=-0.64, efficiency=0.998)
+            _, failures, _ = evaluate("ladder", TOLERANCES, None,
+                                      [("a", {"mesh": {}}), ("b", {"mesh": {}})], root)
+            self.assertEqual(failures, [])
+
+    def test_withheld_realized_gain_names_the_efficiency_as_the_cause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write(root, "a", s11=-4.7, resistance=180.0, reactance=-33.0,
+                       directivity=2.76, gain=-0.64, efficiency=0.998)
+            self.write(root, "b", s11=-4.7, resistance=180.0, reactance=-33.0,
+                       directivity=2.76, gain=None, efficiency=1.03)
+            result = root / "ladder__b" / "result.json"
+            payload = json.loads(result.read_text())
+            payload["patterns"][0]["efficiency_valid"] = False
+            payload["patterns"][0].pop("max_realized_gain_dbi")
+            result.write_text(json.dumps(payload))
+            _, failures, _ = evaluate("ladder", TOLERANCES, None, [("a", {}), ("b", {})], root)
+            gain = [f for f in failures if "realized_gain_db" in f]
+            self.assertEqual(len(gain), 1)
+            self.assertIn("withheld for b", gain[0])
+            self.assertIn("above 100%", gain[0])
+            self.assertFalse(any("missing in one of the two runs" in f for f in failures))
 
     def test_missing_result_is_an_error_without_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -288,6 +340,14 @@ class PortAuditTests(unittest.TestCase):
         record, messages = port_discretization(self.LINES, self.port(type="coaxial"), 2.45e9)
         self.assertEqual(messages, [])
         self.assertEqual(record["type"], "coaxial")
+
+    def test_an_unusable_direction_is_reported_rather_than_raised(self):
+        for direction in ("Z", "r", ""):
+            record, messages = port_discretization(
+                self.LINES, self.port(direction=direction), 2.45e9)
+            self.assertEqual([level for level, _ in messages], ["error"], direction)
+            self.assertIn("needs direction=x, y or z", messages[0][1])
+            self.assertEqual(record["direction"], direction)
 
 
 class PowerBalanceTests(unittest.TestCase):

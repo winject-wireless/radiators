@@ -697,6 +697,24 @@ print(json.dumps(out))
     assert.ok(Math.abs(js.record.length_wavelengths-ref.record.length_wavelengths)<1e-9);
     assert.deepEqual(js.messages,ref.messages,`messages differ for case ${i}`);
   });
+  // a direction the solver cannot use is an error in both languages, not a throw
+  const badDirections=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from v2_validation import port_discretization
+out=[]
+for mesh,port in json.load(sys.stdin):
+    record,messages=port_discretization(mesh,port,2.45e9)
+    out.append({"record":record,"messages":[{"level":l,"message":m} for l,m in messages]})
+print(json.dumps(out))
+`,["Z","r",""].map(direction=>[lines,port({direction})]));
+  ["Z","r",""].forEach((direction,i)=>{
+    const js=portDiscretization(lines,port({direction}),2.45e9,null);
+    assert.deepEqual(js.messages,badDirections[i].messages,`direction '${direction}' differs`);
+    assert.deepEqual(js.record,badDirections[i].record,`direction '${direction}' record differs`);
+    assert.equal(js.messages[0].level,"error");
+  });
+
   // conductorAt against the shapes it claims to cover, and what it declines to check
   const previews=[
     {shape:"wire",name:"loop",points:[[12,0,4],[12,0,10]],radius:2},
