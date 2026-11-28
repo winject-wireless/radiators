@@ -44,6 +44,7 @@ def run_capturing_output(action, echo=None):
 
     def pump():
         pending = b""
+        forward = True
         while True:
             try:
                 chunk = os.read(read_fd, 65536)
@@ -51,7 +52,15 @@ def run_capturing_output(action, echo=None):
                 break
             if not chunk:
                 break
-            os.write(saved[0], chunk)
+            if forward:
+                try:
+                    os.write(saved[0], chunk)
+                except OSError:
+                    # The real stdout has gone (piped into `head`, closed
+                    # terminal). Keep draining the pipe anyway: if this thread
+                    # stopped reading, openEMS would block forever as soon as
+                    # the pipe buffer filled.
+                    forward = False
             pending += chunk
             *complete, pending = pending.split(b"\n")
             lines.extend(part.decode("utf-8", "replace") for part in complete)
@@ -71,7 +80,10 @@ def run_capturing_output(action, echo=None):
         os.dup2(saved[1], 2)
         os.close(write_fd)
         reader.join(timeout=60)
-        for fd in (read_fd, *saved):
+        # Only close what the pump can no longer touch: a thread still alive
+        # here is blocked inside read or write, and closing its descriptors
+        # would let it act on whatever is given the same numbers next.
+        for fd in ((read_fd, *saved) if not reader.is_alive() else ()):
             os.close(fd)
 
 
@@ -176,7 +188,12 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
     material primitive there, so the overlap of a port with its conductors can
     be reported. Returns (record, warnings).
     """
-    axis = "xyz".index(port.get("direction", port.get("excitation_direction", "z")))
+    direction = port.get("direction", port.get("excitation_direction", "z"))
+    if direction not in ("x", "y", "z"):
+        return ({"port_id": port.get("id"), "type": port.get("type"), "direction": direction},
+                [("error", f"Port {port.get('id')} has direction {direction!r}; "
+                           "a lumped port needs direction=x, y or z.")])
+    axis = "xyz".index(direction)
     start = [float(v) for v in port["start"]]
     stop = [float(v) for v in port["stop"]]
     low = [min(a, b) for a, b in zip(start, stop)]
