@@ -6,6 +6,7 @@ import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatri
 import { setupMesh, boundaryInfo } from "./mesh.js";
 import { meshStatistics } from "./diagnostics.js";
 import { prepareDiagnostics, diagnosticXML } from "./wasm-diagnostics.js";
+import { portDiscretization, losslessMaterials } from "./port-audit.js";
 
 const require = (cond, msg) => { if (!cond) throw Error(msg); };
 const positive = (v, label) => { const x = Number(v); if (typeof v === "boolean" || !Number.isFinite(x) || x <= 0) throw Error(label + " must be positive"); return x; };
@@ -248,6 +249,15 @@ export function buildModel(config, {meshOnly=false}={}) {
     portInfo.push({ id: n, name: s.name ?? `port-${n}`, R, excite: !!excite });
   }
 
+  // How the final grid sees each feed: a lumped port that snaps to zero length,
+  // replaces metal or spans a sizeable part of a wavelength cannot converge.
+  const portAudit = ports.map(s => {
+    const { record, messages } = portDiscretization(grid.lines, s, f0, previews);
+    record.excited = !!(s.excite ?? s.enabled ?? false);
+    record.messages = messages;
+    return record;
+  });
+
   const diagnostic = diagnosticXML(diagnosticObjects, id);
   props.push(...diagnostic.props); id = diagnostic.nextID;
 
@@ -297,5 +307,6 @@ ${props.join("\n")}
     xml, counts, cells, freq, patterns, theta, phi, ports: portInfo, driven,
     nf2ff: { e_file: "nf2ff_E", h_file: "nf2ff_H", start, stop, directions, mirror },
     diagnosticObjects, meshLines:grid.lines.map(a=>[...a]), previews, deltaUnit: 1e-3, meshStatistics: meshStatistics(grid.lines),
+    portAudit, lossless: losslessMaterials(config),
   };
 }
