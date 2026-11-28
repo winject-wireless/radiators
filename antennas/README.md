@@ -43,6 +43,14 @@ Realized gain is computed from directivity × radiation efficiency × mismatch
 efficiency, where mismatch efficiency is \`1 - |S11|²\` at that frequency.
 The result requires a valid port and validated solver convergence.
 
+`result.json` also carries `diagnostics.solver` (timestep, excitation length,
+executed timesteps, final energy in dB, termination reason),
+`diagnostics.ports` (each feed as the final grid snaps it, including any
+overlap with a conductor), `diagnostics.mesh`, `diagnostics.lossless_model`,
+`patterns[].power_balance` (accepted versus radiated power) and
+`solver_warnings`. Radiation efficiency is reported as measured and is never
+forced towards 100%.
+
 ## Run locally
 
 \`\`\`bash
@@ -68,7 +76,18 @@ versioned workflow artifact when available.
 - A triangulated hemispherical shell is an approximation with discrete faces.
   For very thin metal shells, the mesh resolution may not resolve the thickness.
 - Mesh refinement controls provide grid constraints, **not automatic mesh
-  convergence**. Independently repeat simulations at finer resolution.
+  convergence**. Independently repeat simulations at finer resolution:
+  `python3 scripts/convergence.py tests/fixtures/convergence/dipole_pec.json
+  --results results/convergence --run` runs a mesh ladder and judges it against
+  the acceptance criteria.
+- A lumped port must lie **inside the air gap**, clear of the metal, and be
+  electrically short (under 0.05 wavelengths). A `wire` has capsule ends and a
+  `cylinder` flat caps, so the metal extends one radius past the centreline;
+  openEMS applies lumped elements after the metal, so a port that overlaps a
+  conductor replaces a mesh-dependent number of PEC cells with feed material,
+  and neither the impedance nor the radiation efficiency converges. The
+  simulator reports this under `diagnostics.ports` and in `solver_warnings`.
+  See [feed modelling and mesh convergence](../docs/feed-modelling-and-convergence.md).
 - The radiation-pattern surface in the viewer is scaled for illustration;
   its radius is not a physical length.
 - openEMS NF2FF output is a far-field model; translating the displayed 2D

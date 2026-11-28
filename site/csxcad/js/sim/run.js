@@ -6,6 +6,7 @@
 import { lumpedPort, nf2ffXml, parseProbe } from "../../vendor/openems/openems-post.js";
 
 import { probeDiagnostics, updateSolverDiagnostics, diagnosticWarnings } from "./diagnostics.js";
+import { powerBalance } from "./port-audit.js";
 import { collectDiagnostics } from "./wasm-diagnostics.js";
 
 const finite = x => (Number.isFinite(x) ? x : null);
@@ -35,7 +36,9 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
   await ems.writeFile("model.xml", model.xml);
   onStage?.("FDTD");
   const args = threads ? [`--numThreads=${threads}`] : [];
-  const warnings = [];
+  // The feed audit is known before the solver starts; report it with the rest.
+  const warnings = (model.portAudit ?? []).flatMap(p => (p.messages ?? [])
+    .filter(m => m.level !== "note").map(m => m.message));
   const solver = {};
   let fatal = null;
   const run = await ems.run("model.xml", { args, engine, onProgress, onLog: (line, stream) => {
@@ -92,6 +95,7 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
     patterns: [],
     diagnostics: {
       solver, mesh: model.meshStatistics ?? [], voltage, current, source,
+      ports: model.portAudit ?? [], lossless_model: model.lossless,
       power_spectrum: {frequency_hz:[...model.freq], incident:finiteArr(port.pInc), reflected:finiteArr(port.pRef), accepted:finiteArr(port.pAcc)},
     },
     solver_warnings: warnings,
@@ -155,19 +159,27 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
     // inflated by the same factor, so it is not reported.
     const efficiencyValid = eta === null ? null : eta <= EFFICIENCY_LIMIT;
     const gainFactor = eta !== null && efficiencyValid ? eta * mismatch : null;
+    // A lossless model that radiates less than it accepts is as wrong as one
+    // that radiates more; say so instead of trusting the efficiency.
+    const balance = powerBalance(accepted, prad, model.lossless, EFFICIENCY_LIMIT);
+    if (balance.warning && !warnings.includes(balance.warning)) {
+      warnings.push(balance.warning);
+      onWarning?.({ message: balance.warning, fatal: false });
+    }
     const record = {
       frequency_hz: f, theta_deg: [...model.theta], phi_deg: [...model.phi], directivity_dbi: dbi,
       max_directivity_dbi: dmax, radiated_power_w: prad, radiation_valid: valid,
-      radiation_warning: valid ? (efficiencyValid === false ? efficiencyWarning(eta) : null)
+      radiation_warning: valid ? (efficiencyValid === false ? efficiencyWarning(eta) : balance.warning ?? null)
         : "Far-field unavailable: zero radiated power or undefined directivity. Check feed, mesh, and NF2FF boundaries.",
       radiation_efficiency: eta, efficiency_valid: efficiencyValid, mismatch_efficiency: finite(mismatch), unit: "dBi",
+      accepted_power_w: finite(accepted), power_balance: balance.record,
     };
     if (outputs.include_realized_gain) {
       record.realized_gain_dbi = valid && gainFactor !== null ? dbi.map(r => r.map(v => v + 10 * Math.log10(Math.max(gainFactor, 1e-30)))) : null;
     }
     result.patterns.push({
       frequency_hz: f, file: `pattern_${Math.trunc(f)}Hz.json`, max_directivity_dbi: dmax, radiation_efficiency: eta,
-      efficiency_valid: efficiencyValid,
+      efficiency_valid: efficiencyValid, power_balance_valid: balance.record.valid,
       max_realized_gain_dbi: valid && gainFactor !== null && outputs.include_realized_gain ? finite(dmax + 10 * Math.log10(Math.max(gainFactor, 1e-30))) : null,
       record,
     });

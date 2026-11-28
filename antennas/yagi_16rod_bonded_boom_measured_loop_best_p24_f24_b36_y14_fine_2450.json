@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "Yagi 2.45 GHz measured racetrack loop centered on boom — 1.6 mm verification",
-  "description": "CORRECTED ORIENTATION: 57.9 mm outer height Z parallel to the 15 director and reflector rods; 33.4 mm outer width Y; loop plane YZ (normal to X boom) at X=360 mm, centered on the boom axis at Y=Z=0. Boom passes through loop aperture without PEC contact. 4 mm wire with assumed 4 mm clear feed gap at +Y, 50 ohm ideal port. Longitudinal array: pitch 24 mm, last director to loop 24 mm, loop to reflector 36 mm. Retuned from photo-inspired best coarse sweep, whose RF gain/S11 cannot be reused after this rotation. Measurements of feed wiring and conductor lengths beneath caps remain unverified; not manufacture-ready.",
+  "description": "CORRECTED ORIENTATION: 57.9 mm outer height Z parallel to the 15 director and reflector rods; 33.4 mm outer width Y; loop plane YZ (normal to X boom) at X=360 mm, centered on the boom axis at Y=Z=0. Boom passes through loop aperture without PEC contact. 4 mm wire with assumed 4 mm clear feed gap at +Y, 50 ohm ideal port. The port lies on the conductor axis (Y=14.7) and spans the 4 mm air gap only (Z=-2..2): the CSXCAD wire has capsule ends, so its metal reaches 2 mm past each centerline endpoint at Z=+-4, and openEMS applies a lumped element after the metal, so a port spanning the full centerline gap replaces a mesh-dependent number of PEC cells with feed material and neither the input impedance nor the radiation efficiency converges. Longitudinal array: pitch 24 mm, last director to loop 24 mm, loop to reflector 36 mm. Retuned from photo-inspired best coarse sweep, whose RF gain/S11 cannot be reused after this rotation. Measurements of feed wiring and conductor lengths beneath caps remain unverified; not manufacture-ready.",
   "units": "mm",
   "domain": {
     "start": [
@@ -968,13 +968,13 @@
       "type": "lumped",
       "start": [
         360,
-        14.4,
-        -4
+        14.7,
+        -2
       ],
       "stop": [
         360,
-        14.4,
-        4
+        14.7,
+        2
       ],
       "direction": "z",
       "impedance_ohm": 50,

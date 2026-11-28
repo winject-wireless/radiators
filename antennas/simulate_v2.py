@@ -11,17 +11,32 @@ import numpy as np
 from v2_geometry import install_geometry, positive, vec3
 from mesh_refinement import refinement_seeds
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
+from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
+                           port_discretization, power_balance, run_capturing_output,
+                           solver_diagnostics, solver_log_warnings)
 
 
-# Radiation efficiency above 1 is non-physical; allow a small numeric margin.
-# Keep this and site/csxcad/js/sim/run.js (EFFICIENCY_LIMIT) in step.
-EFFICIENCY_LIMIT=1.02
+# EFFICIENCY_LIMIT lives in v2_validation; keep it and
+# site/csxcad/js/sim/run.js (EFFICIENCY_LIMIT) in step.
 
 
 def efficiency_warning(eta):
     return (f"Radiation efficiency {eta*100:.1f}% exceeds 100%, which is not physical: "
             "check NF2FF box clearance from the PML (and that no near-field plane is inside it), "
             "that the run converged, and the feed's accepted power. Realized gain is not reported.")
+
+
+def mesh_statistics(mesh_lines_mm):
+    """Final per-axis spacing, so a reader can see the real minimum cell."""
+    out=[]
+    for axis,lines in zip("xyz",mesh_lines_mm):
+        steps=np.diff(np.asarray(lines,dtype=float))
+        smallest=int(np.argmin(steps)) if steps.size else None
+        out.append({"axis":axis,"intervals":int(steps.size),
+                    "min_mm":finite(steps.min()) if steps.size else None,
+                    "max_mm":finite(steps.max()) if steps.size else None,
+                    "min_at_mm":[float(lines[smallest]),float(lines[smallest+1])] if steps.size else None})
+    return out
 
 
 def require(cond, message):
@@ -300,6 +315,7 @@ def output_data(config, resultdir):
         require(name not in props,f"Duplicate material {name}")
         props[name]=add_material(csx,m)
         material_defs[name]=m
+    lossless=lossless_materials(config)
     geometry = [g for g in config["geometry"] if g.get("enabled") is not False]
     require(bool(geometry),"At least one enabled geometry object required")
     geometry_bounds=[]
@@ -336,13 +352,46 @@ def output_data(config, resultdir):
 
     diagnostic_objects=prepare_probes(config,dstart,dstop)
     counts,cells=setup_mesh(mesh,config,geometry_bounds,port_bounds,previews,configured_ports,dstart,dstop)
+    mesh_lines_mm=[list(map(float,mesh.GetLines(axis))) for axis in "xyz"]
+
+    # Audit every feed against the final grid while the structure still holds
+    # geometry alone, so a conductor found inside a port box is real geometry.
+    def material_at(point):
+        found=csx.GetPropertyByCoordPriority(point)
+        return found.GetName() if found is not None else None
+    driven=active[0]
+    driven_id=int(driven.get("id",driven.get("port_number",1)))
+    port_records=[]
+    solver_warnings=[]
+    for s in configured_ports:
+        record,messages=port_discretization(mesh_lines_mm,s,f0,occupied=material_at)
+        record["excited"]=s is driven
+        record["messages"]=[{"level":level,"message":text} for level,text in messages]
+        port_records.append(record)
+        for level,text in messages:
+            print(level.upper()+":",text)
+            if level!="note" and text not in solver_warnings:
+                solver_warnings.append(text)
+
     install_probes(csx,diagnostic_objects)
     ports={int(s.get("id",s.get("port_number",1))):add_port(fdtd,props,material_defs,s)
            for s in configured_ports}
-    driven=active[0]
-    driven_id=int(driven.get("id",driven.get("port_number",1)))
     nf2ff=fdtd.CreateNF2FFBox()
-    mesh_lines_mm=[list(map(float,mesh.GetLines(axis))) for axis in "xyz"]
+    # The near-field box must enclose the whole structure: a plane cutting
+    # through geometry or a feed makes its surface integral, and so the
+    # radiated power and every efficiency derived from it, meaningless.
+    # Mirrors the same check in site/csxcad/js/sim/model.js.
+    def wall_offset(bc):
+        return int(bc[4:])+1 if bc.startswith("PML_") else 2 if bc=="MUR" else 0
+    for i,axis in enumerate("xyz"):
+        low,high=wall_offset(boundary[2*i]),wall_offset(boundary[2*i+1])
+        for lo,hi in geometry_bounds+port_bounds:
+            require((not low) or nf2ff.start[i]<lo[i],
+                    f"NF2FF box intersects geometry or a port on {axis}-. "
+                    "Increase the domain or reduce the mesh step.")
+            require((not high) or nf2ff.stop[i]>hi[i],
+                    f"NF2FF box intersects geometry or a port on {axis}+. "
+                    "Increase the domain or reduce the mesh step.")
     counts=[len(a)-1 for a in mesh_lines_mm]
     cells=math.prod(counts)
     resultdir.mkdir(parents=True,exist_ok=True)
@@ -350,7 +399,18 @@ def output_data(config, resultdir):
     csx.Write2XML(str(resultdir/"geometry.xml"))
     remote_threads=os.environ.get("RADIATORS_OPENEMS_THREADS")
     run_options={"numThreads": int(remote_threads)} if remote_threads else {}
-    fdtd.Run(str(fdtd_path),cleanup=True,verbose=1,**run_options)
+    _,log_lines=run_capturing_output(
+        lambda: fdtd.Run(str(fdtd_path),cleanup=True,verbose=1,**run_options))
+    solver=solver_diagnostics(log_lines)
+    native_warnings,fatal=solver_log_warnings(log_lines,driven_id)
+    for message in native_warnings:
+        if message not in solver_warnings:
+            solver_warnings.append(message)
+    for message in convergence_warnings(solver):
+        if message not in solver_warnings:
+            solver_warnings.append(message)
+            print("WARNING:",message)
+    require(fatal is None,fatal or "")
 
     current=ports[driven_id]
     current.CalcPort(str(fdtd_path),freq)
@@ -384,7 +444,14 @@ def output_data(config, resultdir):
             "real_ohm":finite_values(impedance.real),
             "imag_ohm":finite_values(impedance.imag)
         },
-        "patterns":[]
+        "patterns":[],
+        "diagnostics":{
+            "solver":solver,
+            "mesh":mesh_statistics(mesh_lines_mm),
+            "ports":port_records,
+            "lossless_model":lossless,
+        },
+        "solver_warnings":solver_warnings,
     }
     angular=config.get("radiation_pattern_grid",outputcfg.get("radiation_grid",{}))
     tstep=positive(angular.get("theta_step_deg",10),"theta_step_deg")
@@ -432,6 +499,13 @@ def output_data(config, resultdir):
         gain_factor=eta*mismatch if eta is not None and efficiency_valid else None
         if efficiency_valid is False:
             print("WARNING:",efficiency_warning(eta),"at",f,"Hz")
+        # A lossless model that radiates less than it accepts is just as wrong as
+        # one that radiates more; report it instead of trusting the efficiency.
+        balance,balance_warning=power_balance(accepted,radiated_power,lossless)
+        if balance_warning and efficiency_valid is not False:
+            print("WARNING:",balance_warning,"at",f,"Hz")
+            if balance_warning not in solver_warnings:
+                solver_warnings.append(balance_warning)
         record={
             "frequency_hz":f,
             "theta_deg":theta.tolist(),
@@ -440,11 +514,13 @@ def output_data(config, resultdir):
             "max_directivity_dbi":dmax,
             "radiated_power_w":radiated_power,
             "radiation_valid":valid_radiation,
-            "radiation_warning":(efficiency_warning(eta) if efficiency_valid is False else None) if valid_radiation else
+            "radiation_warning":(efficiency_warning(eta) if efficiency_valid is False else balance_warning) if valid_radiation else
                 "Far-field unavailable: zero radiated power or undefined directivity. Check feed, mesh, and NF2FF boundaries.",
             "radiation_efficiency":eta,
             "efficiency_valid":efficiency_valid,
             "mismatch_efficiency":finite(mismatch),
+            "power_balance":balance,
+            "accepted_power_w":finite(accepted),
             "unit":"dBi"
         }
         if include_realized:
@@ -462,6 +538,7 @@ def output_data(config, resultdir):
             "max_directivity_dbi":record["max_directivity_dbi"],
             "radiation_efficiency":eta,
             "efficiency_valid":efficiency_valid,
+            "power_balance_valid":balance["valid"],
             "max_realized_gain_dbi":finite(dmax+10*np.log10(max(gain_factor,1e-30)))
                 if valid_radiation and gain_factor is not None and include_realized else None
         })

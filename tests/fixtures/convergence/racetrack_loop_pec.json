@@ -1,0 +1,24 @@
+{
+  "name": "racetrack_loop_pec",
+  "description": "2.45 GHz PEC racetrack loop (4 mm conductor) fed in its 4 mm air gap. Refines the feed and the loop conductor while the global mesh stays at 3 mm; the domain is tightened to +-80 mm so one step runs in a few minutes.",
+  "base": "antennas/racetrack_loop_2450_baseline.json",
+  "common": {
+    "domain": {"start": [-80, -80, -80], "stop": [80, 80, 80]},
+    "mesh": {"grid_mode": "feature", "max_cell_mm": 3, "growth_ratio": 1.3,
+             "max_cells": 8000000, "uniform_step_mm": null},
+    "solver": {"max_timesteps": 90000, "end_criteria": 0.0001},
+    "outputs": {"radiation_frequencies_hz": [2450000000], "include_polarization": false,
+                "radiation_grid": {"theta_step_deg": 5, "phi_step_deg": 5}}
+  },
+  "steps": [
+    {"name": "feed1", "mesh": {"refinements": [
+      {"start": [-20, -4, -28], "stop": [15, 4, 28], "resolution_mm": 1},
+      {"start": [9, -3, -7], "stop": [15, 3, 7], "resolution_mm": 1}]}},
+    {"name": "feed05", "mesh": {"refinements": [
+      {"start": [-20, -4, -28], "stop": [15, 4, 28], "resolution_mm": 1},
+      {"start": [9, -3, -7], "stop": [15, 3, 7], "resolution_mm": 0.5}]}},
+    {"name": "feed025", "mesh": {"refinements": [
+      {"start": [-20, -4, -28], "stop": [15, 4, 28], "resolution_mm": 0.5},
+      {"start": [9, -3, -7], "stop": [15, 3, 7], "resolution_mm": 0.25}]}}
+  ]
+}

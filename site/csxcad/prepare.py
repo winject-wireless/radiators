@@ -11,6 +11,7 @@ No runtime CDN: the published page and the Android APK load only local files.
 """
 import argparse
 import hashlib
+import os
 import re
 import json
 from pathlib import Path
@@ -153,20 +154,42 @@ def collect_examples():
 
 
 def verify_shell(out: Path):
-    """Every path the service worker precaches must exist in the build.
+    """The service worker's shell must list every file it needs, and no others.
 
     sw.js adds the shell entries individually, so a missing file no longer
     fails the install; without this check it would instead disappear silently
-    and only break offline use (and in-browser simulation) later.
+    and only break offline use (and in-browser simulation) later. The shell is
+    served cache-first, so a module imported by a shell module but left off the
+    list is worse than absent: offline it cannot be resolved at all, and online
+    it is fetched network-first, which lets one build import another build's
+    code.
     """
     text = (out / "sw.js").read_text()
     body = text.split("const SHELL = [", 1)[1].split("];", 1)[0]
     body = re.sub(r"//[^\n]*", "", body)  # the list may carry // comments
     paths = [entry.strip().strip('",\'') for entry in body.replace("\n", " ").split(",")]
-    missing = sorted({p for p in paths if p and p not in ("./",) and not (out / p[2:]).is_file()})
+    paths = [p for p in paths if p]
+    missing = sorted({p for p in paths if p not in ("./",) and not (out / p[2:]).is_file()})
     if missing:
         raise RuntimeError("service worker shell lists missing file(s): " + ", ".join(missing))
-    print(f"service worker shell: {len([p for p in paths if p])} path(s) present")
+
+    listed = {p[2:] for p in paths if p.startswith("./")}
+    unlisted = set()
+    for entry in sorted(listed):
+        if not entry.endswith(".js"):
+            continue
+        source = out / entry
+        for spec in re.findall(r"""^\s*(?:import|export)[^'"\n]*?from\s*['"]([^'"]+)['"]""",
+                               source.read_text(), re.MULTILINE):
+            if not spec.startswith("."):
+                continue  # bare specifier: not ours to precache
+            target = os.path.normpath(os.path.join(os.path.dirname(entry), spec))
+            if target not in listed and (out / target).is_file():
+                unlisted.add(f"{target} (imported by {entry})")
+    if unlisted:
+        raise RuntimeError("service worker shell is missing module(s) its own modules import: "
+                           + ", ".join(sorted(unlisted)))
+    print(f"service worker shell: {len(paths)} path(s) present, imports all listed")
 
 
 def build(out: Path):
