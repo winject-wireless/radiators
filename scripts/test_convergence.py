@@ -361,6 +361,17 @@ class PortAuditTests(unittest.TestCase):
         self.assertEqual(record["off_grid_mm"], [0.0, 0.0, 0.0])
         self.assertEqual(record["cells_along_excitation"], 1)
 
+    def test_a_flat_face_outside_the_grid_says_so(self):
+        # The audit runs before the domain is checked, so the port may be off
+        # the grid altogether; naming a line on the wrong side of it would read
+        # as nonsense ("y = 200 mm lies between 96 and 96").
+        lines = [[358.4, 360.0, 361.6], [12.8, 14.4, 16.0], [-4.0, -2.4, -0.8, 0.8, 2.4, 4.0]]
+        _, messages = port_discretization(
+            lines, {"id": 1, "type": "lumped", "direction": "z",
+                    "start": [360, 200, -0.8], "stop": [360, 200, 0.8]}, 2.45e9)
+        self.assertEqual([level for level, _ in messages], ["error"])
+        self.assertIn("y = 200 mm is outside the y grid (12.8 to 16)", messages[0][1])
+
     def test_a_port_with_transverse_extent_need_not_sit_on_a_line(self):
         # Only a face with NO extent has to coincide with a line; a box that
         # spans cells always contains edges to excite.

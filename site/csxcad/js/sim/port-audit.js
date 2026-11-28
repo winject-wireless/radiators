@@ -72,13 +72,14 @@ export function conductorAt(previews, point, { unchecked } = {}) {
 
 // (record, messages) for one port, each message {level, message} with level
 // "error" (the result is meaningless), "warning" or "note".
-function nearestBelow(lines, value) {
+// The grid lines either side of `value`, or null where it is off the grid: a
+// port can be audited before the domain is checked, so `value` may lie outside
+// this axis entirely, and naming a line on the wrong side of it reads as
+// nonsense ("y = 200 mm lies between 96 and 96").
+function bracketingLines(lines, value) {
   const below = lines.filter(v => v <= value + GRID_TOLERANCE_MM);
-  return below.length ? Math.max(...below) : Math.min(...lines);
-}
-function nearestAbove(lines, value) {
   const above = lines.filter(v => v >= value - GRID_TOLERANCE_MM);
-  return above.length ? Math.min(...above) : Math.max(...lines);
+  return [below.length ? Math.max(...below) : null, above.length ? Math.min(...above) : null];
 }
 
 export function portDiscretization(meshLines, port, f0, previews) {
@@ -130,8 +131,14 @@ export function portDiscretization(meshLines, port, f0, previews) {
   // ports, so this is easy to hit there.
   const flat = [0, 1, 2].filter(n => cells[n] === 0 && record.off_grid_mm[n]);
   if (flat.length) {
-    const where = flat.map(n => `${"xyz"[n]} = ${g(lo[n], 6)} mm lies between `
-      + `${g(nearestBelow(meshLines[n], lo[n]), 6)} and ${g(nearestAbove(meshLines[n], lo[n]), 6)}`).join(", ");
+    const where = flat.map(n => {
+      const [below, above] = bracketingLines(meshLines[n], lo[n]);
+      if (below === null || above === null) {
+        return `${"xyz"[n]} = ${g(lo[n], 6)} mm is outside the ${"xyz"[n]} grid `
+          + `(${g(Math.min(...meshLines[n]), 6)} to ${g(Math.max(...meshLines[n]), 6)})`;
+      }
+      return `${"xyz"[n]} = ${g(lo[n], 6)} mm lies between ${g(below, 6)} and ${g(above, 6)}`;
+    }).join(", ");
     messages.push({ level: "error", message: `${name} has no extent along `
       + `${flat.map(n => "xyz"[n]).join(", ")} and does not sit on a grid line of `
       + `${flat.length === 1 ? "that axis" : "those axes"}: ${where}. openEMS will find no cells `
