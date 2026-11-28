@@ -460,6 +460,7 @@ def main():
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--tls-cert", type=Path)
     p.add_argument("--tls-key", type=Path)
+    p.add_argument("--allow-insecure-http", action="store_true", help="Plain HTTP on non-loopback (dev/LAN only)")
     p.add_argument("--origin", action="append", default=[], help="Allowed editor origin; repeat as needed")
     p.add_argument("--image", default="radiators-openems:ci")
     p.add_argument("--max-cpus", type=int, default=min(os.cpu_count() or 2, 16))
@@ -476,8 +477,8 @@ def main():
         p.error("Set RADIATORS_RUNNER_TOKEN (at least 24 chars), --origin, positive --retain and nonnegative --timeout")
     if bool(args.tls_cert) != bool(args.tls_key):
         p.error("TLS requires both --tls-cert and --tls-key")
-    if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost"):
-        p.error("Plain HTTP may only bind loopback; use TLS or an HTTPS reverse proxy")
+    if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost") and not args.allow_insecure_http:
+        p.error("Plain HTTP may only bind loopback; use TLS, an HTTPS reverse proxy, or --allow-insecure-http")
     if not (1 <= args.port <= 65535 and args.max_cpus >= 1 and args.max_timesteps >= 1):
         p.error("Invalid runner resource limits or port")
     tls = None
