@@ -42,6 +42,48 @@ Three separate things were wrong with the feed, in order of severity.
    port drifted from X = +11 Ω at a 1 mm feed cell to +34 Ω at 0.25 mm, purely
    because the feed strip shrank with the mesh.
 
+## What the ladders measure
+
+| ladder | steps | efficiency | verdict |
+|---|---|---|---|
+| `dipole_pec` | 6 / 4 / 3 mm | 99.97–99.99% | **CONVERGED** |
+| `racetrack_loop_pec` | feed 1 / 0.5 / 0.25 mm | 99.88 / 99.77 / 99.74% | **CONVERGED** |
+| `yagi_racetrack_loop` | feed 1 / 0.5 mm | 100.40 / 100.31% | **NOT CONVERGED** (R, X, realized gain) |
+
+The Yagi is the honest limit of this feed model. Moving its port into the air
+gap fixed the efficiency collapse outright — on the shipped feed it read 92.66%
+at a 1 mm feed mesh and 82.93% at 0.5 mm, with X running from +47.9 to +99.0 Ω;
+in the air gap it reads 100.40% and 100.31%, and the directivity it always
+reported (12.013 → 12.031 dBi) is confirmed rather than changed:
+
+| 15-director Yagi, 2.45 GHz | feed 1 mm | feed 0.5 mm |
+|---|---|---|
+| port spans the 8 mm centreline gap: efficiency | 92.66% | **82.93%** |
+| port spans the 8 mm centreline gap: R, X | 285.9, +47.9 Ω | 284.2, +99.0 Ω |
+| port spans the 8 mm centreline gap: realized gain | 8.643 dBi | 7.914 dBi |
+| port spans the 4 mm air gap: efficiency | **100.40%** | **100.31%** |
+| port spans the 4 mm air gap: R, X | 264.3, +8.5 Ω | 233.5, +16.5 Ω |
+| port spans the 4 mm air gap: realized gain | 9.315 dBi | 9.672 dBi |
+| max directivity (air-gap feed) | 12.016 dBi | 12.031 dBi |
+
+Against the acceptance criteria the air-gap Yagi passes on directivity
+(0.015 dB), S11 (0.44 dB) and efficiency (100.4 / 100.3%, i.e. within the
+95–105% window, the excess above 100% being numerical), and **fails** on
+R (−11.7%, limit 5%), X (+8.0 Ω, limit 5 Ω) and realized gain (+0.357 dB,
+limit 0.3 dB) — the gain only because the mismatch follows R and X.
+
+That residual is defect 3 below, not a new fault: the port has no transverse
+extent, so its feed strip is one mesh cell wide and shrinks as the mesh is
+refined. The loop alone absorbs this (ΔR ≤ 3.3% over a 4× range) because its
+feed-point resistance is low; the Yagi's driven loop sits at 230–290 Ω, where
+the same absolute drift is a larger fraction and the reactance is more
+sensitive. Efficiency is unaffected because it is a ratio of two powers that
+both scale with the feed strip. **A converged Yagi input impedance needs a feed
+with a mesh-independent transverse width** — a short pair of flat terminals
+across the gap, not a wider port box, since a box re-introduces the overlap of
+defect 1 through its PEC caps. Until then, read the Yagi's directivity and
+efficiency from these runs and treat its R and X as accurate to roughly 10%.
+
 Nothing was wrong with the solver, the NF2FF box or the post-processing
 formulas. Specifically ruled out by measurement:
 
@@ -138,7 +180,8 @@ The three committed ladders are:
 - `tests/fixtures/convergence/racetrack_loop_pec.json` — the 2.45 GHz loop,
   three steps, a few minutes each.
 - `tests/fixtures/convergence/yagi_racetrack_loop.json` — the full Yagi, two
-  steps at roughly 3.3 M cells and half an hour each. Not for CI.
+  steps at roughly 3.3 M cells and half an hour each. Not for CI, and it does
+  not pass yet: see the table above.
 
 `scripts/test_convergence.py` tests the harness and the validation logic
 against measured numbers from these antennas without running openEMS, and
