@@ -25,6 +25,10 @@ LOSSLESS_EFFICIENCY_MIN = 0.95
 # Measured on the 2.45 GHz racetrack loop: a 4 mm gap (0.033 wavelengths)
 # balances its power to 0.2%, an 8 mm one (0.065) to 1% at best.
 MAX_PORT_LENGTH_WAVELENGTHS = 0.05
+# A port coordinate this close to a grid line counts as on it: openEMS compares
+# the box against the grid in absolute coordinates, and configs are written in
+# round millimetres, so the slack only has to absorb float formatting.
+GRID_TOLERANCE_MM = 1e-6
 
 
 def run_capturing_output(action, echo=None):
@@ -180,6 +184,16 @@ def lossless_materials(config):
     return True
 
 
+def nearest_below(lines, value):
+    below = [v for v in lines if v <= value + GRID_TOLERANCE_MM]
+    return max(below) if below else min(lines)
+
+
+def nearest_above(lines, value):
+    above = [v for v in lines if v >= value - GRID_TOLERANCE_MM]
+    return min(above) if above else max(lines)
+
+
 def port_discretization(mesh_lines, port, f0_hz, occupied=None):
     """Describe a lumped port as the final grid sees it, and judge it.
 
@@ -206,12 +220,17 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
     wavelength_mm = 299792458.0 / float(f0_hz) * 1000.0
     length_mm = snapped_high[axis] - snapped_low[axis]
     transverse = [cells[n] for n in range(3) if n != axis]
+    # How far the port had to be moved to reach the grid it is reported on.
+    # openEMS does NOT snap: a zero-thickness face lying strictly between two
+    # lines encloses no primary edge, so the excitation box is simply unused.
+    offsets = [max(abs(snapped_low[n] - low[n]), abs(snapped_high[n] - high[n])) for n in range(3)]
     record = {
         "port_id": int(port.get("id", port.get("port_number", 1))),
         "type": port.get("type"),
         "direction": "xyz"[axis],
         "snapped_start_mm": snapped_low,
         "snapped_stop_mm": snapped_high,
+        "off_grid_mm": [o if o > GRID_TOLERANCE_MM else 0.0 for o in offsets],
         "cells": cells,
         "cells_along_excitation": cells[axis],
         "cells_transverse": transverse,
@@ -228,6 +247,22 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
         messages.append(("error", f"{name} snaps to zero length along {record['direction']}: openEMS "
                         "skips its lumped element, so the port has no reference resistance "
                         "and the result is meaningless. Align the port with grid lines."))
+        return record, messages
+    # A port with no extent along an axis must SIT ON a line of that axis.
+    # openEMS takes the box as given, so a zero-thickness face between two
+    # lines contains no edge to excite: the run then reports "Unused primitive
+    # ... port_excite_<n>", every energy sample is zero, and nothing else in
+    # the output looks wrong. A uniform grid is built from the domain alone,
+    # with no line added for geometry or ports, so this is easy to hit there.
+    flat = [n for n in range(3) if cells[n] == 0 and record["off_grid_mm"][n]]
+    if flat:
+        where = ", ".join(f"{'xyz'[n]} = {low[n]:.6g} mm lies between {nearest_below(mesh_lines[n], low[n]):.6g} "
+                          f"and {nearest_above(mesh_lines[n], low[n]):.6g}" for n in flat)
+        messages.append(("error",
+            f"{name} has no extent along {', '.join('xyz'[n] for n in flat)} and does not sit on a "
+            f"grid line of {'that axis' if len(flat) == 1 else 'those axes'}: {where}. openEMS will "
+            "find no cells for the excitation and the run will produce no fields. Move the port onto "
+            "the grid, or use grid_mode 'feature', which adds lines at the port."))
         return record, messages
     if any(n == 0 for n in transverse):
         def cell_width(n):

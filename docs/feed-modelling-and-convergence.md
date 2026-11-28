@@ -113,6 +113,17 @@ formulas. Specifically ruled out by measurement:
   the conductor is a flat terminal pair. For a round conductor, a zero-width
   port in the gap is usually the better of the two: a wide box adds PEC caps
   the width of the box, which again overlap a rounded conductor.
+- **Put the port on the grid.** openEMS does not snap a port to the mesh: it
+  takes the box as given, so a face with no thickness that lies *between* two
+  lines encloses no primary edge. The excitation box is then unused, every
+  energy sample is zero, and nothing else in the output looks wrong. This is
+  easy to hit under `grid_mode: "uniform"`, where the grid is a plain
+  `linspace` over the domain and **no line is added for geometry or for
+  ports** — unlike `"feature"` mode, which adds lines at both. A zero-width
+  port in a uniform grid must therefore have its flat coordinates chosen by
+  hand to land on grid lines, and those lines must also fall inside the air
+  gap. If the geometry's gap and the uniform step cannot both be satisfied,
+  use `"feature"` mode rather than moving the port into the metal.
 - **Never** read an impedance or an efficiency from a single mesh. Run the
   ladder.
 
@@ -134,8 +145,9 @@ in-browser runs) add to `result.json`:
   warnings. The editor shows these on the result panel.
 
 A warning is raised when a port snaps to zero length (openEMS would silently
-skip its lumped element), when a port overlaps a conductor, when a port is
-longer than 0.05 λ, when the run did not reach its energy criterion, and when a
+skip its lumped element), when a port with no extent along an axis does not sit
+on a grid line of that axis (openEMS would find no cells to excite), when a
+port overlaps a conductor, when a port is longer than 0.05 λ, when the run did not reach its energy criterion, and when a
 lossless model radiates less than 95% or more than 102% of its accepted power.
 Radiation efficiency is always reported as measured — never clamped, scaled or
 forced towards 100%.
