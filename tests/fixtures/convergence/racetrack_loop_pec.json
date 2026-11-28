@@ -6,7 +6,7 @@
     "domain": {"start": [-80, -80, -80], "stop": [80, 80, 80]},
     "mesh": {"grid_mode": "feature", "max_cell_mm": 3, "growth_ratio": 1.3,
              "max_cells": 8000000, "uniform_step_mm": null},
-    "solver": {"max_timesteps": 30000, "end_criteria": 0.0001},
+    "solver": {"max_timesteps": 90000, "end_criteria": 0.0001},
     "outputs": {"radiation_frequencies_hz": [2450000000], "include_polarization": false,
                 "radiation_grid": {"theta_step_deg": 5, "phi_step_deg": 5}}
   },
