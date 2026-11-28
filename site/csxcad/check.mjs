@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sweepWarnings, evaluate, parameterSets, resolveCase, fieldToValue, valueToField, renameParameter, sweepValues, parseUnitField, formatUnitField, normalizeWorkspaceUnits, resolveTemplate, parseEndCriteria, sameResolvedInput } from "./js/params.js";
-import { tessellate, solverBounds, displayBounds, helixPoints, transformer } from "./js/geometry.js";
+import { tessellate, solverBounds, displayBounds, helixPoints, transformer, CAP_RINGS } from "./js/geometry.js";
 import { checkCase } from "./js/checks.js";
 import { STARTER, SHAPES } from "./js/schema.js";
 import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/scriptcore.js";
@@ -271,7 +271,7 @@ assert.throws(() => expandScripts({ materials: [], scripts: { t: { source: SCRIP
     // hemispherical cap at each end. The cap is tessellated as `rings`
     // polygonal frustums plus a cone, so its volume is exact, not spherical.
     closedOutward({shape:"wire",points:[start,stop],wire_diameter:2,transform},
-                  wireArea*length+2*domeVolume(1,10,4));
+                  wireArea*length+2*domeVolume(1,10,CAP_RINGS));
   }
 }
 
@@ -717,6 +717,8 @@ print(json.dumps([refinement_seeds(*args) for args in json.load(sys.stdin)]))
      port({start:[360,14.7,-2],stop:[360,14.7,2]})],            // off-grid flat face
     [[[358.4,360,361.6],[12.8,14.4,16],[-4,-2.4,-0.8,.8,2.4,4]],
      port({start:[360,14.4,-.8],stop:[360,14.4,.8]})],          // the same port, on grid
+    [[[358.4,360,361.6],[12.8,14.4,16],[-4,-2.4,-0.8,.8,2.4,4]],
+     port({start:[360,200,-.8],stop:[360,200,.8]})],            // flat face off the grid entirely
   ];
   const native=py(`
 import json,sys
@@ -732,7 +734,7 @@ print(json.dumps(out))
     const js=portDiscretization(mesh,p,2.45e9,null);
     const ref=native[i];
     for(const key of ["port_id","type","direction","cells","cells_along_excitation","cells_transverse",
-                      "snapped_start_mm","snapped_stop_mm"])
+                      "snapped_start_mm","snapped_stop_mm","off_grid_mm"])
       assert.deepEqual(js.record[key],ref.record[key],`${key} differs for case ${i}`);
     assert.ok(Math.abs(js.record.length_mm-ref.record.length_mm)<1e-9);
     assert.ok(Math.abs(js.record.length_wavelengths-ref.record.length_wavelengths)<1e-9);

@@ -184,14 +184,16 @@ def lossless_materials(config):
     return True
 
 
-def nearest_below(lines, value):
+def bracketing_lines(lines, value):
+    """The grid lines either side of `value`, or None when it is off the grid.
+
+    A port can be audited before the domain is checked, so `value` may lie
+    outside this axis entirely; say so rather than naming a line on the wrong
+    side of it.
+    """
     below = [v for v in lines if v <= value + GRID_TOLERANCE_MM]
-    return max(below) if below else min(lines)
-
-
-def nearest_above(lines, value):
     above = [v for v in lines if v >= value - GRID_TOLERANCE_MM]
-    return min(above) if above else max(lines)
+    return (max(below) if below else None, min(above) if above else None)
 
 
 def port_discretization(mesh_lines, port, f0_hz, occupied=None):
@@ -256,8 +258,14 @@ def port_discretization(mesh_lines, port, f0_hz, occupied=None):
     # with no line added for geometry or ports, so this is easy to hit there.
     flat = [n for n in range(3) if cells[n] == 0 and record["off_grid_mm"][n]]
     if flat:
-        where = ", ".join(f"{'xyz'[n]} = {low[n]:.6g} mm lies between {nearest_below(mesh_lines[n], low[n]):.6g} "
-                          f"and {nearest_above(mesh_lines[n], low[n]):.6g}" for n in flat)
+        def between(n):
+            below, above = bracketing_lines(mesh_lines[n], low[n])
+            axis_name = "xyz"[n]
+            if below is None or above is None:
+                return (f"{axis_name} = {low[n]:.6g} mm is outside the {axis_name} grid "
+                        f"({min(mesh_lines[n]):.6g} to {max(mesh_lines[n]):.6g})")
+            return f"{axis_name} = {low[n]:.6g} mm lies between {below:.6g} and {above:.6g}"
+        where = ", ".join(between(n) for n in flat)
         messages.append(("error",
             f"{name} has no extent along {', '.join('xyz'[n] for n in flat)} and does not sit on a "
             f"grid line of {'that axis' if len(flat) == 1 else 'those axes'}: {where}. openEMS will "

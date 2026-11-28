@@ -100,6 +100,9 @@ function cap(mesh, R, center, flip) {
     if (flip) mesh.tri(c, R[k], R[j]); else mesh.tri(c, R[j], R[k]);
   }
 }
+// Latitude bands per hemispherical wire cap; the tests reproduce this
+// tessellation exactly when checking the display volume.
+export const CAP_RINGS = 4;
 // Hemispherical end cap, used to draw a wire the way the solver models it.
 // CSXCAD's CSPrimWire is a capsule -- it fills every point within `r` of the
 // centreline polyline -- so its metal reaches one radius PAST the first and
@@ -109,7 +112,7 @@ function cap(mesh, R, center, flip) {
 // `flip` follows cap()'s convention for this end of the tube. The latitude
 // bridges take the opposite one: (u, v) keeps the tube's handedness, which is
 // reversed relative to a cap whose outward axis points back down the tube.
-function dome(mesh, R, center, axis, u, v, r, rings = 4, flip = false) {
+function dome(mesh, R, center, axis, u, v, r, rings = CAP_RINGS, flip = false) {
   let previous = R;
   for (let k = 1; k < rings; k++) {
     const phi = Math.PI / 2 * k / rings;
@@ -222,7 +225,7 @@ export function hemisphereMesh(radius, thickness = null, lat = 10, az = 32) {
   return { verts, faces };
 }
 
-function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500, caps = 4) {
+function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500) {
   // Down-sample very long curves for display only; the export keeps all points.
   const stride = Math.max(1, Math.ceil(pts.length / maxRings));
   const P = pts.filter((_, i) => i % stride === 0);
@@ -236,10 +239,10 @@ function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500, caps = 4) {
     const v = cross(t, u);
     const R = ring(mesh, P[i], u, v, r, sides);
     if (prevRing) bridge(mesh, prevRing, R, true);
-    else dome(mesh, R, P[i], mul(t, -1), u, v, r, caps, true);
+    else dome(mesh, R, P[i], mul(t, -1), u, v, r, CAP_RINGS, true);
     prevU = u; prevRing = R; prevT = t;
   }
-  dome(mesh, prevRing, P[P.length - 1], prevT, prevU, cross(prevT, prevU), r, caps, false);
+  dome(mesh, prevRing, P[P.length - 1], prevT, prevU, cross(prevT, prevU), r, CAP_RINGS, false);
 }
 
 // Returns { positions:Float32Array, indices:Uint32Array, flat:boolean }
