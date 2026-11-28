@@ -249,6 +249,16 @@ assert.throws(() => expandScripts({ materials: [], scripts: { t: { source: SCRIP
     assert.ok(volume>0,g.shape+" inward winding");
     assert.ok(Math.abs(volume-expectedVolume)/expectedVolume<1e-5,g.shape+" wrong signed volume "+volume);
   }
+  // Exact volume of one tessellated hemispherical cap: `rings` polygonal
+  // frustums (planar lateral faces, so the frustum formula is exact) plus the
+  // cone to the pole.
+  const domeVolume=(r,sides,rings)=>{
+    const A1=sides/2*Math.sin(2*Math.PI/sides);
+    const a=k=>r*Math.cos(Math.PI/2*k/rings), s=k=>r*Math.sin(Math.PI/2*k/rings);
+    let V=0;
+    for(let k=0;k<rings-1;k++) V+=(s(k+1)-s(k))*(a(k)**2+a(k+1)**2+a(k)*a(k+1));
+    return A1/3*(V+(r-s(rings-1))*a(rings-1)**2);
+  };
   const n=32,area=r=>n/2*r*r*Math.sin(2*Math.PI/n);
   for(const [start,stop] of [[[0,0,0],[0,0,30]],[[0,0,30],[0,0,0]],[[1,2,3],[9,-5,20]]]){
     const length=Math.hypot(...sub(stop,start));
@@ -256,8 +266,35 @@ assert.throws(() => expandScripts({ materials: [], scripts: { t: { source: SCRIP
     closedOutward({shape:"cylinder",start,stop,radius:4,transform},area(4)*length);
     closedOutward({shape:"cylindrical_shell",start,stop,radius:4,thickness:2,transform},(area(5)-area(3))*length);
     const wireArea=5*Math.sin(2*Math.PI/10);
-    closedOutward({shape:"wire",points:[start,stop],wire_diameter:2,transform},wireArea*length);
+    // A wire is a CAPSULE, not a flat-ended tube: CSPrimWire fills every point
+    // within the radius of the centreline, so the display mesh carries a
+    // hemispherical cap at each end. The cap is tessellated as `rings`
+    // polygonal frustums plus a cone, so its volume is exact, not spherical.
+    closedOutward({shape:"wire",points:[start,stop],wire_diameter:2,transform},
+                  wireArea*length+2*domeVolume(1,10,4));
   }
+}
+
+// A wire's drawn metal must reach one radius past its end centreline points,
+// the way the solver models it. Drawing a flat cap there understates the
+// conductor by a radius at each end, which is how a lumped port comes to be
+// drawn across metal the picture showed as air (docs/feed-modelling-and-convergence.md).
+{
+  const r=2, pts=[[12,0,4],[12,0,20]];
+  const [lo,hi]=displayBounds({shape:"wire",points:pts,wire_diameter:2*r});
+  assert.ok(Math.abs(lo[2]-(4-r))<1e-9,`wire must start a radius below its first point, got ${lo[2]}`);
+  assert.ok(Math.abs(hi[2]-(20+r))<1e-9,`wire must end a radius past its last point, got ${hi[2]}`);
+  assert.ok(Math.abs(lo[0]-(12-r))<1e-9&&Math.abs(hi[0]-(12+r))<1e-9,"wire transverse extent");
+  // Two wires facing each other across a gap: the air the renderer shows must
+  // be the air the solver sees, so a port drawn to fill it is correct.
+  const gapOf=(z,radius)=>{
+    const up=displayBounds({shape:"wire",points:[[0,0,z],[0,0,z+16]],wire_diameter:2*radius});
+    const dn=displayBounds({shape:"wire",points:[[0,0,-z],[0,0,-z-16]],wire_diameter:2*radius});
+    return up[0][2]-dn[1][2];
+  };
+  // The racetrack loop: centrelines 8 mm apart, 2 mm radius -> a 4 mm air gap.
+  assert.ok(Math.abs(gapOf(4,2)-4)<1e-9,`loop feed gap must be 4 mm, got ${gapOf(4,2)}`);
+  assert.ok(Math.abs(gapOf(4,0.5)-7)<1e-9,`thin-wire gap must be 7 mm, got ${gapOf(4,0.5)}`);
 }
 
 // Built-in tapered cylinder: closed, outward-oriented mesh with the right volume
