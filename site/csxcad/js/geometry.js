@@ -100,6 +100,29 @@ function cap(mesh, R, center, flip) {
     if (flip) mesh.tri(c, R[k], R[j]); else mesh.tri(c, R[j], R[k]);
   }
 }
+// Latitude bands per hemispherical wire cap; the tests reproduce this
+// tessellation exactly when checking the display volume.
+export const CAP_RINGS = 4;
+// Hemispherical end cap, used to draw a wire the way the solver models it.
+// CSXCAD's CSPrimWire is a capsule -- it fills every point within `r` of the
+// centreline polyline -- so its metal reaches one radius PAST the first and
+// last centreline point. Drawing a flat cap at those points understates the
+// conductor by a radius at each end, which is exactly how a lumped port comes
+// to be drawn across metal that the picture said was air.
+// `flip` follows cap()'s convention for this end of the tube. The latitude
+// bridges take the opposite one: (u, v) keeps the tube's handedness, which is
+// reversed relative to a cap whose outward axis points back down the tube.
+function dome(mesh, R, center, axis, u, v, r, rings = CAP_RINGS, flip = false) {
+  let previous = R;
+  for (let k = 1; k < rings; k++) {
+    const phi = Math.PI / 2 * k / rings;
+    const next = ring(mesh, add(center, mul(axis, r * Math.sin(phi))),
+                      u, v, r * Math.cos(phi), R.length);
+    bridge(mesh, previous, next, !flip);
+    previous = next;
+  }
+  cap(mesh, previous, add(center, mul(axis, r)), flip);
+}
 
 function cylinderMesh(mesh, a, b, rOuter, rInner, n = 32) {
   const axis = unit(sub(b, a));
@@ -207,7 +230,7 @@ function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500) {
   const stride = Math.max(1, Math.ceil(pts.length / maxRings));
   const P = pts.filter((_, i) => i % stride === 0);
   if (P[P.length - 1] !== pts[pts.length - 1]) P.push(pts[pts.length - 1]);
-  let prevU = null, prevRing = null;
+  let prevU = null, prevRing = null, prevT = null;
   for (let i = 0; i < P.length; i++) {
     const t = unit(sub(P[Math.min(i + 1, P.length - 1)], P[Math.max(i - 1, 0)]));
     let u;
@@ -216,10 +239,10 @@ function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500) {
     const v = cross(t, u);
     const R = ring(mesh, P[i], u, v, r, sides);
     if (prevRing) bridge(mesh, prevRing, R, true);
-    else cap(mesh, R, P[i], true);
-    prevU = u; prevRing = R;
+    else dome(mesh, R, P[i], mul(t, -1), u, v, r, CAP_RINGS, true);
+    prevU = u; prevRing = R; prevT = t;
   }
-  cap(mesh, prevRing, P[P.length - 1], false);
+  dome(mesh, prevRing, P[P.length - 1], prevT, prevU, cross(prevT, prevU), r, CAP_RINGS, false);
 }
 
 // Returns { positions:Float32Array, indices:Uint32Array, flat:boolean }
