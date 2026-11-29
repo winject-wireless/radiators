@@ -175,13 +175,34 @@ function checkFeed(p,a,b,k,conductors,mesh,warn,getGrid){
     if(points.length===1&&best>=-EPS&&hit.curved){
       const other=[0,1,2].filter(i=>i!==k),delta=Math.max(1e-3,Math.min(.05,length/20));
       const neighbors=other.flatMap(i=>[-1,1].map(sign=>sample.map((v,j)=>v+(j===i?sign*delta:0))));
-      if(neighbors.every(q=>hit.distance(q)>EPS)){
-        warn("Lumped-port "+name+" terminal touches "+hit.name+" only at a point/tip; contact may disappear on the FDTD grid. Consider a finite contact face.");
-        let spacing=nominal;
-        if(mesh?.grid_mode!=="uniform"){
-          if(mesh?.local_min_cell_mm>0&&Math.max(...hit.bounds[1].map((v,i)=>v-hit.bounds[0][i]))<=(mesh.auto_refine_max_span_mm??40))spacing=Math.min(spacing,mesh.local_min_cell_mm);
-          for(const r of mesh?.refinements||[])if(r?.enabled!==false&&r.resolution_mm>0&&r.start?.every((v,i)=>sample[i]>=v&&sample[i]<=r.stop[i]))spacing=Math.min(spacing,r.resolution_mm);
-        }
+      let spacing=nominal;
+      if(mesh?.grid_mode!=="uniform"){
+        if(mesh?.local_min_cell_mm>0&&Math.max(...hit.bounds[1].map((v,i)=>v-hit.bounds[0][i]))<=(mesh.auto_refine_max_span_mm??40))spacing=Math.min(spacing,mesh.local_min_cell_mm);
+        for(const r of mesh?.refinements||[])if(r?.enabled!==false&&r.resolution_mm>0&&r.start?.every((v,i)=>sample[i]>=v&&sample[i]<=r.stop[i]))spacing=Math.min(spacing,r.resolution_mm);
+      }
+      // Tangency makes the contact a point in CAD, but what the solver needs is
+      // metal on the edges leaving that point along the excitation axis. Measure
+      // how far the conductor actually continues outward from the terminal and
+      // compare it with the cell the mesh will put there: a run shorter than one
+      // cell cannot be guaranteed to contain an edge, so the contact really may
+      // vanish. This separates the two cases the old fixed-offset probe
+      // conflated. A SOLID cap -- how a wire fed inside its air gap necessarily
+      // ends, on the apex of its capsule -- continues for a whole radius and is
+      // sound at any cell size. A THIN SHELL continues only for its wall
+      // thickness, so it stays flagged until the mesh resolves that wall, which
+      // is the geometry this warning was written for.
+      const outward=Math.sign(end[k]-(name==="start"?b[k]:a[k]))||1;
+      const step=spacing/8;
+      let depth=0;
+      for(let d=step/2;d<=4*spacing;d+=step){
+        const q=sample.map((v,j)=>v+(j===k?outward*d:0));
+        if(!conductors.some(c=>c.distance(q)<=EPS))break;
+        depth=d+step/2;
+      }
+      if(depth<spacing&&neighbors.every(q=>hit.distance(q)>EPS)){
+        warn("Lumped-port "+name+" terminal touches "+hit.name+" only at a point/tip: metal continues just "+
+          Number(depth.toPrecision(3))+" mm along "+"xyz"[k]+" beyond it, less than the "+Number(spacing.toPrecision(3))+
+          " mm cell the mesh puts there, so the contact may disappear on the FDTD grid. Refine around the terminal or use a finite contact face.");
         if(spacing>Math.min(length/4,hit.feature?hit.feature/2:0.5))
           warn("Feed-tip mesh near "+hit.name+": requested local spacing "+Number(spacing.toPrecision(3))+" mm may be too coarse for the contact. Refine around the terminal and check convergence.");
       }
