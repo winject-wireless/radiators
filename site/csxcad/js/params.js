@@ -338,7 +338,11 @@ export function resolveCase(config, parameters) {
   delete base.generator;
   delete base.workspace_units; // editor metadata, not a solver input
   // Disabled editor objects remain in the source, but do not resolve parameters or scripts.
-  if(Array.isArray(base.geometry))base.geometry=base.geometry.filter(g=>g?.enabled!==false);
+  if(Array.isArray(base.geometry))base.geometry=base.geometry.filter(g=>g?.enabled!==false).map(g=>{
+    if(!g||typeof g!=="object"||Array.isArray(g))return g;
+    delete g.editor_color; // viewport-only; never changes a resolved simulation or its cache key
+    return g;
+  });
   if(Array.isArray(base.probes))base.probes=base.probes.filter(p=>p?.enabled!==false);
   if(Array.isArray(base.mesh?.refinements))base.mesh.refinements=base.mesh.refinements.filter(r=>r?.enabled!==false);
   const resolved=resolveTemplate(base, parameters);
