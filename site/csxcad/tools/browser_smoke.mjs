@@ -303,6 +303,36 @@ try {
   });
   assert.deepEqual(smooth,{wireEdges:false,wireSilhouette:true,boxEdges:true,rodEdges:true,seams:1});
   console.log("Round wire retains silhouette but no tessellation edges: PASS");
+  // Compare outline weights at two zoom levels in both camera projections.
+  // Both feature edges and intersection seams must fade below a device pixel.
+  const weights=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    const sample=()=>{
+      v.updateOutlineStyle();
+      return {width:v.outlineWidth.value,
+        feature:v.parts.children[0].children.find(o=>o.isLineSegments).material.opacity,
+        seam:v.intersectionOutlines.children[0].material.opacity};
+    };
+    v.view("perspective");
+    const perspectiveNear=sample();
+    v.camera.position.sub(v.controls.target).multiplyScalar(16).add(v.controls.target);
+    v.controls.update();
+    const perspectiveFar=sample();
+    v.view("iso");
+    const orthoNear=sample();
+    v.camera.zoom/=16;
+    v.camera.updateProjectionMatrix();
+    const orthoFar=sample();
+    v.view("perspective");
+    v.updateOutlineStyle();
+    return [[perspectiveNear,perspectiveFar],[orthoNear,orthoFar]];
+  });
+  for(const [near,far] of weights){
+    assert.ok(near.width>0&&near.width<=1.35&&far.width<near.width/4);
+    assert.ok(far.feature<near.feature&&far.seam<near.seam);
+  }
+  console.log("CAD outlines become thinner at distant perspective and orthographic zoom: PASS");
+
 
   await openConfig(probeDoc);
   await page.getByRole("button",{name:"Edit current_driven",exact:true}).click();
