@@ -6,6 +6,8 @@
 //  3. every resolved component tessellates, and the repo's simulated
 //     antennas pass the pre-flight checks (no false positives)
 import assert from "node:assert/strict";
+import { deflateSync } from "node:zlib";
+import { decodeVTKArray, unpackPEC } from "./js/sim/pec-view.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +19,25 @@ import { STARTER, SHAPES } from "./js/schema.js";
 import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/scriptcore.js";
 import { buildModel } from "./js/sim/model.js";
 import { sampleDirection, angularValue, defaultProbe, planeSegments } from "./js/sim/radiation.js";
+
+// Native VTP uses separately base64-encoded header and compressed data.
+// Test multiple blocks, unit conversion, Int64 connectivity and malformed edges.
+{
+  const input=Buffer.alloc(40000,71);
+  const blocks=[deflateSync(input.subarray(0,32768)),deflateSync(input.subarray(32768))];
+  const header=Buffer.alloc(20);
+  [2,32768,7232,...blocks.map(b=>b.length)].forEach((x,i)=>header.writeUInt32LE(x,i*4));
+  const encoded=header.toString("base64")+Buffer.concat(blocks).toString("base64");
+  assert.deepEqual(Buffer.from(await decodeVTKArray(encoded)),input);
+  const pts=Buffer.alloc(24);pts.writeFloatLE(0.002,12);
+  const conn=Buffer.alloc(16);conn.writeBigInt64LE(1n,8);
+  const offs=Buffer.alloc(8);offs.writeBigInt64LE(2n);
+  const pec=unpackPEC(pts,conn,offs,2,1);
+  assert.deepEqual([...pec.indices],[0,1]);
+  assert.ok(Math.abs(pec.positions[3]-2)<1e-5);
+  conn.writeBigInt64LE(2n,8);
+  assert.throws(()=>unpackPEC(pts,conn,offs,2,1),/invalid edge index/);
+}
 
 // The editor's runner (same as js/script-worker.js, minus the worker).
 const editorRun = (source, argsJSON) => new Function("__args", scriptBody(source))(argsJSON);

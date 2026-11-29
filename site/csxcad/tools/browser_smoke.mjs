@@ -379,6 +379,25 @@ try {
   await page.locator("#meshToggle").click();
   assert.equal(await page.evaluate(()=>window.__csxcad.viewport.meshView.children.length),0);
   console.log("Mesh canvas preview: PASS");
+  // Exercise the real WASM PEC dump, its decoder and indexed viewport geometry.
+  await page.locator("#meshToggle").click();
+  await page.locator("#pecGenerate").click();
+  await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled,{}, {timeout:120000});
+  assert.match(await page.locator("#pecReadout").textContent(),/[1-9][0-9,]* native PEC edges/);
+  const nativePEC=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport,g=v.pecView.children[0]?.geometry;
+    let span=0;
+    if(g)for(const p of g.attributes.position.array)span=Math.max(span,Math.abs(p));
+    return {edges:g?.index.count/2,span,overlay:v.pecView.visible&&v.parts.visible};
+  });
+  assert.ok(nativePEC.edges>0&&nativePEC.overlay);
+  assert.ok(nativePEC.span>10&&nativePEC.span<200,"PEC coordinates must align with mm CAD");
+  await page.locator("#pecMode").selectOption("pec");
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&!window.__csxcad.viewport.parts.visible));
+  await page.locator("#pecMode").selectOption("cad");
+  assert.ok(await page.evaluate(()=>!window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  await page.locator("#meshToggle").click();
+  console.log("Native PEC preview and CAD/PEC display modes: PASS");
   // Clicking the already-active projection restores its home pose and framing.
   const cameraPose = () => page.evaluate(() => {
     const { camera, controls } = window.__csxcad.viewport;

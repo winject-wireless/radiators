@@ -2,6 +2,7 @@
 // case, runs it in the openEMS wasm build (Web Worker), shows progress and the results.
 import { OpenEMS } from "../../vendor/openems/openems.js";
 import { buildModel } from "./model.js";
+import { decodePEC } from "./pec-view.js";
 import { runSimulation, summarize, hasValidS11 } from "./run.js";
 import { lineChart, polarChart, smithChart } from "./plot.js";
 import { makeZip, openZip } from "./zip.js";
@@ -647,7 +648,8 @@ function updateProgress() {
 
 // This uses the pinned solver's actual PEC operator dump, not a voxelization
 // of the geometry preview. SetupFDTD deliberately returns 1 for --no-simulation.
-async function validateMesh(ctx) {
+export function pecPreviewAvailable(){return !sim.running&&!OpenEMS.unsupportedReason();}
+export async function validateMesh(ctx,{download=true}={}) {
   if(sim.running)return;
   const c=ctx.getCase();
   if(!c.config||OpenEMS.unsupportedReason())return;
@@ -673,11 +675,16 @@ async function validateMesh(ctx) {
       throw Error("PEC debug export unavailable (exit "+run.exitCode+"). Inspect openEMS log.");
     const data=await sim.ems.readFile("PEC_dump.vtp");
     if(!data?.byteLength)throw Error("PEC debug dump is empty");
-    const blob=new Blob([data],{type:"application/octet-stream"});
-    const a=h("a",{href:URL.createObjectURL(blob),download:ctx.slug()+"__"+c.id+".PEC_dump.vtp"});
-    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    if(download){
+      const blob=new Blob([data],{type:"application/octet-stream"});
+      const a=h("a",{href:URL.createObjectURL(blob),download:ctx.slug()+"__"+c.id+".PEC_dump.vtp"});
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    }
+    const pec=await decodePEC(data);
+    if(sim.aborting)throw Error("Stopped");
+    ctx.setPECPreview?.(c,pec);
     const ratio=solver.max_timesteps/solver.excitation_timesteps;
-    sim.summary="Mesh validated · "+(solver.timestep_s*1e15).toFixed(2)+" fs · excitation "+(solver.excitation_timesteps??"—")+" steps · PEC exported";
+    sim.summary="Mesh validated · "+(solver.timestep_s*1e15).toFixed(2)+" fs · excitation "+(solver.excitation_timesteps??"—")+" steps · "+pec.lineCount.toLocaleString()+" PEC edges"+(download?" · exported":"");
     if(Number.isFinite(ratio)&&ratio<3)sim.warning="Maximum timesteps below 3× excitation length.";
     ctx.notify(sim.summary);
   }catch(e){
