@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sweepWarnings, evaluate, parameterSets, resolveCase, fieldToValue, valueToField, renameParameter, sweepValues, parseUnitField, formatUnitField, normalizeWorkspaceUnits, resolveTemplate, parseEndCriteria, sameResolvedInput } from "./js/params.js";
-import { tessellate, solverBounds, displayBounds, helixPoints, transformer, CAP_RINGS } from "./js/geometry.js";
+import { tessellate, solverBounds, displayBounds, helixPoints, transformer, CAP_RINGS, intersectionMesh, modelIntersections } from "./js/geometry.js";
 import { checkCase } from "./js/checks.js";
 import { STARTER, SHAPES } from "./js/schema.js";
 import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/scriptcore.js";
@@ -313,6 +313,41 @@ assert.throws(() => expandScripts({ materials: [], scripts: { t: { source: SCRIP
       }
     }
   }
+}
+
+// Intersecting CAD objects must show both true circular rod/boom seams,
+// with no outlines between disjoint or entirely contained objects.
+{
+  const mesh=g=>intersectionMesh(tessellate(g));
+  const boom={index:0,mesh:mesh({shape:"box",start:[-10,-8,-8],stop:[410,8,8]})};
+  const rods=Array.from({length:16},(_,i)=>({index:i+1,mesh:mesh({shape:"cylinder",start:[24*i,0,-25.8],stop:[24*i,0,25.8],radius:4})}));
+  const seams=modelIntersections([boom,...rods]);
+  assert.equal(seams.length,16);
+  for(const seam of seams){
+    const center=24*(Math.max(seam.a,seam.b)-1);
+    assert.equal(Math.min(seam.a,seam.b),0);
+    let length=0;
+    for(let i=0;i<seam.positions.length;i+=6){
+      const [x,y,z,X,Y,Z]=seam.positions.slice(i,i+6);
+      assert.ok(Math.abs(Math.abs(z)-8)<1e-5&&Math.abs(z-Z)<1e-5);
+      assert.ok([Math.hypot(x-center,y),Math.hypot(X-center,Y)].every(r=>r>=4*Math.cos(Math.PI/32)-1e-5&&r<=4+1e-5));
+      length+=Math.hypot(x-X,y-Y,z-Z);
+    }
+    assert.ok(Math.abs(length-2*32*8*Math.sin(Math.PI/32))<1e-4,"two complete 32-sided circular seams");
+  }
+  const inside={index:17,mesh:mesh({shape:"box",start:[-5,-2,-2],stop:[-3,2,2]})};
+  const outside={index:18,mesh:mesh({shape:"box",start:[-20,-2,-2],stop:[-15,2,2]})};
+  assert.equal(modelIntersections([boom,inside,outside]).length,0);
+  const T={rotate_deg:[17,35,-22],translate:[10,-3,7]};
+  const tilted=modelIntersections([
+    {index:0,mesh:mesh({shape:"box",start:[-10,-8,-8],stop:[10,8,8],transform:T})},
+    {index:1,mesh:mesh({shape:"cylinder",start:[0,0,-25.8],stop:[0,0,25.8],radius:4,transform:T})}
+  ]);
+  assert.equal(tilted.length,1);
+  const points=tilted[0].positions;
+  let length=0;
+  for(let i=0;i<points.length;i+=6)length+=Math.hypot(points[i]-points[i+3],points[i+1]-points[i+4],points[i+2]-points[i+5]);
+  assert.ok(Math.abs(length-2*32*8*Math.sin(Math.PI/32))<1e-3,"transformed seam circumference");
 }
 
 // A wire's drawn metal must reach one radius past its end centreline points,
