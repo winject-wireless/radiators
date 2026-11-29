@@ -120,6 +120,7 @@ const state = {
   caseIndex: 0,
   jsonMode: "source",
   dock: "params",
+  side: "model",
   derived: null,
   handle: null,         // active position handle ("geometry.0.start"), gets the 3-axis gizmo
   scriptSel: null,      // script shown in the Scripts tab
@@ -1861,14 +1862,15 @@ function selectRefinement(k,corner,view=false){
     viewport?.focus(state.sel);
   }
 }
-function refinementFields(k){
+function refinementFields(k,disclosure=null){
   const r=state.doc.mesh?.refinements?.[k];
   if(!r)return null;
   const enabled=r.enabled!==false;
   const toggle=h("input",{type:"checkbox","aria-label":"Enable refinement "+(k+1)});
   toggle.checked=enabled;
   toggle.addEventListener("change",()=>edit(doc=>{doc.mesh.refinements[k].enabled=toggle.checked;if(!toggle.checked&&state.sel?.kind==="refinement"&&state.sel.index===k)state.handle=null;}));
-  return h("div",{class:"refinement-box"+(!enabled?" refinement-disabled":"")+(state.sel?.kind==="refinement"&&state.sel.index===k?" selected":""),"data-refinement":k},
+  const attrs={class:"refinement-box"+(!enabled?" refinement-disabled":"")+(state.sel?.kind==="refinement"&&state.sel.index===k?" selected":""),"data-refinement":k};
+  const content=h("div",{class:"refinement-content"},
     h("div",{class:"refinement-head"},
       h("button",{type:"button",class:"refinement-name",onclick:()=>selectRefinement(k)},h("span",{class:"swatch",style:"background:#9d7bff"}),"Box "+(k+1)),
       h("button",{type:"button",class:"small",disabled:!enabled,onclick:()=>selectRefinement(k,"start",true)},"Edit in 3D"),
@@ -1880,20 +1882,51 @@ function refinementFields(k){
       return row(key==="start"?"Start":"Stop",field);
     }),
     row("Resolution",numField(["mesh","refinements",k,"resolution_mm"],{unit:"mm",aria:"Refinement "+(k+1)+" resolution"})));
+  return disclosure?disclosure("box:"+k,attrs,"Box "+(k+1)+" · "+(enabled?valueToField(r.resolution_mm)+" mm":"Disabled"),true,content):h("div",attrs,content);
 }
 function renderMeshSettings(){
   const box=$("meshSettings"),scroll=box.scrollTop,doc=state.doc;
+  const opened=new Map([...box.querySelectorAll("details[data-mesh-disclosure]")].map(e=>[e.dataset.meshDisclosure,e.open]));
+  const disclosure=(key,attrs,label,initial,...children)=>h("details",{
+    ...attrs,"data-mesh-disclosure":key,...((opened.get(key)??initial)?{open:true}:{})
+  },h("summary",{class:"mesh-summary",title:label,text:label}),...children);
   const refinements=doc.mesh?.refinements||[];
   const geometry=doc.geometry||[];
   const supports=g=>["cylinder","cylindrical_shell"].includes(g.shape??g.type);
   const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>
     g.enabled!==false&&(isScriptInstance(g)||g.mesh!=null||supports(g)));
-  const meshFields=(path,name)=>[
-    row("Enabled",checkField([...path,"enabled"],"Use override",true)),
-    row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius"})),
-    row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution"}))
-  ];
-  const meshSummary=m=>m?.enabled===false?"Disabled":m?.resolution_mm!=null?m.resolution_mm+" mm":m?.cells_across_radius!=null?m.cells_across_radius+" cells / radius":"Global / box mesh";
+  const meshMode=m=>m?.enabled===false?"off":m?.resolution_mm!=null?"absolute":m?.cells_across_radius!=null?"relative":"off";
+  const meshSummary=m=>meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r":"Global / box";
+  const meshFields=(path,name,radius)=>{
+    const raw=getPath(doc,path),mode=meshMode(raw);
+    const select=h("select",{"aria-label":name+" mesh mode"},
+      ...[["off","Global / box"],["relative","Relative · cells/radius"],["absolute","Absolute · mm"]].map(([v,label])=>h("option",{value:v,text:label})));
+    select.value=mode;
+    const number=(v)=>{try{return Number(resolveTemplate(v,state.derived.params));}catch{return NaN;}};
+    const setMode=(d,next,value)=>{
+      const m={...(getPath(d,path)||{})};
+      delete m.cells_across_radius;delete m.resolution_mm;
+      if(next==="off")m.enabled=false;
+      else {delete m.enabled;if(value!==undefined)m[next==="relative"?"cells_across_radius":"resolution_mm"]=value;else m.enabled=false;}
+      setPath(d,path,m);
+    };
+    select.addEventListener("change",()=>edit(d=>{
+      const next=select.value,old=getPath(d,path);
+      let value;
+      if(next==="relative"){
+        const step=number(old?.resolution_mm);
+        value=radius>0&&step>0?Math.max(1,Math.ceil(radius/step-1e-12)):8;
+      }else if(next==="absolute"){
+        const cells=number(old?.cells_across_radius);
+        value=radius>0&&cells>0?+(radius/cells).toPrecision(12):.5;
+      }
+      setMode(d,next,value);
+    }));
+    const fields=[row("Mode",h("div",{class:"field"},select))];
+    if(mode==="relative")fields.push(row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius",write:(d,v)=>setMode(d,"relative",v)})));
+    if(mode==="absolute")fields.push(row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution",write:(d,v)=>setMode(d,"absolute",v)})));
+    return fields;
+  };
   const childRows=(g,i)=>{
     const ex=state.derived.expanded[i];
     if(!ex?.objects)return [h("p",{class:"hint",text:ex?.error||"Waiting for generated geometry…" })];
@@ -1908,16 +1941,15 @@ function renderMeshSettings(){
         if(!Object.keys(overrides).length)delete d.geometry[i].mesh_overrides;
       });
       const enabled=o.enabled!==false;
-      return h("div",{class:"refinement-box mesh-child","data-mesh-object":o.name},
+      return disclosure("child:"+i+":"+local,{class:"refinement-box mesh-child","data-mesh-object":o.name},o.name+" · "+meshSummary(o.mesh),false,
         h("div",{class:"refinement-head"},
-          h("strong",{text:o.name,title:o.name}),
           h("span",{class:"hint",text:o.shape}),
           overridden?h("button",{type:"button",class:"small",onclick:reset},"Inherit"):
             supports(o)&&enabled?h("button",{type:"button",class:"small",onclick:()=>edit(d=>setPath(d,path,
               o.mesh&&Object.keys(o.mesh).length?structuredClone(o.mesh):{cells_across_radius:8}))},"Override"):null),
         !enabled?h("p",{class:"hint",text:"Disabled generated primitive."}):
           !supports(o)?h("p",{class:"hint",text:"Global / box mesh; individual refinement not supported for this shape."}):
-          overridden?meshFields(path,o.name):
+          overridden?meshFields(path,o.name,Number(o.radius)):
           h("p",{class:"hint",text:"Inherited: "+meshSummary(o.mesh)}));
     });
   };
@@ -1932,7 +1964,7 @@ function renderMeshSettings(){
     }catch(e){count.textContent=e.message;}
   };
   box.replaceChildren(h("div",{class:"sim-layout"},
-    h("details", { class: "form-section", open: true }, h("summary", { text: "Mesh" }),
+    disclosure("global",{class:"form-section"},"Global mesh",true,
       row("Max cell", numField(["mesh", "max_cell_mm"], { unit: "mm", aria: "Max cell" })),
       row("Growth ratio", numField(["mesh", "growth_ratio"], { optional: true, def: 1.4, aria: "Growth ratio" })),
       row("Max cells", numField(["mesh", "max_cells"], { optional: true, def: 5000000, int: true, aria: "Max cells" })),
@@ -1940,31 +1972,30 @@ function renderMeshSettings(){
       row("Auto-refine span", numField(["mesh", "auto_refine_max_span_mm"], { optional: true, def: 40, unit: "mm", aria: "Auto refine span" })),
       row("Grid mode", selectField(["mesh", "grid_mode"], ["feature", "uniform"], { optional: true, aria: "Grid mode" })),
       doc.mesh?.grid_mode === "uniform" ? row("Uniform step", numField(["mesh", "uniform_step_mm"], { optional: true, unit: "mm", aria: "Uniform step" })) : null),
-    h("details", {class:"form-section refinement-section",open:true},h("summary",{text:"Refinements ("+refinements.length+")"}),
+    disclosure("refinements",{class:"form-section refinement-section"},"Refinements ("+refinements.length+")",true,
       doc.mesh?.grid_mode==="uniform" ? h("p",{class:"note warn",text:"Uniform grid ignores local refinements. Select Feature grid in Mesh."}):null,
       h("div",{class:"refinement-actions"},h("button",{type:"button",onclick:()=>addRefinement(false)},"+ Box"),
         h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
       h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
-      ...refinements.map((r,k)=>refinementFields(k))),
-    h("details",{class:"form-section",open:true},h("summary",{text:"Per-object mesh ("+objectCount+")"}),
-      h("p",{class:"hint",text:"Fixed, symmetric cross-section planes for world-axis-aligned cylinders and shells. Eight cells per radius is a convergence starting point. Leave both fields blank to inherit global/box mesh. Resolution overrides cells per radius. Lines extend across the domain."}),
+      ...refinements.map((r,k)=>refinementFields(k,disclosure))),
+    disclosure("objects",{class:"form-section"},"Per-object mesh ("+objectCount+")",true,
+      h("p",{class:"hint",text:"Fixed transverse planes for axis-aligned cylinders and shells. Choose Relative (cells/radius), Absolute (mm), or Global / box. Eight cells per radius is a starting point. Lines extend across the domain."}),
       ...candidates.map(([g,i])=>{
         const name=g.name||g.shape||g.script;
-        const fields=meshFields(["geometry",i,"mesh"],name);
+        const fields=meshFields(["geometry",i,"mesh"],name,Number(state.derived.geometry[i]?.radius));
         const reset=h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset");
         if(isScriptInstance(g)){
           const parts=state.derived.expanded[i]?.objects;
-          return h("details",{class:"refinement-box mesh-script",open:true,"data-mesh-script":name},
-            h("summary",{text:name+" · "+(parts?.length??0)+" generated"}),
-            h("div",{class:"refinement-head"},h("strong",{text:"Script defaults"}),reset),
-            h("p",{class:"hint",text:"Applies to supported children without their own settings. Expand below to override individual primitives."}),
-            ...fields,...childRows(g,i));
+          return disclosure("script:"+i+":"+name,{class:"refinement-box mesh-script","data-mesh-script":name},name+" · "+(parts?.length??0)+" generated",true,
+            disclosure("defaults:"+i+":"+name,{class:"refinement-box"},"Script defaults · "+meshSummary(g.mesh),false,
+              h("div",{class:"refinement-head"},reset),h("p",{class:"hint",text:"Applies to supported children without their own settings."}),...fields),
+            ...childRows(g,i));
         }
-        return h("div",{class:"refinement-box","data-mesh-object":name},
-          h("div",{class:"refinement-head"},h("strong",{text:name}),reset),...fields);
+        return disclosure("object:"+i+":"+name,{class:"refinement-box","data-mesh-object":name},name+" · "+meshSummary(g.mesh),false,
+          h("div",{class:"refinement-head"},reset),...fields);
       }),
       !candidates.length?h("p",{class:"hint",text:"No round objects or script instances in this model."}):null),
-    h("details",{class:"form-section",open:true},h("summary",{text:"Mesh diagnostics"}),
+    disclosure("diagnostics",{class:"form-section"},"Mesh diagnostics",false,
       h("button",{type:"button",onclick:measure},"Generate mesh / count cells"),count)));
   box.scrollTop=scroll;
 }
@@ -2904,7 +2935,8 @@ async function menuAction(action) {
 // ---------------------------------------------------------------- mobile sheets
 function openSheet(name, { peek = false } = {}) {
   if (!mobile()) {
-    if (["params", "scripts", "checks", "mesh", "sim", "results", "json"].includes(name)) setDock(name);
+    if (["model","mesh"].includes(name)) setSide(name);
+    else if (["params", "scripts", "checks", "sim", "results", "json"].includes(name)) setDock(name);
     return;
   }
   const cur = document.body.dataset.sheet;
@@ -2941,6 +2973,13 @@ function closeSheet(fromPop = false) {
   if (!fromPop && window.history.state?.sheet) window.history.back();
   showChip();
   syncViewInset();
+}
+function setSide(name) {
+  state.side=name;
+  $("panelModel").hidden=name!=="model";
+  $("panelMesh").hidden=name!=="mesh";
+  for(const t of document.querySelectorAll("[data-side-tab]"))
+    t.setAttribute("aria-selected",String(t.dataset.sideTab===name));
 }
 function setDock(name) {
   if (name !== "scripts" && state.scriptMax) setScriptMax(false);
@@ -3134,6 +3173,7 @@ async function boot() {
     updateProbe(); syncHandles();
   });
   for (const t of document.querySelectorAll(".dock-tabs [role=tab]")) t.addEventListener("click", () => setDock(t.dataset.dock));
+  for (const t of document.querySelectorAll("[data-side-tab]")) t.addEventListener("click", () => setSide(t.dataset.sideTab));
   $("dockToggle").addEventListener("click", () => {
     document.body.classList.toggle("dock-collapsed");
     storage.set(PREFS_KEY, { ...(storage.get(PREFS_KEY) || {}), dockCollapsed: document.body.classList.contains("dock-collapsed") });
