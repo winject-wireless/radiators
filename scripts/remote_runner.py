@@ -63,7 +63,8 @@ def validate(payload, args):
     # memory_gib remains native CI metadata; the remote runner schedules CPUs only.
     checked_number(s.get("max_timesteps", 20000), 1, args.max_timesteps, "max timesteps", True)
     mesh = c.setdefault("mesh", {})
-    checked_number(mesh.get("max_cells", 5000000), 1, args.max_cells, "max cells", True)
+    # The project owns its mesh budget; the native runner has no cell ceiling.
+    checked_number(mesh.get("max_cells", 5000000), 1, math.inf, "max cells", True)
     return payload["id"], c, cpus
 
 
@@ -402,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/v1/health":
                 return self.reply(200, {"api_version": 1, "engine": "native openEMS",
                     **runner.cpu_capacity(), "max_cpus": runner.args.max_cpus, "ncpu_pool": runner.args.max_cpus, "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
-                    "max_cells": runner.args.max_cells, "max_timesteps": runner.args.max_timesteps,
+                    "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
                     "detached_jobs": True, "batch_submission": True, "persistent_jobs": True})
             if method == "GET" and path == "/v1/jobs":
@@ -462,7 +463,7 @@ def main():
     p.add_argument("--image", default="radiators-openems:ci")
     p.add_argument("--max-cpus", type=int, default=min(os.cpu_count() or 2, 16))
     p.add_argument("--max-memory-gib", type=float, help=argparse.SUPPRESS)  # legacy CLI; ignored
-    p.add_argument("--max-cells", type=int, default=20000000)
+    p.add_argument("--max-cells", type=int, help=argparse.SUPPRESS)  # legacy CLI; ignored
     p.add_argument("--max-timesteps", type=int, default=2000000)
     p.add_argument("--timeout", type=int, default=3600)
     p.add_argument("--retain", type=int, default=4)
@@ -476,7 +477,7 @@ def main():
         p.error("TLS requires both --tls-cert and --tls-key")
     if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost"):
         p.error("Plain HTTP may only bind loopback; use TLS or an HTTPS reverse proxy")
-    if not (1 <= args.port <= 65535 and args.max_cpus >= 1 and args.max_cells >= 1 and args.max_timesteps >= 1):
+    if not (1 <= args.port <= 65535 and args.max_cpus >= 1 and args.max_timesteps >= 1):
         p.error("Invalid runner resource limits or port")
     tls = None
     if args.tls_cert:

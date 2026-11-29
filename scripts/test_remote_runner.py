@@ -41,6 +41,9 @@ class RemoteTests(unittest.TestCase):
         self.assertNotIn("max_memory_gib",a)
         a["max_memory_gib"]=48  # existing settings are accepted, but ignored
         self.assertNotIn("--max-memory-gib",server_command(a))
+        self.assertNotIn("max_cells",a)
+        a["max_cells"]=20_000_000  # legacy settings must not impose a ceiling
+        self.assertNotIn("--max-cells",server_command(a))
 
     def test_limits(self):
         cfg=copy.deepcopy(CONFIG)
@@ -52,6 +55,18 @@ class RemoteTests(unittest.TestCase):
         cfg=copy.deepcopy(CONFIG)
         cfg["scripts"]={}
         with self.assertRaises(ValueError): validate({"id":ID,"config":cfg},self.args)
+
+    def test_project_mesh_budget_has_no_runner_ceiling(self):
+        for budget in (200_000_000, 2_000_000_000):
+            cfg=copy.deepcopy(CONFIG)
+            cfg["mesh"]["max_cells"]=budget
+            _, resolved, _ = validate({"id":ID,"config":cfg},self.args)
+            self.assertEqual(resolved["mesh"]["max_cells"],budget)
+        for invalid in (0, -1, 1.5, True, "200M", float("inf"), float("nan")):
+            cfg=copy.deepcopy(CONFIG)
+            cfg["mesh"]["max_cells"]=invalid
+            with self.assertRaisesRegex(ValueError,"Invalid max cells"):
+                validate({"id":ID,"config":cfg},self.args)
 
     def test_parallel_cpu_budget_ignores_memory_metadata(self):
         gate=threading.Event()
@@ -242,6 +257,7 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(request("/v1/health")["detached_jobs"])
         self.assertIs(request("/v1/health")["memory_limit"],False)
         self.assertIsNone(request("/v1/health")["max_memory_gib"])
+        self.assertIsNone(request("/v1/health")["max_cells"])
         self.assertEqual(request("/v1/jobs"),{"jobs":[]})
         with patch.object(self.runner,"execute",side_effect=fake):
             self.assertEqual(request("/v1/jobs","POST",{"id":ID,"config":CONFIG})["id"],ID)
