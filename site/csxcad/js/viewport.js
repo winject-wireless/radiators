@@ -387,7 +387,9 @@ export class Viewport {
         const shape = part.shape ?? part.type;
         const welded = indexedGeometry(t);
         const hardCaps = shape === "cylinder" || shape === "cylindrical_shell";
-        const geo = hardCaps ? indexedGeometry(tessellate(part, { hardCaps: true })) : welded;
+        const geo = hardCaps ? indexedGeometry(tessellate(part, { hardCaps: true }))
+          : shape === "box" ? welded.toNonIndexed() : welded;
+        if (shape === "box") geo.computeVertexNormals();
         const m = mats.get(part.material);
         const dielectric = m?.type === "dielectric";
         // PEC and conductive shells are closed material volumes, not
@@ -397,7 +399,7 @@ export class Viewport {
           color: materialColor(m), gradientMap: this.toonRamp, toneMapped: false,
           transparent: dielectric || this.options.xray, opacity: this.options.xray ? 0.35 : dielectric ? 0.45 : 1,
           side: t.flat || dielectric ? THREE.DoubleSide : THREE.FrontSide,
-          depthWrite: !(dielectric || this.options.xray), flatShading: shape === "box",
+          depthWrite: !(dielectric || this.options.xray),
           polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         });
         mat.userData.base = { transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite };
