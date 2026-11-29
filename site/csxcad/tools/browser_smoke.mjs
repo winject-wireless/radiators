@@ -261,6 +261,33 @@ try {
   const original=structuredClone(dipoleFixture);
   const probeDoc={...original,probes:[{name:"current_driven",type:"current",start:[-5,-5,0],stop:[5,5,10]}]};
   const openConfig=doc=>page.locator("#openFile").setInputFiles({name:"probe-edit.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
+  // Same-colored intersecting solids have an actual depth-tested seam,
+  // independent of silhouettes, material changes, and selection.
+  const seamDoc=structuredClone(original);
+  const material=seamDoc.materials[0].name;
+  seamDoc.geometry=[
+    {name:"seam-boom",shape:"box",material,start:[-30,-8,-8],stop:[30,8,8]},
+    {name:"seam-rod",shape:"cylinder",material,start:[0,0,-25.8],stop:[0,0,25.8],radius:4}
+  ];
+  await openConfig(seamDoc);
+  await page.waitForFunction(()=>window.__csxcad.state.doc.geometry[0].name==="seam-boom"&&window.__csxcad.viewport.intersectionOutlines.children.length===1);
+  const seam=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    v.setSelection(null);
+    const line=v.intersectionOutlines.children[0], p=line.geometry.getAttribute("position");
+    const z=[...new Set(Array.from({length:p.count},(_,i)=>Math.round(p.getZ(i))))].sort((a,b)=>a-b);
+    const visible=line.visible;
+    v.setSelection({kind:"geometry",index:0});
+    const hiddenWhenGhosted=!line.visible;
+    v.setSelection(null);
+    return {z,visible,hiddenWhenGhosted,depthTest:line.material.depthTest,depthWrite:line.material.depthWrite,restored:line.visible};
+  });
+  assert.deepEqual(seam,{z:[-8,8],visible:true,hiddenWhenGhosted:true,depthTest:true,depthWrite:false,restored:true});
+  await page.getByRole("button",{name:"Hide seam-rod",exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__csxcad.viewport.intersectionOutlines.children.length),0);
+  await page.getByRole("button",{name:"Show seam-rod",exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__csxcad.viewport.intersectionOutlines.children.length),1);
+  console.log("CAD intersections render both rod/boom seams and respect visibility: PASS");
   await openConfig(probeDoc);
   await page.getByRole("button",{name:"Edit current_driven",exact:true}).click();
   await page.getByRole("button",{name:"Flatten to XY plane",exact:true}).click();
