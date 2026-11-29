@@ -1156,6 +1156,7 @@ function renderSim() {
   runArea.querySelector(".sim-run-head")?.append(max);
   const settings=h("div",{class:"sim-settings"});
   inspectSim(settings,h("span"));
+  renderMeshSettings();
   const grid=h("div",{class:"sim-layout"});
   const sweep=renderSweep(d,new Set(Object.keys(state.doc.sweep?.parameters||{})));
   sweep.classList.add("sim-setup-card","sim-sweep-card");
@@ -1580,7 +1581,7 @@ function inspectGeometry(box, title, i) {
     bounds,
     h("p", { class: "hint", text: (def.hint ? def.hint + " " : "") + "Transform: rotate X→Y→Z, then translate. Higher priority wins where primitives overlap (default 10; ports 5)." }),
     g.transform ? h("div", { class: "actions" }, h("button", { type: "button", class: "small", onclick: () => edit(doc => { delete doc.geometry[i].transform; }) }, "Clear transform")) : null,
-    knownKeysNote(g, ["name", "material", "shape", "transform", "priority", "editor_id", "enabled", "editor_color", ...def.fields.map(f => f.key)])));
+    knownKeysNote(g, ["name", "material", "shape", "transform", "priority", "editor_id", "enabled", "editor_color", "mesh", ...def.fields.map(f => f.key)])));
 }
 
 const LEGACY_SHAPES = new Set(["helix", "hemisphere", "hemispherical_shell"]);
@@ -1877,13 +1878,56 @@ function refinementFields(k){
     }),
     row("Resolution",numField(["mesh","refinements",k,"resolution_mm"],{unit:"mm",aria:"Refinement "+(k+1)+" resolution"})));
 }
+function renderMeshSettings(){
+  const box=$("meshSettings"),scroll=box.scrollTop,doc=state.doc;
+  const refinements=doc.mesh?.refinements||[];
+  const geometry=doc.geometry||[];
+  const candidates=geometry.map((g,i)=>[g,i]).filter(([g,i])=>
+    g.enabled!==false&&(g.mesh!=null||["cylinder","cylindrical_shell"].includes(g.shape??g.type)||
+      (state.derived.expanded[i]?.objects||[]).some(o=>["cylinder","cylindrical_shell"].includes(o.shape))));
+  const count=h("p",{class:"hint",text:"Generate the current case mesh to inspect its cell count."});
+  const measure=()=>{
+    try{
+      const c=simContext.getCase();
+      if(!c.config)throw Error(c.error||"Case is not resolved");
+      const m=buildModel(c.config,{meshOnly:true});
+      count.textContent=m.counts.join(" × ")+" = "+m.cells.toLocaleString()+" cells";
+    }catch(e){count.textContent=e.message;}
+  };
+  box.replaceChildren(h("div",{class:"sim-layout"},
+    h("details", { class: "form-section", open: true }, h("summary", { text: "Mesh" }),
+      row("Max cell", numField(["mesh", "max_cell_mm"], { unit: "mm", aria: "Max cell" })),
+      row("Growth ratio", numField(["mesh", "growth_ratio"], { optional: true, def: 1.4, aria: "Growth ratio" })),
+      row("Max cells", numField(["mesh", "max_cells"], { optional: true, def: 5000000, int: true, aria: "Max cells" })),
+      row("Local min cell", numField(["mesh", "local_min_cell_mm"], { optional: true, unit: "mm", aria: "Local min cell" })),
+      row("Auto-refine span", numField(["mesh", "auto_refine_max_span_mm"], { optional: true, def: 40, unit: "mm", aria: "Auto refine span" })),
+      row("Grid mode", selectField(["mesh", "grid_mode"], ["feature", "uniform"], { optional: true, aria: "Grid mode" })),
+      doc.mesh?.grid_mode === "uniform" ? row("Uniform step", numField(["mesh", "uniform_step_mm"], { optional: true, unit: "mm", aria: "Uniform step" })) : null),
+    h("details", {class:"form-section refinement-section",open:true},h("summary",{text:"Refinements ("+refinements.length+")"}),
+      doc.mesh?.grid_mode==="uniform" ? h("p",{class:"note warn",text:"Uniform grid ignores local refinements. Select Feature grid in Mesh."}):null,
+      h("div",{class:"refinement-actions"},h("button",{type:"button",onclick:()=>addRefinement(false)},"+ Box"),
+        h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
+      h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
+      ...refinements.map((r,k)=>refinementFields(k))),
+    h("details",{class:"form-section",open:true},h("summary",{text:"Per-object mesh ("+candidates.length+")"}),
+      h("p",{class:"hint",text:"Fixed, symmetric cross-section planes for world-axis-aligned cylinders and shells. Eight cells per radius is a convergence starting point. Leave both fields blank to inherit global/box mesh. Resolution overrides cells per radius. Lines extend across the domain."}),
+      ...candidates.map(([g,i])=>h("div",{class:"refinement-box"},
+        h("div",{class:"refinement-head"},h("strong",{text:g.name||g.shape||g.script}),
+          h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset")),
+        row("Enabled",checkField(["geometry",i,"mesh","enabled"],"Use override",true)),
+        row("Cells / radius",numField(["geometry",i,"mesh","cells_across_radius"],{optional:true,int:true,def:8,aria:(g.name||i)+" cells per radius"})),
+        row("Resolution",numField(["geometry",i,"mesh","resolution_mm"],{optional:true,unit:"mm",aria:(g.name||i)+" mesh resolution"})))),
+      !candidates.length?h("p",{class:"hint",text:"No supported round objects in this model."}):null),
+    h("details",{class:"form-section",open:true},h("summary",{text:"Mesh diagnostics"}),
+      h("button",{type:"button",onclick:measure},"Generate mesh / count cells"),count)));
+  box.scrollTop=scroll;
+}
 function inspectSim(box, title) {
   title.textContent = "Simulation settings";
   const doc = state.doc;
   const boundary = doc.domain?.boundary;
   const bSel = (k, label) => selectField(["domain", "boundary", k], BOUNDARIES.includes(boundary?.[k]) || !boundary ? BOUNDARIES : [...BOUNDARIES, boundary[k]], {
     aria: "Boundary " + label, onCommit: v => edit(d => { d.domain ??= {}; d.domain.boundary ??= Array(6).fill("PML_8"); d.domain.boundary[k] = v; }) });
-  const refinements = doc.mesh?.refinements || [];
   const s11 = doc.outputs?.s11 || [];
   const pats = doc.outputs?.radiation_frequencies_hz || [];
   add(box, 
@@ -1904,20 +1948,6 @@ function inspectSim(box, title) {
         h("div", { class: "vec3" }, ["x+", "y+", "z+"].map((l, k) => bSel([1, 3, 5][k], l)))),
       h("p", { class: "hint", text: "Order: x−, x+, y−, y+, z−, z+. Leave ≥ λ/4 between radiators and PML for far-field accuracy." }),
       h("div", { class: "actions" }, h("button", { type: "button", class: "small", onclick: fitDomain }, "Fit domain to geometry (+λ/4)"))),
-    h("details", { class: "form-section", open: true }, h("summary", { text: "Mesh" }),
-      row("Max cell", numField(["mesh", "max_cell_mm"], { unit: "mm", aria: "Max cell" })),
-      row("Growth ratio", numField(["mesh", "growth_ratio"], { optional: true, def: 1.4, aria: "Growth ratio" })),
-      row("Max cells", numField(["mesh", "max_cells"], { optional: true, def: 5000000, int: true, aria: "Max cells" })),
-      row("Local min cell", numField(["mesh", "local_min_cell_mm"], { optional: true, unit: "mm", aria: "Local min cell" })),
-      row("Auto-refine span", numField(["mesh", "auto_refine_max_span_mm"], { optional: true, def: 40, unit: "mm", aria: "Auto refine span" })),
-      row("Grid mode", selectField(["mesh", "grid_mode"], ["feature", "uniform"], { optional: true, aria: "Grid mode" })),
-      doc.mesh?.grid_mode === "uniform" ? row("Uniform step", numField(["mesh", "uniform_step_mm"], { optional: true, unit: "mm", aria: "Uniform step" })) : null),
-    h("details", {class:"form-section refinement-section",open:true},h("summary",{text:"Refinements ("+refinements.length+")"}),
-      doc.mesh?.grid_mode==="uniform" ? h("p",{class:"note warn",text:"Uniform grid ignores local refinements. Select Feature grid in Mesh."}):null,
-      h("div",{class:"refinement-actions"},h("button",{type:"button",onclick:()=>addRefinement(false)},"+ Box"),
-        h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
-      h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
-      ...refinements.map((r,k)=>refinementFields(k))),
     h("details", { class: "form-section", open: true }, h("summary", { text: "Outputs" }),
       ...s11.map((s, k) => h("div", { class: "note" },
         h("div", { class: "hint", text: `S11 sweep ${k + 1}` }),
@@ -2828,7 +2858,7 @@ async function menuAction(action) {
 // ---------------------------------------------------------------- mobile sheets
 function openSheet(name, { peek = false } = {}) {
   if (!mobile()) {
-    if (["params", "scripts", "checks", "sim", "results", "json"].includes(name)) setDock(name);
+    if (["params", "scripts", "checks", "mesh", "sim", "results", "json"].includes(name)) setDock(name);
     return;
   }
   const cur = document.body.dataset.sheet;

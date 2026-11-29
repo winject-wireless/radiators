@@ -466,7 +466,8 @@ try {
   // Local mesh refinement editor: generate a feed box, edit its resolution,
   // select an XYZ corner and remove it without changing the solver fixture.
   const originalRefinements=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc.mesh.refinements||[]));
-  const section=page.locator("#sim .refinement-section");
+  await page.locator('[data-dock="mesh"]').click();
+  const section=page.locator("#meshSettings .refinement-section");
   await section.getByRole("button",{name:"+ Around feed",exact:true}).click();
   const newIndex=originalRefinements.length;
   const box=section.locator('[data-refinement="'+newIndex+'"]');

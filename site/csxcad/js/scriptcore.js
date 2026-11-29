@@ -411,6 +411,8 @@ export function normalizeObjects(objects, instance, spec, values) {
     if (out.material === undefined && firstMaterial) out.material = values[firstMaterial];
     if (typeof out.material !== "string") throw Error(`object ${local}: material is required`);
     if (out.priority === undefined && instance.priority !== undefined) out.priority = instance.priority;
+    // Instance defaults apply only to supported generated primitives; explicit child settings win.
+    if(out.mesh===undefined&&instance.mesh!==undefined&&["cylinder","cylindrical_shell"].includes(out.shape))out.mesh={...instance.mesh};
     const transform = composeTransforms(instance.transform, out.transform);
     if (transform) out.transform = transform;
     return out;

@@ -941,3 +941,37 @@ print(json.dumps([power_balance(*a)[0] for a in json.load(sys.stdin)]))
   });
   console.log("Feed audit and power balance JS/Python parity: PASS");
 }
+
+
+// Fixed per-object rod mesh: native/browser seed parity and global independence.
+{
+  const {objectMeshSeeds,setupMesh}=await import("./js/sim/mesh.js");
+  const rods=[{shape:"cylinder",mesh:{cells_across_radius:8}},{shape:"cylinder",mesh:{resolution_mm:.5,cells_across_radius:4}}];
+  const previews=[{start:[0,-20,0],stop:[0,20,0],radius:4},{start:[24,-20,0],stop:[24,20,0],radius:4}];
+  const fixed=objectMeshSeeds(rods,previews);
+  const native=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from mesh_refinement import object_mesh_seeds
+print(json.dumps(object_mesh_seeds(*json.load(sys.stdin))))
+`,[rods,previews]);
+  assert.deepEqual(fixed,native);
+  assert.equal(fixed[0].length,34);
+  assert.equal(fixed[1].length,0);
+  assert.equal(fixed[2].length,17);
+  const bounds=previews.map(p=>[p.start.map(v=>v-4),p.stop.map(v=>v+4)]);
+  const cuts=[];
+  for(const global of [2.5,3,3.5]){
+    const c={geometry:rods,mesh:{max_cell_mm:global},domain:{boundary:Array(6).fill("PEC")}};
+    const {grid}=setupMesh(c,bounds,[],previews,[],[-60,-60,-60],[60,60,60]);
+    cuts.push(grid.lines[0].filter(v=>v>=-4&&v<=4));
+    assert.ok(fixed[2].every(v=>grid.lines[2].some(x=>Math.abs(x-v)<1e-10)));
+  }
+  assert.deepEqual(cuts[0],cuts[1]);
+  assert.deepEqual(cuts[1],cuts[2]);
+  assert.equal(cuts[0].length,17);
+  assert.throws(()=>objectMeshSeeds(rods,previews,2500,true),/Feature grid/);
+  assert.throws(()=>objectMeshSeeds([{shape:"cylinder",mesh:{cells_across_radius:5000}}],previews),/budget/);
+  assert.deepEqual(objectMeshSeeds([{shape:"cylinder",mesh:{enabled:false,cells_across_radius:8}}],previews),[[],[],[]]);
+  console.log("Per-object rod mesh JS/Python seed parity: PASS");
+}

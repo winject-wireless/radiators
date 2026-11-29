@@ -166,3 +166,20 @@ python3 scripts/validate_results.py <res>       # on branch feature/validation-c
 
 Files: `scripts/yagi_mesh/FINDINGS.md` (tables), `rod_cases.py` (case generator),
 `results/full_remote_rod-refinement.json` (all new runs, grouped by experiment).
+
+
+## 9. Per-object mesh configuration
+
+Feature grid mode supports an optional geometry-level `"mesh": {"cells_across_radius": 8}`
+or `"mesh": {"resolution_mm": 0.5}` (resolution wins when both are present).
+An axis-aligned cylinder or cylindrical shell receives symmetric fixed lines from
+its center to its outer radius in each transverse world axis. Its longitudinal
+axis is unchanged. The number of intervals on each half is rounded up; explicit
+finer global/box constraints may add more lines. These are axis-wide grid planes,
+not an octree. Tilted cylinders and arbitrary wire/helix/polyhedron refinement
+are outside the initial implementation. Script instances pass their mesh defaults
+to generated cylinders/shells unless the child specifies its own settings.
+Uniform mode rejects active overrides; removing the settings or setting
+`enabled: false` restores the existing mesh behavior. Use the editor's Mesh
+tab to configure the object overrides and generate the mesh/cell count.
+The 8-cell advisory is a starting point, not proof of convergence.
