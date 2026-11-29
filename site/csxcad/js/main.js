@@ -746,7 +746,7 @@ function renderTree() {
         onclick: () => { hidden ? state.hidden.delete(i) : state.hidden.add(i); refresh({ inspector: false, params: false }); } }, icon(hidden ? "eyeOff" : "eye")),
       h("button",{type:"button",class:"vis object-enable",title:disabled?"Enable in simulation":"Disable in simulation","aria-label":(disabled?"Enable ":"Disable ")+(g.name||g.shape),"aria-pressed":String(!disabled),onclick:()=>toggleGeometry(i)},icon(disabled?"enableOff":"enableOn")),
       h("button", { type: "button", class: "tree-name", onclick: () => select({ kind: "geometry", index: i }) },
-        h("span", { class: "swatch", style: `background:${swatch(m)}` }),
+        h("span", { class: "swatch", style: `background:${objectColor(g, m)}` }),
         h("span", { class: "nm", text: g.name || g.shape }),
         h("span", { class: "kind", title: primitiveLabel(g, d.geometry[i]) },
           h("span", { class: "kind-prim", text: script ? "script" : primitiveLabel(g, d.geometry[i]).startsWith("Sheet") ? "sheet" : SHORT_SHAPE[g.shape] || g.shape }), " ",
@@ -773,6 +773,24 @@ function renderTree() {
     section(`Geometry (${doc.geometry.length})`, "geometry", geomRows, "geometry"),
     section(`Ports (${doc.ports.length})`, "port", portRows, "port"),
     section(`Materials (${doc.materials.length})`, "material", matRows, "material"));
+}
+function objectColor(g, m) {
+  return /^#[0-9a-f]{6}$/i.test(g?.editor_color ?? "") ? g.editor_color :
+    viewport?.defaultObjectColor(m) ?? swatch(m);
+}
+function objectColorRow(i) {
+  const g = state.doc.geometry[i];
+  const d = state.derived;
+  const name = d.expanded[i]?.objects?.[0]?.material ?? d.geometry[i]?.material ?? g.material;
+  const m = (d.resolved.materials ?? []).find(m => m.name === name);
+  const color = objectColor(g, m);
+  const picker = h("input", { type: "color", value: color, "aria-label": "Object color",
+    title: "Custom viewport color (does not affect simulation)" });
+  picker.addEventListener("change", () => edit(doc => { doc.geometry[i].editor_color = picker.value; }));
+  const reset = h("button", { type: "button", class: "small", disabled: g.editor_color === undefined,
+    title: "Restore material color", "aria-label": "Reset object color",
+    onclick: () => edit(doc => { delete doc.geometry[i].editor_color; }) }, "Auto");
+  return row("Color", h("div", { class: "object-color-field" }, picker, reset));
 }
 function swatch(m) {
   return { pec: "#d9a54a", conductive: "#c77b4a", conducting_sheet: "#e8884a", dielectric: "#4fb38a" }[m?.type] || "#8aa0b8";
@@ -1503,6 +1521,7 @@ function inspectGeometry(box, title, i) {
       edit(doc => { doc.geometry[i].name = v; });
     } })),
     row("Material", selectField([...base, "material"], state.doc.materials.map(m => [m.name, `${m.name} (${m.type})`]), { aria: "Material" })),
+    objectColorRow(i),
     h("div", { class: "row" }, h("span", { class: "lbl", text: "Primitive" }),
       h("div", { class: "prim-row" }, h("span", { class: "prim-chip", text: primitiveLabel(g, state.derived.geometry[i]) }),
         def?.hint ? h("span", { class: "unit", text: def.hint }) : null)));
@@ -1539,7 +1558,7 @@ function inspectGeometry(box, title, i) {
     bounds,
     h("p", { class: "hint", text: (def.hint ? def.hint + " " : "") + "Transform: rotate X→Y→Z, then translate. Higher priority wins where primitives overlap (default 10; ports 5)." }),
     g.transform ? h("div", { class: "actions" }, h("button", { type: "button", class: "small", onclick: () => edit(doc => { delete doc.geometry[i].transform; }) }, "Clear transform")) : null,
-    knownKeysNote(g, ["name", "material", "shape", "transform", "priority", "editor_id", "enabled", ...def.fields.map(f => f.key)])));
+    knownKeysNote(g, ["name", "material", "shape", "transform", "priority", "editor_id", "enabled", "editor_color", ...def.fields.map(f => f.key)])));
 }
 
 const LEGACY_SHAPES = new Set(["helix", "hemisphere", "hemispherical_shell"]);
@@ -1549,6 +1568,7 @@ function convertHemisphere(i) {
     const args = { center:g.center, radius: g.radius, material: g.material };
     if (g.shape === "hemispherical_shell") args.thickness = g.thickness;
     const out = { name: g.name, script: "hemisphere", args };
+    if (g.editor_color !== undefined) out.editor_color = g.editor_color;
     if (g.priority !== undefined) out.priority = g.priority;
     if (g.transform) out.transform = clone(g.transform);
     doc.geometry[i] = out;
@@ -1562,6 +1582,7 @@ function convertHelix(i) {
     if (g.phase_deg !== undefined) args.phase = g.phase_deg;
     if (g.segments_per_turn !== undefined) args.segments_per_turn = g.segments_per_turn;
     const out = { name: g.name, script: "helix", args };
+    if (g.editor_color !== undefined) out.editor_color = g.editor_color;
     if (g.priority !== undefined) out.priority = g.priority;
     if (g.transform) out.transform = clone(g.transform);
     doc.geometry[i] = out;
@@ -1600,6 +1621,7 @@ function inspectScriptInstance(box, title, i) {
     h("div", { class: "row" }, h("span", { class: "lbl", text: "Primitive" }),
       h("div", { class: "prim-row" }, h("span", { class: "prim-chip", text: `Script · ${g.script}` }),
         h("button", { type: "button", class: "small", onclick: () => { state.scriptSel = g.script; renderScripts(); openSheet("scripts"); } }, "Edit script"))));
+  add(box, objectColorRow(i));
   // Placement belongs to the instance, not to its script-defined arguments.
   const transformField = (key,label,unit) => {
     const path=[...base,"transform",key];
@@ -2478,7 +2500,7 @@ function refresh(opts = {}) {
   renderChecks();
   if (o.json) renderJson();
   if (o.viewport && viewport) {
-    const geometry = d.geometry.map((g, i) => d.expanded[i] ? (d.expanded[i].objects ? { __parts: d.expanded[i].objects } : null) : g);
+    const geometry = d.geometry.map((g, i) => d.expanded[i] ? (d.expanded[i].objects ? { __parts: d.expanded[i].objects, editor_color: state.doc.geometry[i].editor_color } : null) : g);
     viewport.setSelection(state.sel);
     const errs = viewport.update({ geometry, ports: d.ports, materials: d.resolved.materials || [],
       domain: d.resolved.domain, mesh: d.resolved.mesh, hidden: state.hidden });

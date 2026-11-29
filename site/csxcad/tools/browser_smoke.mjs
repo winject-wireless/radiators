@@ -223,6 +223,23 @@ try {
   console.log("Bundled Yagi simulation restores from exact cache key: PASS");
   await page.waitForFunction(()=>window.__csxcad.state.dock==="results");
   assert.ok(await page.locator("#resultCharts").getByText("Best S11",{exact:true}).isVisible());
+  // Display color belongs to each object and must not invalidate results.
+  await page.evaluate(()=>window.__csxcad.viewport.onPick({kind:"geometry",index:0}));
+  const nativePicker=page.locator('input[type="color"][aria-label="Object color"]');
+  const oldColor=await nativePicker.inputValue();
+  const originalColor=await page.evaluate(()=>window.__csxcad.viewport.parts.children[0].children[0].material.color.getHexString());
+  assert.equal(oldColor,"#"+originalColor);
+  await nativePicker.fill("#00aaee");
+  await page.waitForFunction(()=>window.__csxcad.state.doc.geometry[0].editor_color==="#00aaee");
+  assert.equal(await page.evaluate(()=>window.__csxcad.viewport.parts.children[0].children[0].material.color.getHexString()),"00aaee");
+  assert.ok(await page.evaluate(async()=>{
+    const {resultFor}=await import("./js/sim/panel.js");
+    return !!resultFor(window.__csxcad.state.derived.case.id)?.result;
+  }));
+  await page.getByRole("button",{name:"Reset object color"}).click();
+  assert.equal(await nativePicker.inputValue(),oldColor);
+  assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.geometry[0].editor_color),undefined);
+  console.log("Per-object display color and material reset preserve cached simulation: PASS");
   // The picker must work without IndexedDB, including asynchronous helix scripts.
   const exampleContext=await browser.newContext({serviceWorkers:"block"});
   try {

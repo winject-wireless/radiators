@@ -277,6 +277,9 @@ button.icon .i .ico { width: 15px; height: 15px; flex-basis: 15px; }
 .row.wide > label { padding-top: 0; }
 .field { display: flex; flex-direction: column; min-width: 0; }
 .field input, .field select { width: 100%; }
+.object-color-field { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.object-color-field input[type=color] { flex: 1; min-width: 0; width: 100%; height: var(--field-h); padding: 3px; cursor: pointer; }
+.object-color-field button { flex: 0 0 auto; }
 .field.expr input { color: var(--accent); font-family: var(--mono); font-size: 13.5px; background: color-mix(in srgb, var(--accent) 7%, var(--field)); }
 .field.invalid input { border-color: color-mix(in srgb, var(--danger) 70%, transparent); }
 .field .value { font-size: 12px; color: var(--faint); min-height: 0; padding: 2px 2px 0; overflow-wrap: anywhere; font-family: var(--mono); }
