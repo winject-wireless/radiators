@@ -523,7 +523,7 @@ for (const [shape, def] of Object.entries(SHAPES)) assert.ok(tessellate({ shape,
 // Feed connectivity checks: actual conductor, not just an enclosing AABB.
 {
   const good=resolveCase(MONOPOLE_FIXTURE,parameterSets(MONOPOLE_FIXTURE)[0].parameters);
-  const feedWarnings=c=>checkCase(c).filter(x=>x.where==="port feed").map(x=>x.msg);
+  const feedWarnings=c=>checkCase(c).filter(x=>x.where.startsWith("port ")).map(x=>x.msg);
   assert.equal(feedWarnings(good).length,0,"Flush planar monopole feed must pass");
   const gap=structuredClone(good);
   gap.geometry[0].start[2]=-1;gap.geometry[0].stop[2]=-.5;
@@ -531,13 +531,28 @@ for (const [shape, def] of Object.entries(SHAPES)) assert.ok(tessellate({ shape,
   const shell=structuredClone(good);
   shell.geometry[1]={shape:"cylindrical_shell",name:"tube",material:"pec-metal",start:[0,0,3],stop:[0,0,35],radius:1.75,thickness:.5};
   assert.ok(feedWarnings(shell).some(x=>x.includes("stop terminal")&&x.includes("1.5 mm")));
-  const test=structuredClone(gap);
-  test.geometry[1]={shape:"sphere",name:"tip",material:"pec-metal",center:[0,0,4],radius:2};
-  test.ports[0].stop=[0,0,2];
-  assert.ok(feedWarnings(test).some(x=>x.includes("point/tip")));
+  // A tangential apex is a point contact in CAD. Whether it survives
+  // discretization depends on how far metal continues beyond the terminal
+  // relative to the cell the mesh puts there. A SOLID cap continues for a
+  // whole radius, so it is sound at any cell size -- and that is exactly how
+  // a wire fed inside its air gap ends, on the apex of its capsule.
+  const solid=structuredClone(gap);
+  solid.geometry[1]={shape:"sphere",name:"tip",material:"pec-metal",center:[0,0,4],radius:2};
+  solid.ports[0].stop=[0,0,2];
+  assert.ok(!feedWarnings(solid).some(x=>x.includes("point/tip")),
+    "a solid cap apex continues for a radius and is sound on any grid");
+  // A THIN SHELL continues only for its wall thickness, so it stays flagged
+  // until the mesh resolves that wall. This is the geometry the warning exists
+  // for, and the message now quantifies both numbers.
+  const test=structuredClone(solid);
+  test.geometry[1]={shape:"spherical_shell",name:"tip",material:"pec-metal",center:[0,0,4.25],radius:2,thickness:.5};
+  assert.ok(feedWarnings(test).some(x=>x.includes("point/tip")&&x.includes("metal continues just")),
+    "an unresolved shell wall must warn, quantifying the metal depth");
   assert.ok(feedWarnings(test).some(x=>x.includes("Feed-tip mesh")));
-  test.mesh.refinements=[{start:[-3,-3,-2],stop:[3,3,5],resolution_mm:.25}];
-  assert.ok(!feedWarnings(test).some(x=>x.includes("Feed-tip mesh")));
+  const resolved=structuredClone(test);
+  resolved.mesh.refinements=[{start:[-3,-3,-2],stop:[3,3,5],resolution_mm:.5}];
+  assert.ok(!feedWarnings(resolved).some(x=>x.includes("point/tip")),
+    "resolving the shell wall restores a sound contact");
   // Exact user's hemispherical shell with a missing lower terminal.
   const dome=expandScripts({materials:[{name:"pec-metal",type:"pec"}],geometry:[{name:"d_cap",script:"hemisphere",args:{center:[0,0,4],axis:[0,0,-1],radius:2,thickness:.5,rings:10,segments:32,material:"pec-metal"}}]},editorRun).geometry[0];
   test.geometry[1]=dome;
