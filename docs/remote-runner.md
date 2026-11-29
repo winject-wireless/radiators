@@ -38,7 +38,7 @@ Optional commands:
 Settings are independent of the checkout so git pull does not reset the
 token. Edit the JSON to change CPU cap, job timeout, port and origins.
 The default cap is up to 16 logical CPUs, scaled down for smaller hosts.
-The remote editor exposes only ncpu_per_job. Authenticated health reports ncpu (server max_cpus) and free_cpu (unallocated CPU slots, including startup reservations); the editor polls these values. The browser runner retains its local pool control. The access token survives refresh in tab-scoped session storage, scoped to the runner URL, and is not exported in projects. Docker has no per-job RAM or swap cap. Existing max_memory_gib settings are ignored, and solver.resources.memory_gib remains native CI metadata. Host RAM exhaustion can affect other workloads.
+The remote editor exposes only ncpu_per_job. Authenticated health reports ncpu (server max_cpus) and free_cpu (unallocated CPU slots, including startup reservations); the editor polls these values. The browser runner retains its local pool control. The access token survives refresh in tab-scoped session storage, scoped to the runner URL, and is not exported in projects. Docker has no per-job RAM or swap cap. Existing max_memory_gib settings are ignored, and solver.resources.memory_gib remains native CI metadata. The runner has no independent mesh cell ceiling: the submitted project's `mesh.max_cells` remains the native solver budget, and health reports `max_cells: null`. Existing runner `max_cells` settings and `--max-cells` flags are ignored. Host RAM exhaustion can terminate openEMS or affect other workloads.
 Do not commit or share the token. The token gives access to all jobs.
 
 ## Connect from another machine or Android
