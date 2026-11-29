@@ -1054,3 +1054,17 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
   }
   .mobile-nav .nav-icon:has(#simBadgeMobile:not(:empty)) > svg { display:none; }
 }
+
+/* Model and mesh share the left sidebar; mobile keeps independent sheets. */
+#panelMesh {grid-area:model;}
+.model-tabs {display:flex;gap:3px;flex:1;min-width:0;}
+.model-tabs ~ h2.sheet-only {display:none;}
+.model-tabs button {flex:1;min-width:0;border:0;background:transparent;color:var(--muted);min-height:28px;padding:4px 8px;}
+.model-tabs button[aria-selected="true"] {background:var(--panel-3);color:var(--text);}
+#meshSettings .sim-layout {grid-template-columns:minmax(0,1fr);}
+#meshSettings .mesh-summary {cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+#meshSettings .refinement-box[open] > summary {margin-bottom:7px;}
+#meshSettings .row {grid-template-columns:minmax(0,1fr);gap:3px;}
+#meshSettings .field select {width:100%;min-width:0;}
+#meshSettings .refinement-box .refinement-box {margin-left:3px;}
+@media (max-width:760px),(max-height:520px) and (max-width:1000px) { .model-tabs {display:none;} .model-tabs ~ h2.sheet-only {display:flex;} }

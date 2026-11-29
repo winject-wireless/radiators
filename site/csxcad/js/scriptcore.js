@@ -417,8 +417,9 @@ export function normalizeObjects(objects, instance, spec, values) {
     if (out.material === undefined && firstMaterial) out.material = values[firstMaterial];
     if (typeof out.material !== "string") throw Error(`object ${local}: material is required`);
     if (out.priority === undefined && instance.priority !== undefined) out.priority = instance.priority;
-    // Instance defaults apply only to supported generated primitives; explicit child settings win.
-    if(out.mesh===undefined&&instance.mesh!==undefined&&["cylinder","cylindrical_shell"].includes(out.shape))out.mesh=instance.mesh;
+    // XYZ box defaults apply to every generated primitive. Legacy radius
+    // defaults retain their original round-object behavior.
+    if(out.mesh===undefined&&instance.mesh!==undefined&&(instance.mesh?.resolution_xyz_mm!=null||["cylinder","cylindrical_shell"].includes(out.shape)))out.mesh=instance.mesh;
     // A saved per-child override replaces script and instance settings. A
     // disabled override explicitly opts out; absent entries inherit normally.
     if(overrides&&Object.prototype.hasOwnProperty.call(overrides,local)){

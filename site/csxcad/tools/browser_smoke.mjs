@@ -466,7 +466,9 @@ try {
   // Local mesh refinement editor: generate a feed box, edit its resolution,
   // select an XYZ corner and remove it without changing the solver fixture.
   const originalRefinements=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc.mesh.refinements||[]));
-  await page.locator('[data-dock="mesh"]').click();
+  await page.locator('#panelModel [data-side-tab="mesh"]').click();
+  assert.equal(await page.locator("#panelModel").isVisible(),false);
+  assert.equal(await page.locator("#panelMesh").isVisible(),true);
   const section=page.locator("#meshSettings .refinement-section");
   await section.getByRole("button",{name:"+ Around feed",exact:true}).click();
   const newIndex=originalRefinements.length;
@@ -491,6 +493,39 @@ try {
   assert.equal(await page.evaluate(i=>window.__csxcad.viewport.overlays.children.find(o=>o.userData.ref?.kind==="refinement"&&o.userData.ref.index===i)?.visible,newIndex),true);
   await box.getByRole("button",{name:"Remove refinement "+(newIndex+1),exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__csxcad.state.doc.mesh.refinements||[]),originalRefinements);
+  // Independent X/Y/Z object mesh controls, including a non-planar coil.
+  const savedDipole=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc));
+  const coilDoc=structuredClone(savedDipole);
+  coilDoc.geometry.push({name:"mesh-test-coil",shape:"wire",material:coilDoc.materials[0].name,wire_diameter:2,
+    points:Array.from({length:25},(_,i)=>[30+5*Math.cos(i*Math.PI/6),5*Math.sin(i*Math.PI/6),i/2])});
+  await openConfig(coilDoc);
+  const rod=page.locator('#meshSettings details[data-mesh-object="mesh-test-coil"]');
+  await rod.waitFor({state:"visible"});
+  const rodName=await rod.getAttribute("data-mesh-object");
+  assert.equal(await rod.evaluate(e=>e.open),false);
+  await rod.locator(":scope > summary").click();
+  await rod.getByLabel(rodName+" mesh mode",{exact:true}).selectOption("xyz");
+  assert.equal(await rod.evaluate(e=>e.open),true);
+  for(const [axis,value] of [["X","1 mm"],["Y","2 mm"],["Z","0.5 mm"]]){
+    const input=rod.getByLabel(rodName+" "+axis+" resolution",{exact:true});
+    await input.fill(value);await input.press("Tab");
+  }
+  const mesh=await page.evaluate(n=>window.__csxcad.state.doc.geometry.find(g=>g.name===n).mesh,rodName);
+  assert.deepEqual(mesh.resolution_xyz_mm,[1,2,.5]);
+  assert.equal(mesh.cells_across_radius,undefined);
+  assert.equal(mesh.resolution_mm,undefined);
+  const y=rod.getByLabel(rodName+" Y resolution",{exact:true});
+  await y.fill("");await y.press("Tab");
+  assert.deepEqual(await page.evaluate(n=>window.__csxcad.state.doc.geometry.find(g=>g.name===n).mesh.resolution_xyz_mm,rodName),[1,null,.5]);
+  await rod.locator(":scope > summary").click();
+  assert.equal(await rod.evaluate(e=>e.open),false);
+  await rod.locator(":scope > summary").click();
+  await rod.getByRole("button",{name:"Reset",exact:true}).click();
+  assert.equal(await page.evaluate(n=>window.__csxcad.state.doc.geometry.find(g=>g.name===n).mesh,rodName),undefined);
+  await page.locator('#panelMesh [data-side-tab="model"]').click();
+  assert.equal(await page.locator("#panelModel").isVisible(),true);
+  await openConfig(savedDipole);
+  await page.waitForFunction(()=>!window.__csxcad.state.doc.geometry.some(g=>g.name==="mesh-test-coil"));
   const doc=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc));
   doc.parameters={...(doc.parameters||{}), smoke_case:1};
   doc.sweep={enabled:true,mode:"product",parameters:{smoke_case:{values:[1,2]}}};
@@ -913,6 +948,15 @@ try {
     await mobilePage.locator('.mobile-nav [data-sheet="mesh"]').click();
     const generatedNames=await mobilePage.evaluate(()=>window.__csxcad.state.derived.expanded.slice(2).flatMap(e=>e.objects.map(o=>o.name)));
     for(const name of generatedNames)await mobilePage.locator('[data-mesh-object="'+name+'"]').waitFor({state:"visible"});
+    const group=mobilePage.locator('[data-mesh-script="d_cap"]');
+    const child=group.locator("details.mesh-child").first();
+    assert.equal(await child.evaluate(e=>e.open),false);
+    await child.locator(":scope > summary").click();
+    assert.equal(await child.evaluate(e=>e.open),true);
+    await group.locator(":scope > summary").click();
+    assert.equal(await child.isVisible(),false);
+    await group.locator(":scope > summary").click();
+    assert.equal(await child.evaluate(e=>e.open),true);
     assert.equal(await mobilePage.evaluate(()=>window.__csxcad.state.doc.geometry.length),4);
     await mobilePage.locator('#panelMesh .sheet-close').click();
     const render=await mobilePage.evaluate(()=>{
