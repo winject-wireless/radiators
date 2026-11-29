@@ -386,3 +386,116 @@ export function solverBounds(g) {
   }
   throw Error("Unsupported schema v2 shape: " + shape);
 }
+
+
+// Viewport-only surface intersections. Work on the same world-space triangles
+// as the solid renderer, not conservative solver bounds. No CSG or model edits.
+const seamEps = 1e-6;
+const seamBounds = points => [
+  [0,1,2].map(k=>Math.min(...points.map(p=>p[k]))),
+  [0,1,2].map(k=>Math.max(...points.map(p=>p[k]))),
+];
+const seamOverlap = (a,b) => a[0].every((x,k)=>x<=b[1][k]+seamEps && b[0][k]<=a[1][k]+seamEps);
+
+export function intersectionMesh(t) {
+  const {positions,indices}=t;
+  const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
+  for(let i=0;i<positions.length;i++){
+    const k=i%3;
+    bounds[0][k]=Math.min(bounds[0][k],positions[i]);
+    bounds[1][k]=Math.max(bounds[1][k],positions[i]);
+  }
+  return {positions,indices,bounds,tree:null};
+}
+
+function seamTree(mesh) {
+  if(mesh.tree)return mesh.tree;
+  const vertex=i=>Array.from(mesh.positions.subarray(3*i,3*i+3));
+  const faces=[];
+  for(let i=0;i<mesh.indices.length;i+=3){
+    const p=[0,1,2].map(j=>vertex(mesh.indices[i+j]));
+    const n=cross(sub(p[1],p[0]),sub(p[2],p[0]));
+    if(len(n)<1e-12)continue;
+    faces.push({p,n:unit(n),bounds:seamBounds(p)});
+  }
+  function build(items){
+    const bounds=[[Infinity,Infinity,Infinity],[-Infinity,-Infinity,-Infinity]];
+    for(const f of items)for(let k=0;k<3;k++){
+      bounds[0][k]=Math.min(bounds[0][k],f.bounds[0][k]);
+      bounds[1][k]=Math.max(bounds[1][k],f.bounds[1][k]);
+    }
+    if(items.length<=8)return {bounds,faces:items};
+    const size=sub(bounds[1],bounds[0]),axis=size.indexOf(Math.max(...size));
+    items.sort((a,b)=>a.bounds[0][axis]+a.bounds[1][axis]-b.bounds[0][axis]-b.bounds[1][axis]);
+    const mid=items.length>>1;
+    return {bounds,children:[build(items.slice(0,mid)),build(items.slice(mid))]};
+  }
+  return mesh.tree=build(faces);
+}
+
+// Intersect a triangle with the other's plane, then overlap the two
+// intervals on their common line. Parallel/coplanar faces do not define
+// a unique intersection curve; their own feature edges remain visible.
+function seamCut(f,plane){
+  const d=f.p.map(p=>dot(plane.n,sub(p,plane.p[0])));
+  if(d.every(v=>v>seamEps)||d.every(v=>v<-seamEps))return [];
+  const points=[];
+  for(let i=0;i<3;i++){
+    const j=(i+1)%3;
+    if(Math.abs(d[i])<=seamEps)points.push(f.p[i]);
+    if((d[i]<-seamEps&&d[j]>seamEps)||(d[i]>seamEps&&d[j]<-seamEps))
+      points.push(add(f.p[i],mul(sub(f.p[j],f.p[i]),d[i]/(d[i]-d[j]))));
+  }
+  return points;
+}
+function seamTriangle(a,b){
+  const dir=cross(a.n,b.n);
+  if(len(dir)<1e-7)return null;
+  const axis=unit(dir),p=seamCut(a,b),q=seamCut(b,a);
+  if(p.length<2||q.length<2)return null;
+  const origin=p[0],project=x=>dot(sub(x,origin),axis);
+  const u=p.map(project),v=q.map(project);
+  const lo=Math.max(Math.min(...u),Math.min(...v)),hi=Math.min(Math.max(...u),Math.max(...v));
+  if(hi-lo<=seamEps)return null;
+  return [add(origin,mul(axis,lo)),add(origin,mul(axis,hi))];
+}
+
+// AABB-tree traversal avoids comparing all triangles of a long wire with
+// all triangles of a neighboring part. Shared budgets bound edit-time work.
+export function intersectionSegments(a,b,budget={remaining:200000,segments:50000}){
+  if(!seamOverlap(a.bounds,b.bounds)||budget.remaining<=0||budget.segments<=0)return [];
+  const out=[];
+  function visit(x,y){
+    if(budget.remaining--<=0||budget.segments<=0||!seamOverlap(x.bounds,y.bounds))return;
+    if(x.faces&&y.faces){
+      for(const f of x.faces)for(const g of y.faces){
+        if(budget.remaining--<=0||budget.segments<=0)return;
+        if(!seamOverlap(f.bounds,g.bounds))continue;
+        const s=seamTriangle(f,g);
+        if(s){out.push(...s[0],...s[1]);budget.segments--;}
+      }
+    }else if(x.children&&(!y.children||len(sub(x.bounds[1],x.bounds[0]))>=len(sub(y.bounds[1],y.bounds[0])))){
+      for(const child of x.children)visit(child,y);
+    }else for(const child of y.children)visit(x,child);
+  }
+  visit(seamTree(a),seamTree(b));
+  return out;
+}
+
+// Sweep by the first bounding-box axis, then compare only nearby surfaces.
+// Return per-pair line segments so selection/visibility remain independent.
+export function modelIntersections(meshes,budget={remaining:200000,segments:50000}){
+  const sorted=meshes.slice().sort((a,b)=>a.mesh.bounds[0][0]-b.mesh.bounds[0][0]);
+  const result=[];
+  for(let i=0;i<sorted.length&&budget.remaining>0&&budget.segments>0;i++){
+    const a=sorted[i];
+    for(let j=i+1;j<sorted.length&&budget.remaining>0&&budget.segments>0;j++){
+      const b=sorted[j];
+      if(b.mesh.bounds[0][0]>a.mesh.bounds[1][0]+seamEps)break;
+      budget.remaining--;
+      const positions=intersectionSegments(a.mesh,b.mesh,budget);
+      if(positions.length)result.push({a:a.index,b:b.index,positions});
+    }
+  }
+  return result;
+}
