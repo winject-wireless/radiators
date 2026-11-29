@@ -109,7 +109,9 @@ export class Viewport {
     this.radiation = new THREE.Group();
     this.sections = new THREE.Group();
     this.meshView=new THREE.Group();
-    this.scene.add(this.meshView);
+    this.pecView=new THREE.Group();
+    this.pecView.visible=false;
+    this.scene.add(this.meshView,this.pecView);
     this.scene.add(this.parts, this.intersectionOutlines, this.overlays, this.radiation, this.sections);
     this.diagnosticObjects=new THREE.Group();
     this.diagnosticVectors=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,toneMapped:false}));
@@ -222,6 +224,28 @@ export class Viewport {
     for (const line of this.outlineLines) {
       line.material.opacity = line.material.userData.outlineOpacity * coverage;
     }
+  }
+
+  setPECGeometry(data){
+    for(const child of [...this.pecView.children]){
+      this.pecView.remove(child);child.geometry.dispose();child.material.dispose();
+    }
+    if(data?.indices.length){
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute("position",new THREE.BufferAttribute(data.positions,3));
+      geo.setIndex(new THREE.BufferAttribute(data.indices,1));
+      const material=new THREE.LineBasicMaterial({color:0x38d9ef,depthTest:false,depthWrite:false,toneMapped:false});
+      const lines=new THREE.LineSegments(geo,material);
+      lines.name="native-pec-edges";lines.renderOrder=21;this.pecView.add(lines);
+    }
+    this.markDirty();
+  }
+
+  setPECMode(mode){
+    this.parts.visible=mode!=="pec";
+    this.intersectionOutlines.visible=mode!=="pec";
+    this.pecView.visible=mode!=="cad";
+    this.markDirty();
   }
 
   setMeshView(data,opacity=.45){
@@ -363,7 +387,7 @@ export class Viewport {
       this.raycaster.params.Line.threshold = this.bounds.getSize(new THREE.Vector3()).length() / 150;
       const hh = this.raycaster.intersectObjects(this.handles.children, false).find(x => x.object.userData.kind !== "scalar");
       if (hh) { this.onHandle(hh.object.userData.handleKey); return; }
-      const targets = [...this.parts.children, ...this.overlays.children.filter(o => o.userData.ref)];
+      const targets = [...(this.parts.visible?this.parts.children:[]), ...this.overlays.children.filter(o => o.userData.ref)];
       const hit = this.raycaster.intersectObjects(targets, true).find(h => {
         let o = h.object;
         while (o && !o.userData.ref) o = o.parent;

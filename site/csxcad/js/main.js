@@ -10,7 +10,7 @@ import { SHAPES, MATERIALS, PORTS, BOUNDARIES, STARTER } from "./schema.js";
 import { currentDirection, currentPlaneAxis, currentPlaneLinked, setCurrentPosition, setCurrentDirection, moveCurrentCorner } from "./current-plane.js";
 import { checkCase } from "./checks.js";
 import { upgradeTextarea } from "./code-editor.js";
-import { renderRunPanel, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage } from "./sim/panel.js";
+import { renderRunPanel, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewAvailable } from "./sim/panel.js";
 import { ARG_TYPES, SCRIPT_TEMPLATE, SCRIPT_NAME, SCRIPT_LIMITS, BUILTIN_SCRIPTS, isBuiltinScript, scriptSource,
   normalizeSpec, prepareArgs, normalizeObjects, isScriptInstance } from "./scriptcore.js";
 import { solverBounds, displayBounds, transformer, rotationMatrix } from "./geometry.js";
@@ -1210,6 +1210,12 @@ const simContext = {
   notify: (msg, error = false) => setStatus(msg, error),
   refresh: () => { renderSim(); syncResults(); },
   setDiagnosticFrame: arrows=>viewport?.setDiagnosticFrame(arrows),
+  setPECPreview(c,data){
+    const current=this.getCase();
+    if(current.id!==c.id||JSON.stringify(current.config)!==JSON.stringify(c.config))return;
+    pecPreview={id:c.id,key:JSON.stringify(c.config),data};
+    $("pecMode").value="overlay";syncPECView();
+  },
 };
 let displayedRun, displayedStale, displayedCase, displayedCaseStatus, activeProbe = null;
 const sectionNames = ["XY", "YZ", "XZ"];
@@ -1241,6 +1247,21 @@ function updateProbe() {
   $("probeFrequency").textContent = `${probeFmt(record.frequency_hz / 1e9,4)} GHz · Radiated power (global) ${Number.isFinite(s.radiatedPower)?s.radiatedPower.toPrecision(3)+" W":"—"}`;
   $("probeEfficiency").textContent = `Radiation η ${probeFmt(s.radiationEfficiency === null ? null : s.radiationEfficiency * 100,1)}% · Mismatch η ${probeFmt(s.mismatchEfficiency === null ? null : s.mismatchEfficiency * 100,1)}%`;
 }
+// Native PEC preview is independent of radiation and the mesh overlay.
+let pecPreview=null, displayedPEC=null;
+function syncPECView(){
+  const c=simContext.getCase(), key=c.config?JSON.stringify(c.config):null;
+  if(pecPreview&&(pecPreview.id!==c.id||pecPreview.key!==key)){
+    pecPreview=null;$("pecMode").value="cad";
+  }
+  $("pecGenerate").disabled=!c.config||!pecPreviewAvailable();
+  $("pecMode").disabled=!pecPreview;
+  $("pecReadout").textContent=pecPreview?pecPreview.data.lineCount.toLocaleString()+" native PEC edges · Basic engine":"No PEC preview · browser Basic engine";
+  if(!viewport)return;
+  if(displayedPEC!==pecPreview){viewport.setPECGeometry(pecPreview?.data??null);displayedPEC=pecPreview;}
+  viewport.setPECMode(pecPreview?$("pecMode").value:"cad");
+}
+
 // Mesh preview is lazy and independent of the ground grid and radiation cuts.
 let meshPreviewKey=null,meshPreview=null,meshPreviewError=null,meshViewKey=null,meshDisplayedLines=null;
 function syncMeshView({resetSlice=false,jump=false}={}){
@@ -1329,6 +1350,7 @@ function syncResults() {
   } else { activeProbe = null; if (state.handle === "result-probe") state.handle = null; }
   updateProbe();
   syncMeshView();
+  syncPECView();
   syncHandles();
 }
 
@@ -2994,6 +3016,8 @@ async function boot() {
   for (const id of ["caseSelect", "resultCase"]) {
     $(id).addEventListener("change", e => changeCase(Number(e.target.value)));
   }
+  $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false}));
+  $("pecMode").addEventListener("change",syncPECView);
   $("meshToggle").addEventListener("click",()=>{
     const b=$("meshToggle");b.setAttribute("aria-pressed",String(b.getAttribute("aria-pressed")!=="true"));syncMeshView();
   });
