@@ -181,16 +181,26 @@ function checkFeed(p,a,b,k,conductors,mesh,warn,getGrid){
         for(const r of mesh?.refinements||[])if(r?.enabled!==false&&r.resolution_mm>0&&r.start?.every((v,i)=>sample[i]>=v&&sample[i]<=r.stop[i]))spacing=Math.min(spacing,r.resolution_mm);
       }
       // Tangency makes the contact a point in CAD, but what the solver needs is
-      // metal on the edges leaving that point along the excitation axis. Measure
-      // how far the conductor actually continues outward from the terminal and
-      // compare it with the cell the mesh will put there: a run shorter than one
-      // cell cannot be guaranteed to contain an edge, so the contact really may
-      // vanish. This separates the two cases the old fixed-offset probe
-      // conflated. A SOLID cap -- how a wire fed inside its air gap necessarily
-      // ends, on the apex of its capsule -- continues for a whole radius and is
-      // sound at any cell size. A THIN SHELL continues only for its wall
-      // thickness, so it stays flagged until the mesh resolves that wall, which
-      // is the geometry this warning was written for.
+      // metal on the edges leaving that point along the excitation axis. Edges
+      // start at the terminal, so the first one that can be shorted has its
+      // midpoint half a cell out: the contact survives discretization when the
+      // conductor continues further than that, and may vanish when it does not.
+      // This separates the two cases the old fixed-offset probe conflated. A
+      // SOLID cap -- how a wire fed inside its air gap necessarily ends, on the
+      // apex of its capsule -- continues for a whole radius and is sound at any
+      // cell size. A THIN SHELL continues only for its wall thickness, so it
+      // stays flagged until the mesh resolves that wall, which is the geometry
+      // this warning was written for.
+      //
+      // The half-cell threshold is measured, not assumed. A dipole whose only
+      // metal at the gap is a cap apex on the port terminal, solid versus a
+      // 0.2 mm shell, everything else identical:
+      //   shell, 1 mm cells    metal 0.2 mm < 0.50 mm   S11 -0.00 dB, X -3408 ohm (open)
+      //   shell, 0.25 mm cells metal 0.2 mm > 0.125 mm  R 89.5, X +50.1 (sound)
+      //   shell, 0.1 mm cells  metal 0.2 mm > 0.05 mm   R 89.3 (converged)
+      //   solid, any cells     metal 2 mm               R 86-90 (sound)
+      // Comparing against a whole cell instead would flag the 0.25 mm case,
+      // which simulates correctly.
       const outward=Math.sign(end[k]-(name==="start"?b[k]:a[k]))||1;
       const step=spacing/8;
       let depth=0;
@@ -199,10 +209,11 @@ function checkFeed(p,a,b,k,conductors,mesh,warn,getGrid){
         if(!conductors.some(c=>c.distance(q)<=EPS))break;
         depth=d+step/2;
       }
-      if(depth<spacing&&neighbors.every(q=>hit.distance(q)>EPS)){
+      if(depth<spacing/2&&neighbors.every(q=>hit.distance(q)>EPS)){
         warn("Lumped-port "+name+" terminal touches "+hit.name+" only at a point/tip: metal continues just "+
-          Number(depth.toPrecision(3))+" mm along "+"xyz"[k]+" beyond it, less than the "+Number(spacing.toPrecision(3))+
-          " mm cell the mesh puts there, so the contact may disappear on the FDTD grid. Refine around the terminal or use a finite contact face.");
+          Number(depth.toPrecision(3))+" mm along "+"xyz"[k]+" beyond it, short of the half-cell ("+
+          Number((spacing/2).toPrecision(3))+" mm of a "+Number(spacing.toPrecision(3))+
+          " mm cell) at which the first edge could be shorted, so the contact may disappear on the FDTD grid. Refine around the terminal or use a finite contact face.");
         if(spacing>Math.min(length/4,hit.feature?hit.feature/2:0.5))
           warn("Feed-tip mesh near "+hit.name+": requested local spacing "+Number(spacing.toPrecision(3))+" mm may be too coarse for the contact. Refine around the terminal and check convergence.");
       }
