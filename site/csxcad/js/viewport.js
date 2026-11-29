@@ -64,6 +64,8 @@ function silhouetteMaterial(viewportSize) {
 }
 
 export class Viewport {
+  defaultObjectColor(m) { return "#" + materialColor(m).getHexString(); }
+
   constructor(container, { onPick, onHandle, onHandleMove, onHandleDrag, onScalarMove }) {
     this.container = container;
     this.onPick = onPick;
@@ -396,7 +398,8 @@ export class Viewport {
         // translucent skins. Draw their inner and outer surfaces using their
         // actual winding, just like a solid conductor. Only sheets need both sides.
         const mat = new THREE.MeshToonMaterial({
-          color: materialColor(m), gradientMap: this.toonRamp, toneMapped: false,
+          color: /^#[0-9a-f]{6}$/i.test(g.editor_color ?? "") ? g.editor_color : materialColor(m),
+          gradientMap: this.toonRamp, toneMapped: false,
           transparent: dielectric || this.options.xray, opacity: this.options.xray ? 0.35 : dielectric ? 0.45 : 1,
           side: t.flat || dielectric ? THREE.DoubleSide : THREE.FrontSide,
           depthWrite: !(dielectric || this.options.xray),
