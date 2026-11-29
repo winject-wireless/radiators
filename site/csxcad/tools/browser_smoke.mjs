@@ -529,6 +529,7 @@ try {
   scriptDoc.geometry.push(
     {name:"helix",script:"helix",args:{material:scriptDoc.materials[0].name,origin:[30,0,10],axis:[0,0,1],diameter:10,height:12,turns:2,wire_diameter:1}},
     {name:"pair",script:"mesh_pair",args:{material:scriptDoc.materials[0].name},mesh:{resolution_xyz_mm:[1,2,3]}});
+  page.once("dialog",dialog=>dialog.accept()); // trusted test-generated source only
   await openConfig(scriptDoc);
   const helix=page.locator('#meshSettings [data-mesh-script="helix"]');
   const coil=helix.locator('details[data-mesh-object="helix/coil"]');
