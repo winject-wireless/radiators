@@ -11,6 +11,7 @@ const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader", "-
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
 const errors = [];
 page.on("pageerror", e => { errors.push(e.message); console.error(e); });
+page.on("console", msg => { if (msg.type()==="error" && /WebGLProgram|shader error/i.test(msg.text())) errors.push(msg.text()); });
 try {
   // Help contents must stay reachable from any scroll position without
   // occupying reading space or shifting the article when opened.
@@ -802,12 +803,24 @@ try {
         const z=[19,-17,3,-1][i];
         v.raycaster.ray.origin.set(10,0,z);v.raycaster.ray.direction.set(-1,0,0);
         const hit=v.raycaster.intersectObject(mesh,false)[0];
+        const normals=mesh.geometry.getAttribute("normal");
+        let flatCap=false,smoothWall=false;
+        for(let j=0;j<normals.count;j++){
+          const nz=Math.abs(normals.getZ(j));
+          flatCap ||= nz>0.99999;
+          smoothWall ||= nz<0.00001;
+        }
         return {z:[bb.min.z,bb.max.z],visible:g.visible,opaque:!mesh.material.transparent&&mesh.material.opacity===1&&mesh.material.depthWrite,
-          front:mesh.material.side===0,hit:hit?.point.x??null};
+          front:mesh.material.side===0,hit:hit?.point.x??null,
+          toon:mesh.material.isMeshToonMaterial===true,flatCap,smoothWall,
+          outline:g.children.some(o=>o.userData.outlineHull&&o.visible),
+          edges:g.children.some(o=>o.isLineSegments&&o.geometry.type==="EdgesGeometry")};
       });
     });
     assert.deepEqual(render.map(r=>r.z.map(z=>Math.round(z*1e6)/1e6)),[[4,34],[-32,-2],[2,4],[-2,0]]);
     assert.ok(render.every(r=>r.visible&&r.opaque&&r.front&&r.hit>0),"Closed metal shells must expose their near faces");
+    assert.ok(render.every(r=>r.toon&&r.outline&&r.edges),"CAD solids must have cel shading and outlines");
+    assert.ok(render.slice(0,2).every(r=>r.flatCap&&r.smoothWall),"Shell cap and wall normals must remain separate");
     await mobilePage.evaluate(()=>{
       const v=window.__csxcad.viewport;v.controls.target.set(0,0,1);v.camera.position.set(0,-.25,1);v.controls.update();v.markDirty();
     });
