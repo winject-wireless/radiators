@@ -80,6 +80,14 @@ assert.deepEqual(parseEndCriteria("threshold"),{$param:"threshold"});
 assert.deepEqual(parseEndCriteria("threshold/10"),{$expr:"threshold/10"});
 for(const s of ["-40","0","2","5 dB","-40 dBm","1 mW","1e400","-4000 dB"])assert.throws(()=>parseEndCriteria(s),s);
 assert.deepEqual(resolveCase({workspace_units:{frequency:"MHz"},frequency:1e9},{}),{frequency:1e9});
+{
+  const physical={geometry:[{shape:"cylinder",radius:2},{script:"helix",args:{}}]};
+  const colored=structuredClone(physical);
+  colored.geometry[0].editor_color="#ff0088";
+  colored.geometry[1].editor_color="#12ab34";
+  assert.deepEqual(resolveCase(colored,{}),resolveCase(physical,{}));
+  assert.equal(colored.geometry[0].editor_color,"#ff0088");
+}
 const renamed = renameParameter({ parameters: { gap: 1 }, geometry: [{ r: { $expr: "gap*2 + gapx + 1e3" }, s: { $param: "gap" } }], sweep: { parameters: { gap: { values: [1] } } } }, "gap", "g");
 assert.deepEqual(renamed, { parameters: { g: 1 }, geometry: [{ r: { $expr: "g*2 + gapx + 1e3" }, s: { $param: "g" } }], sweep: { parameters: { g: { values: [1] } } } });
 
