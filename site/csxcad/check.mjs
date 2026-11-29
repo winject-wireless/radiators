@@ -275,6 +275,38 @@ assert.throws(() => expandScripts({ materials: [], scripts: { t: { source: SCRIP
   }
 }
 
+// Render-only hard rims: each vertex belongs either to a flat cap or to
+// the curved wall, never both. Coordinates and triangles must be identical
+// to the welded mesh, including tilted and reversed cylindrical shells.
+{
+  const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+  const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  for(const shape of ["cylinder","cylindrical_shell"]){
+    for(const [start,stop] of [[[0,0,0],[0,0,30]],[[0,0,30],[0,0,0]],[[1,2,3],[9,-5,20]]]){
+      const g={shape,start,stop,radius:4,thickness:2,transform:{rotate_deg:[17,35,-22],translate:[10,-3,7]}};
+      const original=tessellate(g), split=tessellate(g,{hardCaps:true});
+      assert.equal(split.indices.length,original.indices.length);
+      assert.ok(split.positions.length>original.positions.length);
+      const vertex=(m,i)=>Array.from(m.positions.slice(3*i,3*i+3));
+      const T=transformer(g), delta=sub(T(stop),T(start)), axis=delta.map(x=>x/Math.hypot(...delta));
+      const roles=new Map();
+      for(let i=0;i<split.indices.length;i+=3){
+        const ids=Array.from(split.indices.slice(i,i+3));
+        const [a,b,c]=ids.map(id=>vertex(split,id));
+        for(let j=0;j<3;j++)assert.deepEqual(vertex(split,ids[j]),vertex(original,original.indices[i+j]));
+        const n=cross(sub(b,a),sub(c,a)), axial=Math.abs(dot(n,axis))/Math.hypot(...n);
+        assert.ok(axial<1e-5||axial>1-1e-5,"unexpected face normal");
+        const role=axial>.5?"cap":"wall";
+        for(const id of ids){
+          if(roles.has(id))assert.equal(roles.get(id),role,"cap and wall must not share a render vertex");
+          roles.set(id,role);
+        }
+      }
+    }
+  }
+}
+
 // A wire's drawn metal must reach one radius past its end centreline points,
 // the way the solver models it. Drawing a flat cap there understates the
 // conductor by a radius at each end, which is how a lumped port comes to be
