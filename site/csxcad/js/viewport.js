@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { tessellate, transformer } from "./geometry.js";
+import { tessellate, transformer, intersectionMesh, modelIntersections } from "./geometry.js";
 import { planeSegments } from "./sim/radiation.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -100,12 +100,13 @@ export class Viewport {
     this.scene.add(this.camera);
 
     this.parts = new THREE.Group();
+    this.intersectionOutlines = new THREE.Group();
     this.overlays = new THREE.Group();
     this.radiation = new THREE.Group();
     this.sections = new THREE.Group();
     this.meshView=new THREE.Group();
     this.scene.add(this.meshView);
-    this.scene.add(this.parts, this.overlays, this.radiation, this.sections);
+    this.scene.add(this.parts, this.intersectionOutlines, this.overlays, this.radiation, this.sections);
     this.diagnosticObjects=new THREE.Group();
     this.diagnosticVectors=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,toneMapped:false}));
     this.diagnosticVectors.frustumCulled=false;
@@ -365,7 +366,7 @@ export class Viewport {
   update(model) {
     this._dirty = true;
     const disposed = new Set();
-    for (const g of [this.parts, this.overlays]) {
+    for (const g of [this.parts, this.intersectionOutlines, this.overlays]) {
       g.traverse(o => {
         for (const resource of [o.geometry, o.material]) {
           if (resource && !disposed.has(resource)) { resource.dispose(); disposed.add(resource); }
@@ -374,6 +375,7 @@ export class Viewport {
       g.clear();
     }
     const errors = [];
+    const seamMeshes = [];
     const mats = new Map((model.materials || []).map(m => [m.name, m]));
     const box = new THREE.Box3();
     // A script instance arrives as { __parts: [primitive…] }: all its pieces share one
@@ -394,6 +396,9 @@ export class Viewport {
         if (shape === "box") geo.computeVertexNormals();
         const m = mats.get(part.material);
         const dielectric = m?.type === "dielectric";
+        if (!model.hidden?.has(index) && !dielectric && !this.options.xray) {
+          seamMeshes.push({ index, mesh: intersectionMesh(t) });
+        }
         // PEC and conductive shells are closed material volumes, not
         // translucent skins. Draw their inner and outer surfaces using their
         // actual winding, just like a solid conductor. Only sheets need both sides.
@@ -436,6 +441,20 @@ export class Viewport {
       this.parts.add(group);
       if (group.visible) box.expandByObject(group);
     });
+
+    // Intersections are not edges of either individual primitive. Draw the
+    // actual shared surface curves, depth-tested against every opaque solid.
+    for (const seam of modelIntersections(seamMeshes)) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(seam.positions, 3));
+      const line = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+        color: OUTLINE_COLOR, toneMapped: false, depthTest: true, depthWrite: false,
+      }));
+      line.userData.intersection = [seam.a, seam.b];
+      line.renderOrder = 4;
+      line.raycast = () => {};
+      this.intersectionOutlines.add(line);
+    }
 
     const nums = v => Array.isArray(v) && v.length === 3 && v.every(x => typeof x === "number" && Number.isFinite(x));
     if (model.domain && nums(model.domain.start) && nums(model.domain.stop)) {
@@ -614,6 +633,9 @@ export class Viewport {
     this._dirty = true;
     this.selection = ref;
     const focused = ref && (ref.kind === "geometry" || ref.kind === "port");
+    for (const line of this.intersectionOutlines.children) {
+      line.visible = !this.options.xray && (!focused || (ref.kind === "geometry" && line.userData.intersection.every(i => i === ref.index)));
+    }
     for (const group of this.parts.children) {
       const r = group.userData.ref;
       const ghost = focused && !(r.kind === ref.kind && r.index === ref.index);
