@@ -76,13 +76,6 @@
         <button id="meshToggle" aria-pressed="false" title="Show actual FDTD mesh"><span class="control-label">Mesh</span></button>
         <button data-toggle="xray" aria-pressed="false" title="Transparent solids"><span class="control-label">X-ray</span></button>
       </div>
-      <div class="mesh-tools" aria-label="Native PEC preview">
-        <div class="mesh-control-row">
-          <button id="pecGenerate" type="button" title="Run browser openEMS Basic preprocessing only; no simulation">Generate PEC</button>
-          <select id="pecMode" aria-label="PEC display mode" disabled><option value="cad">CAD</option><option value="pec">PEC only</option><option value="overlay">Overlay</option></select>
-        </div>
-        <div id="pecReadout" class="mesh-readout" role="status">No PEC preview</div>
-      </div>
       <label id="caseWrap" class="case-select">
         <span>Case</span>
         <select id="caseSelect" aria-label="Sweep case to preview"></select>
@@ -102,6 +95,11 @@
           <label for="meshOpacity">Opacity</label><input id="meshOpacity" type="range" min="0.1" max="1" step="0.05" value="0.45">
         </div>
         <div id="meshReadout" class="mesh-readout" role="status"></div>
+        <div class="mesh-control-row">
+          <button id="pecGenerate" type="button" title="Run browser openEMS Basic preprocessing only; no simulation">Generate PEC</button>
+          <select id="pecMode" aria-label="PEC display mode" disabled><option value="cad">CAD</option><option value="pec">PEC only</option><option value="overlay">Overlay</option></select>
+        </div>
+        <div id="pecReadout" class="mesh-readout" role="status">No PEC preview</div>
       </div>
       <div id="radiationTools" class="radiation-tools" hidden>
         <div class="seg" role="group" aria-label="Radiation sections">
