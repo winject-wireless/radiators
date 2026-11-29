@@ -417,11 +417,12 @@ export class Viewport {
         fill.position.copy(lo.clone().add(hi).multiplyScalar(0.5));
         group.add(fill);
       }
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false }));
-      dot.renderOrder = 6;
-      dot.position.copy(a);
-      dot.userData.scaleWithView = true;
-      group.add(dot);
+      // No always-on terminal marker. It sat on `start` only, and took its
+      // size from the whole model (diag * 0.006), so on a 15-element Yagi it
+      // became a 7.9 mm ball inside a 4 mm feed gap -- wider than the gap it
+      // was marking and as thick as a director. Selecting the port already
+      // puts a grab handle on BOTH terminals, and those keep a constant
+      // on-screen size, so they stay usable at any zoom.
       group.userData.ref = { kind: "port", index };
       group.userData.overlay = "ports";
       group.visible = this.options.ports;
@@ -437,7 +438,6 @@ export class Viewport {
     this.setRadiation(pattern);
     const diag = box.getSize(new THREE.Vector3()).length() || 100;
     this.axes.scale.setScalar(diag * 0.18);
-    this.overlays.traverse(o => { if (o.userData.scaleWithView) o.scale.setScalar(diag * 0.006); });
     const gridSize = Math.max(10, Math.ceil(diag * 1.5));
     if (!this.grid || Math.abs(gridSize - this.gridSize) / this.gridSize > 0.5) this._makeGrid(gridSize);
     // The construction grid represents the global XY plane, not the bottom
