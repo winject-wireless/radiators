@@ -1,0 +1,59 @@
+{
+  "r25": {
+    "z_ohm": [
+      284.236,
+      40.208
+    ],
+    "cells": 5481140,
+    "mesh_cells": [
+      329,
+      119,
+      140
+    ],
+    "dmax_dbi": 12.576,
+    "efficiency": 0.9956,
+    "timesteps": 28340,
+    "final_energy_db": -40.86,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 2.5
+  },
+  "r3": {
+    "z_ohm": [
+      233.323,
+      16.56
+    ],
+    "cells": 4242420,
+    "mesh_cells": [
+      294,
+      111,
+      130
+    ],
+    "dmax_dbi": 12.034,
+    "efficiency": 1.0022,
+    "timesteps": 32704,
+    "final_energy_db": -41.63,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 3
+  },
+  "r3_sym": {
+    "z_ohm": [
+      279.288,
+      35.83
+    ],
+    "cells": 4307688,
+    "mesh_cells": [
+      294,
+      111,
+      132
+    ],
+    "dmax_dbi": 12.517,
+    "efficiency": 0.9961,
+    "timesteps": 29700,
+    "final_energy_db": -41.56,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 3
+  }
+}

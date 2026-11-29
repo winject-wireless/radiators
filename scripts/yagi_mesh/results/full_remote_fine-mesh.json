@@ -1,0 +1,40 @@
+{
+  "g1.5": {
+    "z_ohm": [
+      226.354,
+      15.211
+    ],
+    "cells": 13768272,
+    "mesh_cells": [
+      504,
+      157,
+      174
+    ],
+    "dmax_dbi": 11.979,
+    "efficiency": 1.0042,
+    "timesteps": 31900,
+    "final_energy_db": -40.32,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 1.5
+  },
+  "g1.75": {
+    "z_ohm": [
+      255.377,
+      21.45
+    ],
+    "cells": 10656360,
+    "mesh_cells": [
+      460,
+      143,
+      162
+    ],
+    "dmax_dbi": 12.244,
+    "efficiency": 1.0005,
+    "timesteps": 30912,
+    "final_energy_db": -40.39,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 1.75
+  }
+}
