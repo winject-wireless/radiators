@@ -2,14 +2,13 @@
 // tap-to-select, view presets, domain box, ports and mesh refinements.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer } from "./geometry.js";
 import { planeSegments } from "./sim/radiation.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
-// Metals are lit by the environment map, so their base colors are close to real copper / brass tones.
+// Base material colors for the CAD cel-shaded view.
 const MATERIAL_COLORS = { pec: 0xd8a368, conductive: 0xc9825f, conducting_sheet: 0xe0a070, dielectric: 0x3fa882 };
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -24,6 +23,44 @@ export function materialColor(m) {
   // Offset hue slightly per material name so two metals are distinguishable.
   const shift = ((hashHue(m?.name ?? "") % 9) - 4) * 0.012;
   return new THREE.Color().setHSL((hsl.h + shift + 1) % 1, hsl.s, hsl.l);
+}
+
+// A nearest-filtered ramp produces three discrete light bands without
+// specular highlights. Keep the outline in screen pixels at any zoom.
+function toonRamp() {
+  const ramp = new THREE.DataTexture(new Uint8Array([72, 155, 255]), 3, 1, THREE.RedFormat);
+  ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
+  ramp.generateMipmaps = false;
+  ramp.needsUpdate = true;
+  return ramp;
+}
+
+function indexedGeometry(t) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(t.positions, 3));
+  geo.setIndex(new THREE.BufferAttribute(t.indices, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const OUTLINE_COLOR = 0x312c30;
+function silhouetteMaterial(viewportSize) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: OUTLINE_COLOR, side: THREE.BackSide, depthWrite: false, toneMapped: false,
+  });
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.outlineViewport = { value: viewportSize };
+    shader.vertexShader = "uniform vec2 outlineViewport;\n" + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `
+      #include <project_vertex>
+      // Project the outward normal, including perspective foreshortening.
+      vec4 pn = projectionMatrix * vec4(normalMatrix * normal, 0.0);
+      vec2 dir = (pn.xy * gl_Position.w - gl_Position.xy * pn.w) * outlineViewport;
+      gl_Position.xy += dir / max(length(dir), 1e-6)
+        * (2.0 * 1.35 / outlineViewport) * gl_Position.w;
+    `);
+  };
+  return mat;
 }
 
 export class Viewport {
@@ -51,12 +88,11 @@ export class Viewport {
     this.controls.screenSpacePanning = true;
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
-    // Soft image-based fill plus a key light; materials are matte, so this only shapes form.
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(this.renderer), 0.04).texture;
-    pmrem.dispose();
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404858, 0.9));
-    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    // A camera-relative key and neutral fill keep the cel bands legible.
+    this.toonRamp = toonRamp();
+    this.outlineViewport = new THREE.Vector2(1, 1);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
     this.keyLight.position.set(1, -1.5, 2);
     this.camera.add(this.keyLight);
     this.scene.add(this.camera);
@@ -263,6 +299,7 @@ export class Viewport {
     this._dirty = true;
     const w = Math.max(1, this.container.clientWidth), h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h, false);
+    this.outlineViewport.set(w, h);
     this.perspective.aspect = w / h;
     this.orthographic.left = -w / h;
     this.orthographic.right = w / h;
@@ -325,8 +362,13 @@ export class Viewport {
   // model = { geometry:[resolved comps], ports, materials, domain, mesh, hidden:Set<index> }
   update(model) {
     this._dirty = true;
+    const disposed = new Set();
     for (const g of [this.parts, this.overlays]) {
-      g.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); });
+      g.traverse(o => {
+        for (const resource of [o.geometry, o.material]) {
+          if (resource && !disposed.has(resource)) { resource.dispose(); disposed.add(resource); }
+        }
+      });
       g.clear();
     }
     const errors = [];
@@ -340,27 +382,48 @@ export class Viewport {
       for (const part of g.__parts || [g]) {
         let t;
         try { t = tessellate(part); } catch (e) { errors.push({ index, message: (g.__parts ? `${part.name}: ` : "") + e.message }); continue; }
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute("position", new THREE.BufferAttribute(t.positions, 3));
-        geo.setIndex(new THREE.BufferAttribute(t.indices, 1));
-        geo.computeVertexNormals();
+        // The welded geometry is useful for continuous silhouette normals;
+        // cylinder caps use separate render vertices for a sharp 90° rim.
+        const shape = part.shape ?? part.type;
+        const welded = indexedGeometry(t);
+        const hardCaps = shape === "cylinder" || shape === "cylindrical_shell";
+        const geo = hardCaps ? indexedGeometry(tessellate(part, { hardCaps: true })) : welded;
         const m = mats.get(part.material);
         const dielectric = m?.type === "dielectric";
         // PEC and conductive shells are closed material volumes, not
         // translucent skins. Draw their inner and outer surfaces using their
         // actual winding, just like a solid conductor. Only sheets need both sides.
-        const mat = new THREE.MeshStandardMaterial({
-          // Matte, CAD-style shading: no mirror reflections, just soft form.
-          color: materialColor(m), metalness: dielectric ? 0 : 0.15, roughness: 0.85, envMapIntensity: 0.6,
+        const mat = new THREE.MeshToonMaterial({
+          color: materialColor(m), gradientMap: this.toonRamp, toneMapped: false,
           transparent: dielectric || this.options.xray, opacity: this.options.xray ? 0.35 : dielectric ? 0.45 : 1,
           side: t.flat || dielectric ? THREE.DoubleSide : THREE.FrontSide,
-          depthWrite: !(dielectric || this.options.xray), flatShading: part.shape === "box",
-          polygonOffset: t.flat, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+          depthWrite: !(dielectric || this.options.xray), flatShading: shape === "box",
+          polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         });
         mat.userData.base = { transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite };
         const mesh = new THREE.Mesh(geo, mat);
         mesh.renderOrder = dielectric ? 2 : 1;
         group.add(mesh);
+
+        // Crease lines show actual CAD edges (not triangulation or cylinder
+        // facets). A back-face hull adds the view-dependent outer silhouette.
+        const translucent = dielectric || this.options.xray;
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: OUTLINE_COLOR, toneMapped: false, transparent: translucent,
+          opacity: translucent ? 0.38 : 1, depthWrite: false,
+        });
+        edgeMat.userData.base = { transparent: edgeMat.transparent, opacity: edgeMat.opacity, depthWrite: false };
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(welded, 35), edgeMat);
+        edges.renderOrder = 3;
+        edges.raycast = () => {}; // outlines must not intercept CAD selection
+        group.add(edges);
+        if (!t.flat && !translucent) {
+          const hull = new THREE.Mesh(welded, silhouetteMaterial(this.outlineViewport));
+          hull.userData.outlineHull = true;
+          hull.renderOrder = 2;
+          hull.raycast = () => {};
+          group.add(hull);
+        } else if (welded !== geo) welded.dispose();
       }
       if (!group.children.length) return;
       group.userData.ref = { kind: "geometry", index };
@@ -550,6 +613,7 @@ export class Viewport {
       const r = group.userData.ref;
       const ghost = focused && !(r.kind === ref.kind && r.index === ref.index);
       group.traverse(o => {
+        if (o.userData.outlineHull) { o.visible = !ghost; return; }
         const base = o.material?.userData?.base;
         if (!base) return;
         o.material.transparent = ghost || base.transparent;
