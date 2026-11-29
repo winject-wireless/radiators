@@ -26,7 +26,7 @@ export function materialColor(m) {
 }
 
 // A nearest-filtered ramp produces three discrete light bands without
-// specular highlights. Keep the outline in screen pixels at any zoom.
+// specular highlights. Outline weight is adapted to the projected model size.
 function toonRamp() {
   const ramp = new THREE.DataTexture(new Uint8Array([72, 155, 255]), 3, 1, THREE.RedFormat);
   ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
@@ -44,20 +44,21 @@ function indexedGeometry(t) {
 }
 
 const OUTLINE_COLOR = 0x312c30;
-function silhouetteMaterial(viewportSize) {
+function silhouetteMaterial(viewportSize, outlineWidth) {
   const mat = new THREE.MeshBasicMaterial({
     color: OUTLINE_COLOR, side: THREE.BackSide, depthWrite: false, toneMapped: false,
   });
   mat.onBeforeCompile = shader => {
     shader.uniforms.outlineViewport = { value: viewportSize };
-    shader.vertexShader = "uniform vec2 outlineViewport;\n" + shader.vertexShader;
+    shader.uniforms.outlineWidth = outlineWidth;
+    shader.vertexShader = "uniform vec2 outlineViewport;\nuniform float outlineWidth;\n" + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `
       #include <project_vertex>
       // Project the outward normal, including perspective foreshortening.
       vec4 pn = projectionMatrix * vec4(normalMatrix * normal, 0.0);
       vec2 dir = (pn.xy * gl_Position.w - gl_Position.xy * pn.w) * outlineViewport;
       gl_Position.xy += dir / max(length(dir), 1e-6)
-        * (2.0 * 1.35 / outlineViewport) * gl_Position.w;
+        * (2.0 * outlineWidth / outlineViewport) * gl_Position.w;
     `);
   };
   return mat;
@@ -93,6 +94,9 @@ export class Viewport {
     // A camera-relative key and neutral fill keep the cel bands legible.
     this.toonRamp = toonRamp();
     this.outlineViewport = new THREE.Vector2(1, 1);
+    this.outlineWidth = { value: 1.35 };
+    this.outlineLines = [];
+    this.outlineCenter = new THREE.Vector3();
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
     this.keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
     this.keyLight.position.set(1, -1.5, 2);
@@ -188,6 +192,7 @@ export class Viewport {
           }
         }
         this.updateDiagnosticLabels();
+        this.updateOutlineStyle();
         this.renderer.render(this.scene, this.camera);
       }
       requestAnimationFrame(loop);
@@ -196,6 +201,28 @@ export class Viewport {
   }
 
   markDirty() { this._dirty = true; }
+
+  // Use projected model size, not just camera distance: orthographic zoom,
+  // perspective dolly and viewport size all affect the apparent line weight.
+  // Full weight at 400 CSS px, diminishing continuously below that.
+  updateOutlineStyle() {
+    this.camera.updateMatrixWorld();
+    const size = this.bounds.getSize(this.outlineCenter).length();
+    this.bounds.getCenter(this.outlineCenter).applyMatrix4(this.camera.matrixWorldInverse);
+    const depth = this.camera.isOrthographicCamera ? 1 :
+      Math.max(this.camera.near, -this.outlineCenter.z);
+    const pixels = size * this.outlineViewport.y *
+      Math.abs(this.camera.projectionMatrix.elements[5]) / (2 * depth);
+    const width = Math.min(1.35, Math.max(0, 1.35 * pixels / 400));
+    this.outlineWidth.value = width;
+    // WebGL native lines cannot reliably be narrower than one device pixel.
+    // Simulate subpixel widths by reducing ink coverage rather than leaving
+    // an opaque black line across a distant, few-pixel-wide part.
+    const coverage = Math.min(1, width * this.renderer.getPixelRatio());
+    for (const line of this.outlineLines) {
+      line.material.opacity = line.material.userData.outlineOpacity * coverage;
+    }
+  }
 
   setMeshView(data,opacity=.45){
     for(const child of [...this.meshView.children]){
@@ -376,6 +403,7 @@ export class Viewport {
     }
     const errors = [];
     const seamMeshes = [];
+    this.outlineLines.length = 0;
     const mats = new Map((model.materials || []).map(m => [m.name, m]));
     const box = new THREE.Box3();
     // A script instance arrives as { __parts: [primitive…] }: all its pieces share one
@@ -423,17 +451,19 @@ export class Viewport {
         // creases. Retain silhouettes and actual inter-object intersections.
         if (shape !== "wire" && shape !== "helix") {
           const edgeMat = new THREE.LineBasicMaterial({
-            color: OUTLINE_COLOR, toneMapped: false, transparent: translucent,
+            color: OUTLINE_COLOR, toneMapped: false, transparent: true,
             opacity: translucent ? 0.38 : 1, depthWrite: false,
           });
-          edgeMat.userData.base = { transparent: edgeMat.transparent, opacity: edgeMat.opacity, depthWrite: false };
+          edgeMat.userData.base = { transparent: true, opacity: edgeMat.opacity, depthWrite: false };
+          edgeMat.userData.outlineOpacity = edgeMat.opacity;
           const edges = new THREE.LineSegments(new THREE.EdgesGeometry(welded, 35), edgeMat);
           edges.renderOrder = 3;
           edges.raycast = () => {}; // outlines must not intercept CAD selection
           group.add(edges);
+          this.outlineLines.push(edges);
         }
         if (!t.flat && !translucent) {
-          const hull = new THREE.Mesh(welded, silhouetteMaterial(this.outlineViewport));
+          const hull = new THREE.Mesh(welded, silhouetteMaterial(this.outlineViewport, this.outlineWidth));
           hull.userData.outlineHull = true;
           hull.renderOrder = 2;
           hull.raycast = () => {};
@@ -453,8 +483,10 @@ export class Viewport {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.Float32BufferAttribute(seam.positions, 3));
       const line = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
-        color: OUTLINE_COLOR, toneMapped: false, depthTest: true, depthWrite: false,
+        color: OUTLINE_COLOR, toneMapped: false, depthTest: true, depthWrite: false, transparent: true,
       }));
+      line.material.userData.outlineOpacity = 1;
+      this.outlineLines.push(line);
       line.userData.intersection = [seam.a, seam.b];
       line.renderOrder = 4;
       line.raycast = () => {};
@@ -650,6 +682,7 @@ export class Viewport {
         if (!base) return;
         o.material.transparent = ghost || base.transparent;
         o.material.opacity = ghost ? Math.min(base.opacity, o.isMesh ? 0.14 : 0.06) : base.opacity;
+        if (o.material.userData.outlineOpacity !== undefined) o.material.userData.outlineOpacity = o.material.opacity;
         o.material.depthWrite = ghost ? false : base.depthWrite;
         o.material.needsUpdate = true;
       });
@@ -876,6 +909,7 @@ export class Viewport {
   screenshot() {
     // Composite onto the themed background; the live canvas is transparent.
     this.scene.background = new THREE.Color(css("--viewport-bg") || "#0e1726");
+    this.updateOutlineStyle();
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL("image/png");
     this.scene.background = null;
