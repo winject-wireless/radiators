@@ -466,7 +466,8 @@ try {
   // Local mesh refinement editor: generate a feed box, edit its resolution,
   // select an XYZ corner and remove it without changing the solver fixture.
   const originalRefinements=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc.mesh.refinements||[]));
-  const section=page.locator("#sim .refinement-section");
+  await page.locator('[data-dock="mesh"]').click();
+  const section=page.locator("#meshSettings .refinement-section");
   await section.getByRole("button",{name:"+ Around feed",exact:true}).click();
   const newIndex=originalRefinements.length;
   const box=section.locator('[data-refinement="'+newIndex+'"]');
@@ -909,6 +910,11 @@ try {
         state.derived?.expanded?.[3]?.objects?.length>0 &&
         viewport?.parts.children.length===4;
     },{}, {timeout:30000});
+    await mobilePage.locator('.mobile-nav [data-sheet="mesh"]').click();
+    const generatedNames=await mobilePage.evaluate(()=>window.__csxcad.state.derived.expanded.slice(2).flatMap(e=>e.objects.map(o=>o.name)));
+    for(const name of generatedNames)await mobilePage.locator('[data-mesh-object="'+name+'"]').waitFor({state:"visible"});
+    assert.equal(await mobilePage.evaluate(()=>window.__csxcad.state.doc.geometry.length),4);
+    await mobilePage.locator('#panelMesh .sheet-close').click();
     const render=await mobilePage.evaluate(()=>{
       const v=window.__csxcad.viewport;
       v.setSelection(null);v.scene.updateMatrixWorld(true);
