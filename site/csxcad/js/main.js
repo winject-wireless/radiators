@@ -1894,7 +1894,7 @@ function renderMeshSettings(){
   const geometry=doc.geometry||[];
   const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>g.enabled!==false);
   const meshMode=m=>m?.enabled===false?"off":m?.resolution_xyz_mm!=null?"xyz":m?.resolution_mm!=null?"absolute":m?.cells_across_radius!=null?"relative":"off";
-  const meshSummary=m=>meshMode(m)==="xyz"?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm (legacy)":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r (legacy)":"Global / box";
+  const meshSummary=m=>meshMode(m)==="xyz"?(Array.isArray(m.resolution_xyz_mm)&&m.resolution_xyz_mm.length===3?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":"Invalid XYZ resolution"):meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm (legacy)":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r (legacy)":"Global / box";
   const meshFields=(path,name,g)=>{
     const raw=getPath(doc,path),mode=meshMode(raw);
     const options=[["off","Global / box"],["xyz","XYZ bounding box"]];
@@ -1941,7 +1941,7 @@ function renderMeshSettings(){
       for(const [i,axis] of ["X","Y","Z"].entries()){
         const p=[...path,"resolution_xyz_mm",i];
         fields.push(row(axis+" resolution",numField(p,{optional:true,unit:"mm",placeholder:"Global",aria:name+" "+axis+" resolution",
-          write:(d,v)=>{const old=getPath(d,path)?.resolution_xyz_mm;const xyz=Array.isArray(old)?[...old]:[null,null,null];xyz[i]=v??null;write(d,"xyz",xyz);}})));
+          write:(d,v)=>{const old=getPath(d,path)?.resolution_xyz_mm;const xyz=Array.isArray(old)&&old.length===3?[...old]:[null,null,null];xyz[i]=v??null;write(d,"xyz",xyz);}})));
       }
       fields.push(h("p",{class:"hint",text:"Blank axes inherit the global/box grid. Finest overlapping target wins."}));
     }else if(mode==="relative")fields.push(row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius",write:(d,v)=>write(d,"relative",v)})));
