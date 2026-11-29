@@ -494,19 +494,24 @@ try {
   await box.getByRole("button",{name:"Remove refinement "+(newIndex+1),exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__csxcad.state.doc.mesh.refinements||[]),originalRefinements);
   // Per-object modes must write only one refinement key and retain disclosure state.
-  const rod=page.locator("#meshSettings details[data-mesh-object]").first();
+  const savedDipole=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc));
+  const rodDoc=structuredClone(savedDipole);
+  rodDoc.geometry.push({name:"mesh-test-rod",shape:"cylinder",material:rodDoc.materials[0].name,start:[30,0,-10],stop:[30,0,10],radius:4});
+  await openConfig(rodDoc);
+  const rod=page.locator('#meshSettings details[data-mesh-object="mesh-test-rod"]');
+  await rod.waitFor({state:"visible"});
   const rodName=await rod.getAttribute("data-mesh-object");
   assert.equal(await rod.evaluate(e=>e.open),false);
   await rod.locator(":scope > summary").click();
   await rod.getByLabel(rodName+" mesh mode",{exact:true}).selectOption("relative");
   assert.equal(await rod.evaluate(e=>e.open),true);
-  await rod.getByLabel(rodName+" cells per radius",{exact:true}).fill("8");
+  await rod.getByLabel(rodName+" cells per radius",{exact:true}).fill("10");
   await rod.getByLabel(rodName+" cells per radius",{exact:true}).press("Tab");
   assert.equal(await rod.getByLabel(rodName+" mesh resolution",{exact:true}).count(),0);
   await rod.getByLabel(rodName+" mesh mode",{exact:true}).selectOption("absolute");
   assert.equal(await rod.getByLabel(rodName+" cells per radius",{exact:true}).count(),0);
   const mesh=await page.evaluate(n=>window.__csxcad.state.doc.geometry.find(g=>g.name===n).mesh,rodName);
-  assert.ok(mesh.resolution_mm>0);
+  assert.equal(mesh.resolution_mm,.4);
   assert.equal(mesh.cells_across_radius,undefined);
   await rod.locator(":scope > summary").click();
   assert.equal(await rod.evaluate(e=>e.open),false);
@@ -515,6 +520,8 @@ try {
   assert.equal(await page.evaluate(n=>window.__csxcad.state.doc.geometry.find(g=>g.name===n).mesh,rodName),undefined);
   await page.locator('#panelMesh [data-side-tab="model"]').click();
   assert.equal(await page.locator("#panelModel").isVisible(),true);
+  await openConfig(savedDipole);
+  await page.waitForFunction(()=>!window.__csxcad.state.doc.geometry.some(g=>g.name==="mesh-test-rod"));
   const doc=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc));
   doc.parameters={...(doc.parameters||{}), smoke_case:1};
   doc.sweep={enabled:true,mode:"product",parameters:{smoke_case:{values:[1,2]}}};
