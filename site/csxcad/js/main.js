@@ -1214,7 +1214,7 @@ const simContext = {
     const current=this.getCase();
     if(current.id!==c.id||JSON.stringify(current.config)!==JSON.stringify(c.config))return;
     pecPreview={id:c.id,key:JSON.stringify(c.config),data};
-    $("pecMode").value="overlay";syncPECView();
+    $("pecMode").value="pec";syncPECView();
   },
 };
 let displayedRun, displayedStale, displayedCase, displayedCaseStatus, activeProbe = null;
@@ -1256,7 +1256,7 @@ function syncPECView(){
   }
   $("pecGenerate").disabled=!c.config||!pecPreviewAvailable();
   $("pecMode").disabled=!pecPreview;
-  $("pecReadout").textContent=pecPreview?pecPreview.data.lineCount.toLocaleString()+" native PEC edges · Basic engine":"No PEC preview · browser Basic engine";
+  $("pecReadout").textContent=pecPreview?pecPreview.data.volume.cellCount.toLocaleString()+" complete PEC cells · "+pecPreview.data.lineCount.toLocaleString()+" native PEC edges · Basic engine":"No PEC preview · browser Basic engine";
   if(!viewport)return;
   if(displayedPEC!==pecPreview){viewport.setPECGeometry(pecPreview?.data??null);displayedPEC=pecPreview;}
   viewport.setPECMode(pecPreview?$("pecMode").value:"cad");

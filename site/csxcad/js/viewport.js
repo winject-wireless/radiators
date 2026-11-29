@@ -231,20 +231,44 @@ export class Viewport {
       this.pecView.remove(child);child.geometry.dispose();child.material.dispose();
     }
     if(data?.indices.length){
-      const geo=new THREE.BufferGeometry();
-      geo.setAttribute("position",new THREE.BufferAttribute(data.positions,3));
-      geo.setIndex(new THREE.BufferAttribute(data.indices,1));
-      const material=new THREE.LineBasicMaterial({color:0x38d9ef,depthTest:false,depthWrite:false,toneMapped:false});
-      const lines=new THREE.LineSegments(geo,material);
-      lines.name="native-pec-edges";lines.renderOrder=21;this.pecView.add(lines);
+      const geometry=indices=>{
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute("position",new THREE.BufferAttribute(data.positions,3));
+        geo.setIndex(new THREE.BufferAttribute(indices,1));return geo;
+      };
+      const volume=data.volume;
+      if(volume?.triangles.length){
+        const material=new THREE.MeshStandardMaterial({color:0x38b9d0,side:THREE.DoubleSide,flatShading:true,roughness:.8,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
+        const geo=geometry(volume.triangles);
+        geo.computeVertexNormals();
+        const mesh=new THREE.Mesh(geo,material);
+        mesh.name="native-pec-volume";mesh.renderOrder=20;this.pecView.add(mesh);
+      }
+      if(volume?.wire.length){
+        const lines=new THREE.LineSegments(geometry(volume.wire),new THREE.LineBasicMaterial({color:0x245c70,depthTest:true,depthWrite:false,toneMapped:false}));
+        lines.name="native-pec-cell-grid";lines.renderOrder=21;this.pecView.add(lines);
+      }
+      const raw=new THREE.LineSegments(geometry(data.indices),new THREE.LineBasicMaterial({color:0x38d9ef,depthTest:false,depthWrite:false,toneMapped:false}));
+      raw.name="native-pec-edges";raw.renderOrder=21;this.pecView.add(raw);
     }
     this.markDirty();
   }
 
   setPECMode(mode){
-    this.parts.visible=mode!=="pec";
-    this.intersectionOutlines.visible=mode!=="pec";
+    this.parts.visible=mode==="cad"||mode==="overlay";
+    this.intersectionOutlines.visible=this.parts.visible;
     this.pecView.visible=mode!=="cad";
+    for(const child of this.pecView.children){
+      child.visible=child.name==="native-pec-edges"?mode==="edges":mode!=="edges";
+      if(child.name==="native-pec-volume"){
+        const overlay=mode==="overlay";
+        if(child.material.transparent!==overlay){
+          child.material.transparent=overlay;child.material.needsUpdate=true;
+        }
+        child.material.opacity=overlay ? .65 : 1;
+        child.material.depthWrite=!overlay;
+      }
+    }
     this.markDirty();
   }
 

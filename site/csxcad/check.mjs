@@ -7,7 +7,7 @@
 //     antennas pass the pre-flight checks (no false positives)
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
-import { decodeVTKArray, unpackPEC } from "./js/sim/pec-view.js";
+import { decodeVTKArray, unpackPEC, buildPECVolume } from "./js/sim/pec-view.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,6 +37,28 @@ import { sampleDirection, angularValue, defaultProbe, planeSegments } from "./js
   assert.ok(Math.abs(pec.positions[3]-2)<1e-5);
   conn.writeBigInt64LE(2n,8);
   assert.throws(()=>unpackPEC(pts,conn,offs,2,1),/invalid edge index/);
+}
+
+// Nonuniform neighboring cells, an open cell, sheet and isolated wire.
+{
+  const positions=[],indices=[];
+  const id=(x,y,z)=>x+3*y+6*z;
+  for(let z=0;z<2;z++)for(let y=0;y<2;y++)for(let x=0;x<3;x++)
+    positions.push([0,1,3][x],2*y,4*z);
+  for(let z=0;z<2;z++)for(let y=0;y<2;y++)for(let x=0;x<3;x++){
+    const a=id(x,y,z);
+    if(x<2)indices.push(a,id(x+1,y,z));
+    if(y<1)indices.push(a,id(x,y+1,z));
+    if(z<1)indices.push(a,id(x,y,z+1));
+  }
+  const mesh=edges=>buildPECVolume({positions:Float32Array.from(positions),indices:Uint32Array.from(edges),pointCount:12});
+  const full=mesh(indices);
+  assert.equal(full.cellCount,2);assert.equal(full.faceCount,10);assert.equal(full.sheetCount,0);
+  assert.equal(full.triangles.length,60);
+  assert.equal(mesh(indices.slice(2)).cellCount,1);
+  const sheet=mesh([0,1,1,4,4,3,3,0]);
+  assert.equal(sheet.cellCount,0);assert.equal(sheet.sheetCount,1);assert.equal(sheet.triangles.length,6);
+  const wire=mesh([0,1]);assert.equal(wire.cellCount,0);assert.equal(wire.faceCount,0);assert.equal(wire.wireCount,1);
 }
 
 // The editor's runner (same as js/script-worker.js, minus the worker).
