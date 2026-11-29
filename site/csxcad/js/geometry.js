@@ -124,7 +124,7 @@ function dome(mesh, R, center, axis, u, v, r, rings = CAP_RINGS, flip = false) {
   cap(mesh, previous, add(center, mul(axis, r)), flip);
 }
 
-function cylinderMesh(mesh, a, b, rOuter, rInner, n = 32) {
+function cylinderMesh(mesh, a, b, rOuter, rInner, n = 32, hardCaps = false) {
   const axis = unit(sub(b, a));
   const [u, v] = frame(axis);
   const A = ring(mesh, a, u, v, rOuter, n), B = ring(mesh, b, u, v, rOuter, n);
@@ -132,14 +132,17 @@ function cylinderMesh(mesh, a, b, rOuter, rInner, n = 32) {
   // along that axis, the outer wall needs circumferential-first winding.
   // The inner wall and the two annular caps must face out of the material.
   bridge(mesh, A, B, true);
+  // Rendering only: duplicate rim vertices so cap normals cannot be averaged
+  // into the curved walls. Default tessellation stays welded for geometry checks.
+  const capRing = R => hardCaps ? R.map(i => mesh.v(mesh.p[i])) : R;
   if (rInner) {
     const Ai = ring(mesh, a, u, v, rInner, n), Bi = ring(mesh, b, u, v, rInner, n);
     bridge(mesh, Ai, Bi, false);
-    bridge(mesh, Ai, A, true); // bottom annulus: -axis
-    bridge(mesh, B, Bi, true); // top annulus: +axis
+    bridge(mesh, capRing(Ai), capRing(A), true); // bottom annulus: -axis
+    bridge(mesh, capRing(B), capRing(Bi), true); // top annulus: +axis
   } else {
-    cap(mesh, A, a, true);
-    cap(mesh, B, b, false);
+    cap(mesh, capRing(A), a, true);
+    cap(mesh, capRing(B), b, false);
   }
 }
 
@@ -247,7 +250,7 @@ function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500) {
 
 // Returns { positions:Float32Array, indices:Uint32Array, flat:boolean }
 // for one resolved component. `flat` marks a 2D sheet (zero-thickness box).
-export function tessellate(g) {
+export function tessellate(g, { hardCaps = false } = {}) {
   if (!g || typeof g !== "object" || Array.isArray(g)) throw Error("Invalid component");
   const shape = g.shape ?? g.type;
   const T = transformer(g);
@@ -279,11 +282,11 @@ export function tessellate(g) {
       const a = vec3(g.start, "cylinder.start"), b = vec3(g.stop, "cylinder.stop");
       const r = positive(g.radius, "cylinder.radius");
       if (len(sub(b, a)) === 0) throw Error("cylinder start and stop must differ");
-      if (shape === "cylinder") cylinderMesh(mesh, a, b, r, 0);
+      if (shape === "cylinder") cylinderMesh(mesh, a, b, r, 0, 32, hardCaps);
       else {
         const w = positive(g.thickness, "cylindrical_shell.thickness");
         if (w >= 2 * r) throw Error("cylindrical_shell.thickness must be less than diameter");
-        cylinderMesh(mesh, a, b, r + w / 2, r - w / 2);
+        cylinderMesh(mesh, a, b, r + w / 2, r - w / 2, 32, hardCaps);
       }
       break;
     }
