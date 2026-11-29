@@ -522,10 +522,47 @@ try {
   await rod.locator(":scope > summary").click();
   await rod.getByRole("button",{name:"Reset",exact:true}).click();
   assert.equal(await page.evaluate(n=>window.__csxcad.state.doc.geometry.find(g=>g.name===n).mesh,rodName),undefined);
+  // Script mesh tree shows actual generated geometry only. Shared controls
+  // live in the parent and continue to support inheritance and overrides.
+  const scriptDoc=structuredClone(savedDipole);
+  scriptDoc.scripts={...scriptDoc.scripts,mesh_pair:{source:'const args={material:{type:"material"}}; function generate(a){return [{name:"a",shape:"box",material:a.material,start:[35,0,0],stop:[39,4,4]},{name:"b",shape:"box",material:a.material,start:[45,0,0],stop:[49,4,4]}]}'}};
+  scriptDoc.geometry.push(
+    {name:"helix",script:"helix",args:{material:scriptDoc.materials[0].name,origin:[30,0,10],axis:[0,0,1],diameter:10,height:12,turns:2,wire_diameter:1}},
+    {name:"pair",script:"mesh_pair",args:{material:scriptDoc.materials[0].name},mesh:{resolution_xyz_mm:[1,2,3]}});
+  await openConfig(scriptDoc);
+  const helix=page.locator('#meshSettings [data-mesh-script="helix"]');
+  const coil=helix.locator('details[data-mesh-object="helix/coil"]');
+  await coil.waitFor({state:"visible"});
+  assert.equal(await helix.locator(":scope > details").count(),1);
+  assert.equal(await helix.locator(".mesh-shared-settings").count(),0);
+  await coil.locator(":scope > summary").click();
+  await coil.getByRole("button",{name:"Override",exact:true}).click();
+  const hz=coil.getByLabel("helix/coil Z resolution",{exact:true});
+  await hz.fill("0.5 mm");await hz.press("Tab");
+  assert.deepEqual(await page.evaluate(()=>window.__csxcad.state.doc.geometry.find(g=>g.name==="helix").mesh_overrides.coil.resolution_xyz_mm),[null,null,.5]);
+  await coil.getByRole("button",{name:"Inherit",exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.geometry.find(g=>g.name==="helix").mesh_overrides),undefined);
+  const pair=page.locator('#meshSettings [data-mesh-script="pair"]');
+  const shared=pair.locator(":scope > .mesh-shared-settings");
+  await shared.waitFor({state:"visible"});
+  await pair.locator('details[data-mesh-object="pair/b"]').waitFor({state:"visible"});
+  assert.equal(await pair.locator(":scope > details").count(),2);
+  assert.equal(await pair.getByText("Script defaults",{exact:false}).count(),0);
+  const pz=shared.getByLabel("pair Z resolution",{exact:true});
+  await pz.fill("1.5 mm");await pz.press("Tab");
+  await page.waitForFunction(()=>window.__csxcad.state.derived.expanded[3]?.objects?.every(o=>o.mesh?.resolution_xyz_mm?.[2]===1.5));
+  const part=pair.locator('details[data-mesh-object="pair/a"]');
+  await part.locator(":scope > summary").click();
+  await part.getByRole("button",{name:"Override",exact:true}).click();
+  const az=part.getByLabel("pair/a Z resolution",{exact:true});
+  await az.fill("0.5 mm");await az.press("Tab");
+  await page.waitForFunction(()=>{const o=window.__csxcad.state.derived.expanded[3]?.objects;return o?.[0]?.mesh?.resolution_xyz_mm?.[2]===.5&&o?.[1]?.mesh?.resolution_xyz_mm?.[2]===1.5;});
+  await part.getByRole("button",{name:"Inherit",exact:true}).click();
+  await page.waitForFunction(()=>window.__csxcad.state.derived.expanded[3]?.objects?.every(o=>o.mesh?.resolution_xyz_mm?.[2]===1.5));
   await page.locator('#panelMesh [data-side-tab="model"]').click();
   assert.equal(await page.locator("#panelModel").isVisible(),true);
   await openConfig(savedDipole);
-  await page.waitForFunction(()=>!window.__csxcad.state.doc.geometry.some(g=>g.name==="mesh-test-coil"));
+  await page.waitForFunction(()=>window.__csxcad.state.doc.geometry.length===2&&window.__csxcad.state.doc.geometry.every(g=>!g.script));
   const doc=await page.evaluate(()=>structuredClone(window.__csxcad.state.doc));
   doc.parameters={...(doc.parameters||{}), smoke_case:1};
   doc.sweep={enabled:true,mode:"product",parameters:{smoke_case:{values:[1,2]}}};
@@ -950,6 +987,8 @@ try {
     for(const name of generatedNames)await mobilePage.locator('[data-mesh-object="'+name+'"]').waitFor({state:"visible"});
     const group=mobilePage.locator('[data-mesh-script="d_cap"]');
     const child=group.locator("details.mesh-child").first();
+    assert.equal(await group.locator(":scope > details").count(),await group.locator(":scope > details.mesh-child").count());
+    assert.equal(await group.getByText("Script defaults",{exact:false}).count(),0);
     assert.equal(await child.evaluate(e=>e.open),false);
     await child.locator(":scope > summary").click();
     assert.equal(await child.evaluate(e=>e.open),true);

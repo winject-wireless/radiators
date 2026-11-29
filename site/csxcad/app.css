@@ -1068,3 +1068,7 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 #meshSettings .field select {width:100%;min-width:0;}
 #meshSettings .refinement-box .refinement-box {margin-left:3px;}
 @media (max-width:760px),(max-height:520px) and (max-width:1000px) { .model-tabs {display:none;} .model-tabs ~ h2.sheet-only {display:flex;} }
+
+/* Script mesh settings belong to the parent, not to the geometry list. */
+#meshSettings .mesh-shared-settings {padding:5px 0 8px;margin:4px 0 6px;border-bottom:1px solid var(--line);min-width:0;}
+#meshSettings .mesh-shared-settings .refinement-head strong {flex:1;min-width:0;}

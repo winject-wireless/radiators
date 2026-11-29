@@ -2003,17 +2003,23 @@ function renderMeshSettings(){
       h("p",{class:"hint",text:"Every object uses its transformed world-space bounding box. Set independent X, Y and Z target spacing. Blank axes inherit the grid. Lines extend across the domain."}),
       ...candidates.map(([g,i])=>{
         const name=g.name||g.shape||g.script;
-        const fields=meshFields(["geometry",i,"mesh"],name,state.derived.geometry[i]);
+        const fields=()=>meshFields(["geometry",i,"mesh"],name,state.derived.geometry[i]);
         const reset=h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset");
         if(isScriptInstance(g)){
           const parts=state.derived.expanded[i]?.objects;
+          // A generated primitive is a real child; shared mesh settings are
+          // properties of the parent, never a fabricated geometry tree row.
+          // For a single child without existing defaults, edit the child
+          // directly. Keep saved parent defaults editable even in such cases.
+          const showShared=(parts?.length??0)>1||g.mesh!=null;
+          const shared=showShared?h("div",{class:"mesh-shared-settings"},
+            h("div",{class:"refinement-head"},h("strong",{text:"Shared mesh"}),reset),
+            h("p",{class:"hint",text:"Applies to each generated primitive without its own settings."}),...fields()):null;
           return disclosure("script:"+i+":"+name,{class:"refinement-box mesh-script","data-mesh-script":name},name+" · "+(parts?.length??0)+" generated",true,
-            disclosure("defaults:"+i+":"+name,{class:"refinement-box"},"Script defaults · "+meshSummary(g.mesh),false,
-              h("div",{class:"refinement-head"},reset),h("p",{class:"hint",text:"Applies to each generated primitive’s bounding box unless it has its own settings."}),...fields),
-            ...childRows(g,i));
+            shared,...childRows(g,i));
         }
         return disclosure("object:"+i+":"+name,{class:"refinement-box","data-mesh-object":name},name+" · "+meshSummary(g.mesh),false,
-          h("div",{class:"refinement-head"},reset),...fields);
+          h("div",{class:"refinement-head"},reset),...fields());
       }),
       !candidates.length?h("p",{class:"hint",text:"No enabled geometry in this model."}):null),
     disclosure("diagnostics",{class:"form-section"},"Mesh diagnostics",false,
