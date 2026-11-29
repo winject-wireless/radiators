@@ -2,7 +2,7 @@
 // case, runs it in the openEMS wasm build (Web Worker), shows progress and the results.
 import { OpenEMS } from "../../vendor/openems/openems.js";
 import { buildModel } from "./model.js";
-import { decodePEC } from "./pec-view.js";
+import { decodePEC, buildPECVolume } from "./pec-view.js";
 import { runSimulation, summarize, hasValidS11 } from "./run.js";
 import { lineChart, polarChart, smithChart } from "./plot.js";
 import { makeZip, openZip } from "./zip.js";
@@ -681,6 +681,7 @@ export async function validateMesh(ctx,{download=true}={}) {
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
     }
     const pec=await decodePEC(data);
+    pec.volume=buildPECVolume(pec);
     if(sim.aborting)throw Error("Stopped");
     ctx.setPECPreview?.(c,pec);
     const ratio=solver.max_timesteps/solver.excitation_timesteps;

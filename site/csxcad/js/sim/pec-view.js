@@ -74,3 +74,69 @@ export async function decodePEC(data){
   // in the pinned default build; the editor uses mm, the dump uses metres.
   return unpackPEC(p,c,o,Number(piece.getAttribute("NumberOfPoints")),Number(piece.getAttribute("NumberOfLines")),little);
 }
+
+// Reconstruct complete cells from the native Yee-edge graph. Closed faces
+// without a complete cell remain sheets; isolated edges remain wires.
+// This is a conservative visualization, not a native material-volume dump.
+export function buildPECVolume({positions,indices,pointCount}){
+  const next=new Int32Array(pointCount*3).fill(-1);
+  const prev=new Int32Array(pointCount*3).fill(-1);
+  for(let i=0;i<indices.length;i+=2){
+    let a=indices[i],b=indices[i+1],axis=-1;
+    for(let d=0;d<3;d++)if(positions[3*a+d]!==positions[3*b+d]){
+      assert(axis===-1,"non-axis-aligned PEC edge");axis=d;
+    }
+    assert(axis!==-1,"collapsed PEC edge");
+    if(positions[3*a+axis]>positions[3*b+axis])[a,b]=[b,a];
+    assert((next[3*a+axis]===-1||next[3*a+axis]===b)&&(prev[3*b+axis]===-1||prev[3*b+axis]===a),"ambiguous PEC adjacency");
+    next[3*a+axis]=b;prev[3*b+axis]=a;
+  }
+  const face=(v,a,b)=>{
+    if(v<0)return null;
+    const u=next[3*v+a],w=next[3*v+b];
+    if(u<0||w<0)return null;
+    const uv=next[3*u+b];
+    return uv>=0&&uv===next[3*w+a]?[v,u,uv,w]:null;
+  };
+  const pairs=[[0,1,2],[1,2,0],[2,0,1]];
+  const cells=new Uint8Array(pointCount);
+  let cellCount=0;
+  // Verify the 12 edges via six faces and shared corners.
+  for(let v=0;v<pointCount;v++){
+    const x=next[3*v],y=next[3*v+1],z=next[3*v+2];
+    if(x<0||y<0||z<0)continue;
+    const xy=face(v,0,1),yz=face(v,1,2),zx=face(v,2,0);
+    if(!xy||!yz||!zx)continue;
+    const fx=face(x,1,2),fy=face(y,2,0),fz=face(z,0,1);
+    if(fx&&fy&&fz&&fx[1]===xy[2]&&fx[3]===zx[2]&&fy[1]===yz[2]&&fy[3]===xy[2]&&fz[1]===zx[2]&&fz[3]===yz[2]&&fx[2]===fy[2]&&fx[2]===fz[2]){
+      cells[v]=1;cellCount++;
+    }
+  }
+  // Skip internal faces and edges, but preserve exposed sheets and wires.
+  const flags=new Uint8Array(pointCount*3);
+  const triangles=[],wire=[];
+  let faceCount=0,sheetCount=0;
+  for(let v=0;v<pointCount;v++)for(const [a,b,n] of pairs){
+    const q=face(v,a,b);
+    if(!q)continue;
+    const [i,j,k,l]=q,edges=[3*i+a,3*i+b,3*j+b,3*l+a];
+    const positive=!!cells[v],negative=!!cells[prev[3*v+n]];
+    const interior=positive&&negative;
+    for(const e of edges)flags[e]|=interior?1:3;
+    if(interior)continue;
+    assert(triangles.length+6<=MAX_BYTES/4,"surface exceeds preview memory limit");
+    if(positive)triangles.push(i,k,j,i,l,k);
+    else triangles.push(i,j,k,i,k,l);
+    faceCount++;
+    if(!positive&&!negative)sheetCount++;
+  }
+  let wireCount=0;
+  for(let v=0;v<pointCount;v++)for(let d=0;d<3;d++){
+    const i=3*v+d,b=next[i];
+    if(b<0||flags[i]===1)continue;
+    assert(wire.length+2<=MAX_BYTES/4,"wire mesh exceeds preview memory limit");
+    wire.push(v,b);
+    if(!flags[i])wireCount++;
+  }
+  return {triangles:Uint32Array.from(triangles),wire:Uint32Array.from(wire),cellCount,faceCount,sheetCount,wireCount};
+}
