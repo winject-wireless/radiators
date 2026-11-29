@@ -488,16 +488,19 @@ function runChecks(doc, d) {
 }
 
 // ---------------------------------------------------------------- path helpers
-const getPath = (obj, path) => path.reduce((o, k) => (o == null ? undefined : o[k]), obj);
+const own = (o,k) => o!=null&&Object.prototype.hasOwnProperty.call(o,k);
+const getPath = (obj, path) => path.reduce((o, k) => own(o,k) ? o[k] : undefined, obj);
 function setPath(obj, path, value) {
   let o = obj;
   for (let i = 0; i < path.length - 1; i++) {
-    if (o[path[i]] === undefined || o[path[i]] === null) o[path[i]] = typeof path[i + 1] === "number" ? [] : {};
+    if (!own(o,path[i]) || o[path[i]] === undefined || o[path[i]] === null)
+      Object.defineProperty(o,path[i],{value:typeof path[i+1]==="number"?[]:{},enumerable:true,writable:true,configurable:true});
     o = o[path[i]];
   }
   if (value === undefined) {
     if (Array.isArray(o)) o.splice(path[path.length - 1], 1); else delete o[path[path.length - 1]];
-  } else o[path[path.length - 1]] = value;
+  } else if(Array.isArray(o))o[path[path.length-1]]=value;
+  else Object.defineProperty(o,path[path.length-1],{value,enumerable:true,writable:true,configurable:true});
 }
 
 // ---------------------------------------------------------------- fields
@@ -1882,9 +1885,43 @@ function renderMeshSettings(){
   const box=$("meshSettings"),scroll=box.scrollTop,doc=state.doc;
   const refinements=doc.mesh?.refinements||[];
   const geometry=doc.geometry||[];
-  const candidates=geometry.map((g,i)=>[g,i]).filter(([g,i])=>
-    g.enabled!==false&&(g.mesh!=null||["cylinder","cylindrical_shell"].includes(g.shape??g.type)||
-      (state.derived.expanded[i]?.objects||[]).some(o=>["cylinder","cylindrical_shell"].includes(o.shape))));
+  const supports=g=>["cylinder","cylindrical_shell"].includes(g.shape??g.type);
+  const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>
+    g.enabled!==false&&(isScriptInstance(g)||g.mesh!=null||supports(g)));
+  const meshFields=(path,name)=>[
+    row("Enabled",checkField([...path,"enabled"],"Use override",true)),
+    row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius"})),
+    row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution"}))
+  ];
+  const meshSummary=m=>m?.enabled===false?"Disabled":m?.resolution_mm!=null?m.resolution_mm+" mm":m?.cells_across_radius!=null?m.cells_across_radius+" cells / radius":"Global / box mesh";
+  const childRows=(g,i)=>{
+    const ex=state.derived.expanded[i];
+    if(!ex?.objects)return [h("p",{class:"hint",text:ex?.error||"Waiting for generated geometry…" })];
+    const prefix=g.name+"/";
+    return ex.objects.map(o=>{
+      const local=o.name.slice(prefix.length),path=["geometry",i,"mesh_overrides",local];
+      const overridden=own(g.mesh_overrides,local);
+      const reset=()=>edit(d=>{
+        const overrides=d.geometry[i].mesh_overrides;
+        if(!overrides)return;
+        delete overrides[local];
+        if(!Object.keys(overrides).length)delete d.geometry[i].mesh_overrides;
+      });
+      const enabled=o.enabled!==false;
+      return h("div",{class:"refinement-box mesh-child","data-mesh-object":o.name},
+        h("div",{class:"refinement-head"},
+          h("strong",{text:o.name,title:o.name}),
+          h("span",{class:"hint",text:o.shape}),
+          overridden?h("button",{type:"button",class:"small",onclick:reset},"Inherit"):
+            supports(o)&&enabled?h("button",{type:"button",class:"small",onclick:()=>edit(d=>setPath(d,path,
+              o.mesh&&Object.keys(o.mesh).length?structuredClone(o.mesh):{cells_across_radius:8}))},"Override"):null),
+        !enabled?h("p",{class:"hint",text:"Disabled generated primitive."}):
+          !supports(o)?h("p",{class:"hint",text:"Global / box mesh; individual refinement not supported for this shape."}):
+          overridden?meshFields(path,o.name):
+          h("p",{class:"hint",text:"Inherited: "+meshSummary(o.mesh)}));
+    });
+  };
+  const objectCount=candidates.reduce((n,[g,i])=>n+(isScriptInstance(g)?state.derived.expanded[i]?.objects?.length??0:1),0);
   const count=h("p",{class:"hint",text:"Generate the current case mesh to inspect its cell count."});
   const measure=()=>{
     try{
@@ -1909,15 +1946,24 @@ function renderMeshSettings(){
         h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
       h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
       ...refinements.map((r,k)=>refinementFields(k))),
-    h("details",{class:"form-section",open:true},h("summary",{text:"Per-object mesh ("+candidates.length+")"}),
+    h("details",{class:"form-section",open:true},h("summary",{text:"Per-object mesh ("+objectCount+")"}),
       h("p",{class:"hint",text:"Fixed, symmetric cross-section planes for world-axis-aligned cylinders and shells. Eight cells per radius is a convergence starting point. Leave both fields blank to inherit global/box mesh. Resolution overrides cells per radius. Lines extend across the domain."}),
-      ...candidates.map(([g,i])=>h("div",{class:"refinement-box"},
-        h("div",{class:"refinement-head"},h("strong",{text:g.name||g.shape||g.script}),
-          h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset")),
-        row("Enabled",checkField(["geometry",i,"mesh","enabled"],"Use override",true)),
-        row("Cells / radius",numField(["geometry",i,"mesh","cells_across_radius"],{optional:true,int:true,def:8,aria:(g.name||i)+" cells per radius"})),
-        row("Resolution",numField(["geometry",i,"mesh","resolution_mm"],{optional:true,unit:"mm",aria:(g.name||i)+" mesh resolution"})))),
-      !candidates.length?h("p",{class:"hint",text:"No supported round objects in this model."}):null),
+      ...candidates.map(([g,i])=>{
+        const name=g.name||g.shape||g.script;
+        const fields=meshFields(["geometry",i,"mesh"],name);
+        const reset=h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset");
+        if(isScriptInstance(g)){
+          const parts=state.derived.expanded[i]?.objects;
+          return h("details",{class:"refinement-box mesh-script",open:true,"data-mesh-script":name},
+            h("summary",{text:name+" · "+(parts?.length??0)+" generated"}),
+            h("div",{class:"refinement-head"},h("strong",{text:"Script defaults"}),reset),
+            h("p",{class:"hint",text:"Applies to supported children without their own settings. Expand below to override individual primitives."}),
+            ...fields,...childRows(g,i));
+        }
+        return h("div",{class:"refinement-box","data-mesh-object":name},
+          h("div",{class:"refinement-head"},h("strong",{text:name}),reset),...fields);
+      }),
+      !candidates.length?h("p",{class:"hint",text:"No round objects or script instances in this model."}):null),
     h("details",{class:"form-section",open:true},h("summary",{text:"Mesh diagnostics"}),
       h("button",{type:"button",onclick:measure},"Generate mesh / count cells"),count)));
   box.scrollTop=scroll;

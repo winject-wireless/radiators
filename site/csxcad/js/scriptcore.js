@@ -398,12 +398,18 @@ export function normalizeObjects(objects, instance, spec, values) {
   if (!Array.isArray(objects)) throw Error("generate() must return a list of primitives");
   if (objects.length > SCRIPT_LIMITS.objects) throw Error(`generate() returned more than ${SCRIPT_LIMITS.objects} objects`);
   const firstMaterial = Object.entries(spec).find(([, d]) => d.type === "material")?.[0];
-  const seen = new Set();
+  const seen = new Set(), shapeCounts = new Map();
+  const overrides=instance.mesh_overrides;
+  if(overrides!==undefined&&(!overrides||typeof overrides!=="object"||Array.isArray(overrides)))
+    throw Error("mesh_overrides must be an object keyed by generated local name");
   return objects.map((o, i) => {
     if (!o || typeof o !== "object" || Array.isArray(o)) throw Error(`object ${i + 1} is not a primitive`);
     if (!(o.shape in SHAPES)) throw Error(`object ${i + 1}: unknown shape ${JSON.stringify(o.shape)}`);
     if ("script" in o) throw Error(`object ${i + 1}: scripts cannot create script instances`);
-    const local = o.name === undefined ? String(i + 1) : String(o.name);
+    const ordinal=(shapeCounts.get(o.shape)??0)+1;
+    shapeCounts.set(o.shape,ordinal);
+    const local = o.name === undefined ? `${o.shape}-${ordinal}` : String(o.name);
+    if(!local.trim())throw Error(`object ${i+1}: name must not be empty`);
     const name = `${instance.name}/${local}`;
     if (seen.has(name)) throw Error(`object ${i + 1}: duplicate name ${local}`);
     seen.add(name);
@@ -412,7 +418,15 @@ export function normalizeObjects(objects, instance, spec, values) {
     if (typeof out.material !== "string") throw Error(`object ${local}: material is required`);
     if (out.priority === undefined && instance.priority !== undefined) out.priority = instance.priority;
     // Instance defaults apply only to supported generated primitives; explicit child settings win.
-    if(out.mesh===undefined&&instance.mesh!==undefined&&["cylinder","cylindrical_shell"].includes(out.shape))out.mesh={...instance.mesh};
+    if(out.mesh===undefined&&instance.mesh!==undefined&&["cylinder","cylindrical_shell"].includes(out.shape))out.mesh=instance.mesh;
+    // A saved per-child override replaces script and instance settings. A
+    // disabled override explicitly opts out; absent entries inherit normally.
+    if(overrides&&Object.prototype.hasOwnProperty.call(overrides,local)){
+      const override=overrides[local];
+      if(!override||typeof override!=="object"||Array.isArray(override))
+        throw Error(`object ${local}: mesh override must be an object`);
+      out.mesh={...override};
+    }
     const transform = composeTransforms(instance.transform, out.transform);
     if (transform) out.transform = transform;
     return out;

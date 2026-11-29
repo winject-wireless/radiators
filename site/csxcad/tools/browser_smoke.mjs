@@ -910,6 +910,11 @@ try {
         state.derived?.expanded?.[3]?.objects?.length>0 &&
         viewport?.parts.children.length===4;
     },{}, {timeout:30000});
+    await mobilePage.locator('.mobile-nav [data-sheet="mesh"]').click();
+    const generatedNames=await mobilePage.evaluate(()=>window.__csxcad.state.derived.expanded.slice(2).flatMap(e=>e.objects.map(o=>o.name)));
+    for(const name of generatedNames)await mobilePage.locator('[data-mesh-object="'+name+'"]').waitFor({state:"visible"});
+    assert.equal(await mobilePage.evaluate(()=>window.__csxcad.state.doc.geometry.length),4);
+    await mobilePage.locator('#panelMesh .sheet-close').click();
     const render=await mobilePage.evaluate(()=>{
       const v=window.__csxcad.viewport;
       v.setSelection(null);v.scene.updateMatrixWorld(true);

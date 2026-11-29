@@ -975,3 +975,25 @@ print(json.dumps(object_mesh_seeds(*json.load(sys.stdin))))
   assert.deepEqual(objectMeshSeeds([{shape:"cylinder",mesh:{enabled:false,cells_across_radius:8}}],previews),[[],[],[]]);
   console.log("Per-object rod mesh JS/Python seed parity: PASS");
 }
+
+
+// Script-generated child names and independent saved mesh overrides.
+{
+  const source='const args={}; function generate(){return [{shape:"cylinder",material:"m",start:[0,0,0],stop:[0,0,10],radius:4},{shape:"cylinder",name:"cylinder-custom",material:"m",start:[20,0,0],stop:[20,0,10],radius:4,mesh:{resolution_mm:1}},{shape:"cylinder",material:"m",start:[40,0,0],stop:[40,0,10],radius:4},{shape:"box",name:"boom",material:"m",start:[0,0,0],stop:[1,1,1]}]}';
+  const instance={name:"directors",script:"arr",mesh:{cells_across_radius:8},mesh_overrides:{"cylinder-custom":{resolution_mm:.25},"cylinder-3":{enabled:false},"absent-in-this-case":{cells_across_radius:6}}};
+  const config={materials:[{name:"m",type:"pec"}],scripts:{arr:{source}},geometry:[instance]};
+  const expanded=expandScripts(config,editorRun).geometry;
+  assert.deepEqual(expanded.map(g=>g.name),["directors/cylinder-1","directors/cylinder-custom","directors/cylinder-3","directors/boom"]);
+  assert.deepEqual(expanded.map(g=>g.mesh),[{cells_across_radius:8},{resolution_mm:.25},{enabled:false},undefined]);
+  assert.equal(config.geometry.length,1);
+  assert.equal(config.geometry[0].mesh_overrides["absent-in-this-case"].cells_across_radius,6);
+  const renamed=expandScripts({...config,geometry:[{...instance,name:"other"}]},editorRun).geometry;
+  assert.equal(renamed[1].name,"other/cylinder-custom");
+  assert.deepEqual(renamed[1].mesh,{resolution_mm:.25});
+  const inherited=expandScripts({...config,geometry:[{...instance,mesh_overrides:{}}]},editorRun).geometry;
+  assert.deepEqual(inherited[1].mesh,{resolution_mm:1});
+  assert.throws(()=>expandScripts({...config,geometry:[{...instance,mesh_overrides:{"cylinder-1":false}}]},editorRun),/mesh override must be an object/);
+  const duplicate={...config,scripts:{arr:{source:source.replace('name:"cylinder-custom"','name:"cylinder-1"')}}};
+  assert.throws(()=>expandScripts(duplicate,editorRun),/duplicate name/);
+  console.log("Script-generated primitive names and independent mesh overrides: PASS");
+}

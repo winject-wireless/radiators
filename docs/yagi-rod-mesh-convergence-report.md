@@ -183,3 +183,31 @@ Uniform mode rejects active overrides; removing the settings or setting
 `enabled: false` restores the existing mesh behavior. Use the editor's Mesh
 tab to configure the object overrides and generate the mesh/cell count.
 The 8-cell advisory is a starting point, not proof of convergence.
+
+
+### Script-generated primitives
+
+Each emitted primitive may specify a stable unique local `name`. Without one,
+a shape-specific ordinal is assigned (for example `cylinder-1`, `cylinder-2`).
+The Mesh tab shows qualified names such as `directors/cylinder-1`; Model remains
+one script object. A script instance may contain both group defaults and
+individual overrides keyed by local name:
+
+```json
+{
+  "name": "directors",
+  "script": "rod_array",
+  "args": {},
+  "mesh": {"cells_across_radius": 8},
+  "mesh_overrides": {
+    "cylinder-1": {"resolution_mm": 0.4},
+    "cylinder-2": {"enabled": false}
+  }
+}
+```
+
+A child override replaces the emitted child's mesh setting and group default.
+Resetting to Inherit restores the script-emitted setting (if any), otherwise the
+group default. Entries absent from the current sweep case are retained, so
+they can apply when the named primitive reappears. Explicit stable names are
+recommended whenever a sweep changes generated order.
