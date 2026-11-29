@@ -1,0 +1,78 @@
+{
+  "box2.0": {
+    "z_ohm": [
+      302.177,
+      126.27
+    ],
+    "cells": 7614684,
+    "mesh_cells": [
+      369,
+      134,
+      154
+    ],
+    "dmax_dbi": 13.219,
+    "efficiency": 0.9941,
+    "timesteps": 26447,
+    "final_energy_db": -40.93,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 2.0
+  },
+  "box2.5": {
+    "z_ohm": [
+      305.459,
+      115.936
+    ],
+    "cells": 5324536,
+    "mesh_cells": [
+      329,
+      119,
+      136
+    ],
+    "dmax_dbi": 13.139,
+    "efficiency": 0.9936,
+    "timesteps": 26572,
+    "final_energy_db": -41.09,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 2.5
+  },
+  "box3.0": {
+    "z_ohm": [
+      305.656,
+      107.388
+    ],
+    "cells": 3928320,
+    "mesh_cells": [
+      279,
+      110,
+      128
+    ],
+    "dmax_dbi": 13.052,
+    "efficiency": 0.9933,
+    "timesteps": 28160,
+    "final_energy_db": -41.1,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 3.0
+  },
+  "box3.5": {
+    "z_ohm": [
+      304.679,
+      99.685
+    ],
+    "cells": 3193000,
+    "mesh_cells": [
+      250,
+      103,
+      124
+    ],
+    "dmax_dbi": 12.974,
+    "efficiency": 0.9932,
+    "timesteps": 28899,
+    "final_energy_db": -40.28,
+    "termination": "converged",
+    "solver_warnings": [],
+    "max_cell_mm": 3.5
+  }
+}
