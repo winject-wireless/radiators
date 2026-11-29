@@ -418,15 +418,20 @@ export class Viewport {
         // Crease lines show actual CAD edges (not triangulation or cylinder
         // facets). A back-face hull adds the view-dependent outer silhouette.
         const translucent = dielectric || this.options.xray;
-        const edgeMat = new THREE.LineBasicMaterial({
-          color: OUTLINE_COLOR, toneMapped: false, transparent: translucent,
-          opacity: translucent ? 0.38 : 1, depthWrite: false,
-        });
-        edgeMat.userData.base = { transparent: edgeMat.transparent, opacity: edgeMat.opacity, depthWrite: false };
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(welded, 35), edgeMat);
-        edges.renderOrder = 3;
-        edges.raycast = () => {}; // outlines must not intercept CAD selection
-        group.add(edges);
+        // Wire/helix surfaces represent smooth round conductors. Their
+        // polygonal cross-section and bend rings are tessellation, not CAD
+        // creases. Retain silhouettes and actual inter-object intersections.
+        if (shape !== "wire" && shape !== "helix") {
+          const edgeMat = new THREE.LineBasicMaterial({
+            color: OUTLINE_COLOR, toneMapped: false, transparent: translucent,
+            opacity: translucent ? 0.38 : 1, depthWrite: false,
+          });
+          edgeMat.userData.base = { transparent: edgeMat.transparent, opacity: edgeMat.opacity, depthWrite: false };
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(welded, 35), edgeMat);
+          edges.renderOrder = 3;
+          edges.raycast = () => {}; // outlines must not intercept CAD selection
+          group.add(edges);
+        }
         if (!t.flat && !translucent) {
           const hull = new THREE.Mesh(welded, silhouetteMaterial(this.outlineViewport));
           hull.userData.outlineHull = true;
