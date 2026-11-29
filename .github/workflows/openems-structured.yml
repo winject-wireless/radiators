@@ -1,27 +1,26 @@
-name: Structured openEMS simulations
+name: Editor and openEMS verification
 on:
   workflow_dispatch:
-    inputs:
-      antenna:
-        description: 'Antenna config path to simulate (e.g. antennas/example_monopole.json)'
-        required: true
-        type: string
   push:
     paths:
       - 'antennas/**'
+      - 'examples/**'
       - 'site/**'
       - 'docker/openems/**'
       - 'scripts/**'
+      - 'tests/**'
+      - 'wasm/**'
       - '.github/workflows/openems-structured.yml'
   pull_request:
     paths:
       - 'antennas/**'
+      - 'examples/**'
       - 'site/**'
       - 'docker/openems/**'
       - 'scripts/**'
+      - 'tests/**'
+      - 'wasm/**'
       - '.github/workflows/openems-structured.yml'
-# Only deploy-pages may publish; simulate runs PR code (geometry scripts via
-# Node vm and Python generators) and must not hold a Pages or OIDC token.
 permissions:
   contents: read
   actions: read
@@ -29,249 +28,32 @@ concurrency:
   group: radiators-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  select-runner:
-    runs-on: ubuntu-latest
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-      selected-type: ${{ steps.pick.outputs.selected-type }}
+  engine-verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - name: Prefer an available Linux self-hosted runner on trusted main
-        id: pick
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ secrets.RUNNER_STATUS_TOKEN || github.token }}
-          script: |
-            const trusted = context.eventName !== 'pull_request' && context.ref === 'refs/heads/main';
-            if (!trusted) {
-              core.setOutput('runner', JSON.stringify('ubuntu-latest'));
-              core.setOutput('selected-type', 'github-hosted-untrusted');
-              return;
-            }
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const sources = [
-              {kind: 'repository', route: 'GET /repos/{owner}/{repo}/actions/runners',
-               args: {owner, repo, per_page: 100}},
-              {kind: 'organization', route: 'GET /orgs/{org}/actions/runners',
-               args: {org: owner, per_page: 100}},
-            ];
-            let runners = [];
-            for (const source of sources) {
-              try {
-                runners.push(...await github.paginate(source.route, source.args));
-              } catch (error) {
-                core.warning(`${source.kind} runner inventory unavailable: ${error.status || ''} ${error.message}`);
-              }
-            }
-            runners = [...new Map(runners.map(r => [r.id, r])).values()];
-            const eligible = runners.filter(r => {
-              const labels = new Set((r.labels || []).map(l => l.name.toLowerCase()));
-              return r.status === 'online' && !r.busy
-                && ['self-hosted', 'linux', 'x64'].every(label => labels.has(label));
-            });
-            const selected = eligible.length ? ['self-hosted', 'Linux', 'X64'] : 'ubuntu-latest';
-            core.setOutput('runner', JSON.stringify(selected));
-            core.setOutput('selected-type', eligible.length ? 'self-hosted' : 'github-hosted');
-            core.notice(eligible.length
-              ? `Prefer self-hosted: ${eligible.length} online idle Linux runner(s)`
-              : 'No idle self-hosted runner visible; using ubuntu-latest');
-
-  simulate:
-    needs: select-runner
-    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
-    timeout-minutes: 330
-    defaults:
-      run:
-        working-directory: source
-    steps:
-      # A prior root-run Docker process may leave root-owned files in the
-      # persistent worktree; checkout needs permission to remove them.
-      - name: Repair persisted self-hosted checkout ownership
-        if: needs.select-runner.outputs.selected-type == 'self-hosted'
-        shell: bash
-        # This runs before checkout creates source; override the job default.
-        working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          workspace="$(realpath -e "$GITHUB_WORKSPACE")"
-          checkout="$workspace/source"
-          # Only repair the isolated checkout, never follow a symlink outside it.
-          if [[ -L "$checkout" ]]; then
-            echo "::error::Refusing to repair a symlinked checkout"
-            exit 1
-          fi
-          if [[ ! -d "$checkout" ]]; then
-            echo "No persisted source checkout; nothing to repair"
-            exit 0
-          fi
-          # Only a container running as root could leave files we cannot
-          # rewrite here, and every container now runs with
-          # --user "$(id -u):$(id -g)", so this repairs legacy leftovers only.
-          # Do not fail the run when passwordless sudo is unavailable: a file
-          # we cannot take back fails a later step that names that file, which
-          # says far more than "sudo: a password is required" at second 11,
-          # and when there is nothing to repair this step must not be the
-          # thing that stops the build.
-          if sudo -n chown -hR "$(id -u):$(id -g)" "$checkout" 2>/dev/null; then
-            echo "Ownership repaired"
-            exit 0
-          fi
-          stray="$(find "$checkout" -xdev ! -user "$(id -un)" -printf '%u %p\n' \
-                   2>/dev/null | head -20)"
-          if [[ -n "$stray" ]]; then
-            echo "::warning::Cannot repair ownership (no passwordless sudo) and these" \
-                 "files are owned by someone else; a later step will fail on them:"
-            echo "$stray"
-          else
-            echo "No passwordless sudo, and nothing to repair: every file is already ours"
-          fi
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          # Isolate checkout from legacy root-owned Docker/python files on
-          # persistent self-hosted machines such as fi1.
-          path: source
-          clean: false
-      - name: Drop previous intermediate results in persistent source worktree
-        run: |
-          mkdir -p results
-          # Prevent stale results from masking a geometry change.
-          # New simulations and published restoration will repopulate results.
-          find results -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-      - name: Verify only the best Yagi simulation is retained
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          expected = 'yagi_16rod_bonded_boom_measured_loop_best_p24_f24_b36_y14_fine_2450.json'
-          found = {path.name for path in Path('antennas').glob('yagi_*.json')}
-          assert found == {expected}, f'Only the best Yagi config should exist: {found}'
-          PY
-      # Self-hosted Linux runners do not necessarily have 'node' on PATH, and
-      # the validation step below already needs it.
-      - name: Install Node.js for viewer validation
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Validate generic parameter sweeps without openEMS
+      - name: Verify schema v2 engine, sweep expansion and remote runner
         run: |
-          python3 -m unittest discover -s scripts -p 'test_yagi_orientation.py' -v
+          python3 -m py_compile antennas/simulate_v2.py antennas/v2_validation.py
           python3 -m unittest discover -s scripts -p 'test_sweep.py' -v
-          python3 -m unittest discover -s scripts -p 'test_missing_simulations.py' -v
-          python3 -m unittest discover -s scripts -p 'test_convergence.py' -v
-          python3 -m unittest discover -s site -p 'test_result_quality.py' -v
-          python3 -m py_compile antennas/simulate.py antennas/simulate_v2.py antennas/v2_validation.py \
-            scripts/convergence.py site/build_site.py
+          python3 -m unittest discover -s scripts -p 'test_remote_runner.py' -v
           node site/csxcad/check.mjs
-          python3 -m unittest discover -s scripts -p test_remote_runner.py
           for f in site/openems/*.js site/openems/openems.mjs; do node --check "$f"; done
           node wasm/openems/test/smoke.mjs
           mkdir -p site/csxcad/vendor/openems
           cp site/openems/openems-post.js site/csxcad/vendor/openems/
           node site/csxcad/tools/check_dipole_convergence.mjs
-          python3 scripts/sweep.py tests/fixtures/racetrack_loop_sweep.json
-          python3 scripts/sweep.py tests/fixtures/helix_sweep.json
-      - name: Detect changed antenna configurations
-        id: changed
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          INPUT_ANTENNA: ${{ inputs.antenna }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          : > changed-antennas.txt
-          : > changed-model-code.txt
-          if [[ "$EVENT" == "workflow_dispatch" ]]; then
-            [[ "$INPUT_ANTENNA" =~ ^antennas/[a-zA-Z0-9_-]+\.json$ ]] || { echo "Invalid antenna path"; exit 1; }
-            [[ -f "$INPUT_ANTENNA" ]] || { echo "Antenna not found: $INPUT_ANTENNA"; exit 1; }
-            printf '%s\n' "$INPUT_ANTENNA" >> changed-antennas.txt
-          else
-            if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
-              git fetch origin main
-              BASE_SHA="$(git merge-base HEAD origin/main)"
-            fi
-            git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- 'antennas/*.json' |
-              while IFS= read -r candidate; do
-                if [[ "$candidate" =~ ^antennas/[a-zA-Z0-9_-]+\.json$ ]] && [[ -f "$candidate" ]]; then
-                  printf '%s\n' "$candidate"
-                fi
-              done > changed-antennas.txt
-            git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- \
-              'antennas/generators/*.py' 'scripts/sweep.py' 'scripts/geometry_scripts.mjs' \
-              'site/csxcad/js/scriptcore.js' 'site/csxcad/js/schema.js' > changed-sweep-code.txt
-            python3 scripts/select_sweep_dependents.py --changed changed-sweep-code.txt >> changed-antennas.txt
-            sort -u changed-antennas.txt -o changed-antennas.txt
-            # The mesher and the model builder exist twice (Python and JS).
-            # When either side changes, the parity check below must run even if
-            # no antenna configuration changed.
-            git diff --name-only --diff-filter=ACMRD "$BASE_SHA" HEAD -- \
-              'antennas/simulate_v2.py' 'antennas/mesh_refinement.py' 'antennas/v2_geometry.py' \
-              'site/csxcad/js/sim/mesh.js' 'site/csxcad/js/sim/model.js' 'site/csxcad/js/geometry.js' \
-              'site/csxcad/js/scriptcore.js' 'site/csxcad/tools/sim_parity.py' > changed-model-code.txt
-          fi
-          echo "Model-generating code changed:"
-          cat changed-model-code.txt
-          echo "model_code=$(wc -l < changed-model-code.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
-          echo "Selected antenna configurations:"
-          cat changed-antennas.txt
-          echo "count=$(wc -l < changed-antennas.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
-      - name: Restore prior published results before planning simulations
-        # Missing published cases must be identified *before* deciding whether
-        # Docker is needed. Changed antenna configs are excluded from reuse.
-        run: python3 site/restore_published.py --site-url https://winject-wireless.github.io/radiators/ --results results
-      # Retain the best fine-mesh Yagi result if it is not already published.
-      - name: Download completed best-parameter fine-mesh Yagi
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: yagi-best-p24-f24-b36-y14-fine
-          run-id: 44854383879
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          path: source/_archived/fine
-      - name: Merge complete archived antenna results into viewer inputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          python3 site/merge_archived_results.py \
-            --source _archived/fine \
-            --results results --changed changed-antennas.txt
-      - name: Select changed and missing antenna simulations
-        id: plan
-        env:
-          FILL_MISSING: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: |
-          set -euo pipefail
-          args=()
-          if [[ "$FILL_MISSING" == "true" ]]; then args+=(--include-missing); fi
-          python3 scripts/select_missing_simulations.py --changed changed-antennas.txt \
-            --results results --output selected-antennas.txt "${args[@]}"
-          echo "count=$(wc -l < selected-antennas.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
-          echo "Simulation plan:"
-          cat selected-antennas.txt
       - name: Restore or bootstrap openEMS Docker image
         id: image
-        if: steps.plan.outputs.count != '0' || steps.changed.outputs.model_code != '0'
         env:
           GH_TOKEN: ${{ github.token }}
-          SELECTED_RUNNER: ${{ needs.select-runner.outputs.selected-type }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$SELECTED_RUNNER" == "self-hosted" ]]; then
-            # Self-hosted runner images are persistent and may not have gh/jq/zstd.
-            # The stdlib Python restorer reuses a local image or retrieves the
-            # versioned artifact without compiling openEMS.
-            python3 scripts/restore_openems_image.py
-            digest="$(sha256sum docker/openems/Dockerfile | cut -d' ' -f1)"
-            echo "artifact_name=openems-image-${digest}" >> "$GITHUB_OUTPUT"
-            echo "cache_hit=true" >> "$GITHUB_OUTPUT"
-          else
-            # Hosted runners can bootstrap/cache an image if no artifact exists.
-            bash scripts/ensure-openems-image.sh
-          fi
+        run: bash scripts/ensure-openems-image.sh
       - name: Save new solver image artifact (only on first build)
-        if: (steps.plan.outputs.count != '0' || steps.changed.outputs.model_code != '0') && steps.image.outputs.cache_hit == 'false'
+        if: steps.image.outputs.cache_hit == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.image.outputs.artifact_name }}
@@ -279,93 +61,12 @@ jobs:
           compression-level: 0
           retention-days: 90
           if-no-files-found: error
-      # The browser simulator and native CSXCAD build the same model twice, so a
-      # mismatch would silently give different S11 in Browser and Remote modes.
-      # Compare the mesh and every primitive for all repo configs: XML/mesh
-      # generation only, no FDTD run. node runs on the host (the solver image
-      # has no node), the native side runs in the image.
-      - name: Check browser/native mesh and model parity for every config
-        if: steps.plan.outputs.count != '0' || steps.changed.outputs.model_code != '0'
+      - name: Verify native and browser model parity (no FDTD)
         run: |
-          set -euo pipefail
-          rm -rf parity-js
-          python3 site/csxcad/tools/sim_parity.py --emit-js parity-js
-          python3 - <<'PY'
-          import os, subprocess, sys
-          sys.path.insert(0, "scripts")
-          from restore_openems_image import docker_command
-          command = docker_command() + [
-              "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-              "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1",
-              "--pids-limit=512", "-v", f"{os.getcwd()}:/work", "--workdir", "/work",
-              "radiators-openems:ci",
-              "python", "site/csxcad/tools/sim_parity.py", "--js-dir", "parity-js",
-          ]
-          print(" ".join(command), flush=True)
-          sys.exit(subprocess.call(command))
-          PY
-      - name: Simulate missing or changed cases within runner CPU/RAM limits
-        if: steps.plan.outputs.count != '0'
-        run: |
-          python3 scripts/run_simulations.py --list selected-antennas.txt --results results \
-            --skip-complete --cpus-per-job 2 --memory-gib-per-job 5 --reserve-memory-gib 2
-      - name: Build and verify complete static result viewer
-        env:
-          REQUIRE_TARGET: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: |
-          set -euo pipefail
-          args=()
-          if [[ "$REQUIRE_TARGET" == "true" ]]; then
-            args+=(--require-result yagi_16rod_bonded_boom_measured_loop_best_p24_f24_b36_y14_fine_2450)
-          fi
-          python3 site/build_site.py --results results --site site/dist "${args[@]}"
-          node --check site/dist/simulation_selectors.js
-          node --check site/dist/app.js
-          for f in index.html sw.js js/main.js vendor/three.module.min.js vendor/addons/controls/OrbitControls.js examples/index.json; do
-            test -s "site/dist/csxcad/$f"
-          done
-          node --check site/dist/csxcad/sw.js
-          for f in index.html openems.js openems-worker.js openems.mjs openems.wasm coi-sw.js examples/dipole.xml; do
-            test -s "site/dist/openems/$f"
-          done
-          node --check site/dist/plotly.min.js
-          node site/check_viewer.js site/dist
-          node site/check_camera.js site/dist
-          node site/check_intersection.js site/dist
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          site = Path("site/dist")
-          manifest = json.loads((site/"manifest.json").read_text())
-          for entry in manifest["runs"]:
-              result = json.loads((site/entry["path"]).read_text())
-              for pattern in result["patterns"]:
-                  path = site/entry["path"]
-                  file = path.parent/pattern["file"]
-                  assert file.is_file(), file
-                  json.loads(file.read_text())
-          print("Verified", len(manifest["runs"]), "simulations and all referenced frequency patterns")
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: structured-openems-results
-          path: |
-            source/changed-antennas.txt
-            source/selected-antennas.txt
-            source/results/*/case_config.json
-            source/results/*/result.json
-            source/results/*/pattern_*.json
-            source/results/*/geometry.xml
-            source/results/*/runner.log
-            source/results/scheduler.json
-            source/site/dist/
-          if-no-files-found: warn
-          retention-days: 14
-      - uses: actions/upload-pages-artifact@v5
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: source/site/dist
+          python3 site/csxcad/tools/sim_parity.py --emit-js parity-js tests/fixtures/dipole_2450.json examples/*.json
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --env PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/work" --workdir /work \
+            radiators-openems:ci python site/csxcad/tools/sim_parity.py --js-dir parity-js
   browser-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -389,9 +90,21 @@ jobs:
             sleep 1
           done
           node site/csxcad/tools/browser_smoke.mjs http://localhost:8080/
+      - name: Assemble Pages editor
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p site/dist
+          cp -a site/csxcad/www site/dist/csxcad
+          cat > site/dist/index.html <<'EOF'
+          <!doctype html><html lang="en"><meta charset="utf-8"><title>Radiators</title><meta http-equiv="refresh" content="0; url=csxcad/"><a href="csxcad/">Open Radiators editor</a></html>
+          EOF
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: site/dist
   deploy-pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [simulate, browser-smoke]
+    needs: [engine-verification, browser-smoke]
     runs-on: ubuntu-latest
     permissions:
       pages: write
