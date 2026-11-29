@@ -81,8 +81,14 @@ sensitive. Efficiency is unaffected because it is a ratio of two powers that
 both scale with the feed strip. **A converged Yagi input impedance needs a feed
 with a mesh-independent transverse width** — a short pair of flat terminals
 across the gap, not a wider port box, since a box re-introduces the overlap of
-defect 1 through its PEC caps. Until then, read the Yagi's directivity and
-efficiency from these runs and treat its R and X as accurate to roughly 10%.
+defect 1 through its PEC caps. Until then, read the Yagi's efficiency from
+these runs; treat its R, X and directivity as **not** accurate to roughly 10%.
+The feed is not the dominant error: with the 8 mm rods left on the global grid
+the Yagi's R, X and Dmax are off by about 62 ohm, 112 ohm and 1.55 dB from the
+rod-converged values (about 295 + j129 ohm, 13.6 dBi at 0.4 mm rod cells),
+because the staircased rod cross-sections change with the global cell limit
+and the error accumulates over the 15 directors. See
+`scripts/yagi_mesh/FINDINGS.md`.
 
 Nothing was wrong with the solver, the NF2FF box or the post-processing
 formulas. Specifically ruled out by measurement:
