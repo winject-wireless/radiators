@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3
-from mesh_refinement import refinement_seeds, object_mesh_seeds
+from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -155,6 +155,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
     fixed=object_mesh_seeds(active_geometry,geometry_previews,
                             min(2500,int(mesh_cfg.get("max_cells",5000000))),
                             mesh_cfg.get("grid_mode","feature")=="uniform")
+    object_regions=object_mesh_regions(active_geometry,geometry_bounds,mesh_cfg.get("grid_mode","feature")=="uniform")
     if mesh_cfg.get("grid_mode", "feature") == "uniform":
         # A rectilinear grid aligned to constant spacing avoids near-coincident
         # geometry extrema turning the Courant timestep into femtoseconds.
@@ -261,7 +262,8 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
         if added:
             mesh.SetLines(axis, sorted(seeds))
             mesh.SmoothMeshLines(axis, resolution, growth)
-        if regions:
+        axis_regions=[(lo[i],hi[i],step) for lo,hi,step in regions]+object_regions[i]
+        if axis_regions:
             base_lines=list(mesh.GetLines(axis))
             def boundary_offset(bc):
                 return int(bc[4:])+1 if bc.startswith("PML_") else 2 if bc=="MUR" else 0
@@ -269,7 +271,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
             hard=seeds+base_lines[:low+1]+base_lines[-high-1:]
             limit=min(2500,int(mesh_cfg.get("max_cells",5000000)))
             refined=refinement_seeds(base_lines,hard,
-                       [(lo[i],hi[i],step) for lo,hi,step in regions],resolution,limit)
+                       axis_regions,resolution,limit)
             if refined is not None:
                 mesh.SetLines(axis,refined)
                 mesh.SmoothMeshLines(axis,resolution,growth)

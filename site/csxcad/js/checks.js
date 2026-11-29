@@ -4,7 +4,7 @@
 
 import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate } from "./geometry.js";
 import { installGeometry } from "./sim/model.js";
-import { setupMesh, objectMeshSeeds, rodSections } from "./sim/mesh.js";
+import { setupMesh, objectMeshSeeds, objectMeshRegions, rodSections } from "./sim/mesh.js";
 
 const fin = v => typeof v === "number" && Number.isFinite(v);
 
@@ -319,7 +319,11 @@ export function checkCase(cfg) {
       err(label, "Geometry must fit inside domain including thickness", ref);
     }
     if(g.mesh!=null){
-      tryv(()=>objectMeshSeeds([g],[installGeometry(g).preview],2500,mesh?.grid_mode==="uniform"),label,ref);
+      tryv(()=>{
+        const p=installGeometry(g),uniform=mesh?.grid_mode==="uniform";
+        objectMeshSeeds([g],[p.preview],2500,uniform);
+        objectMeshRegions([g],[[p.lo,p.hi]],uniform);
+      },label,ref);
     }
     if(bounds && bounds.flat().every(fin)) parts.push({ g, label, ref, bounds, material: m });
     if(bounds && bounds.flat().every(fin) && ["pec","conductive","conducting_sheet"].includes(m?.type)){

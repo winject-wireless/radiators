@@ -520,14 +520,14 @@ function numField(path, { optional = false, def, int = false, unit, placeholder,
   wrap.append(input, hint);
   const show = () => {
     const v = getPath(state.doc, path);
-    if (document.activeElement !== input) input.value = display(v);
+    if (document.activeElement !== input) input.value = optional&&v==null?"":display(v);
     evaluateHint(v);
   };
   const evaluateHint = v => {
     wrap.classList.toggle("expr", isTemplate(v));
     wrap.classList.remove("invalid");
     hint.replaceChildren();
-    if (v === undefined) { if (preferred) hint.textContent = preferred; return; }
+    if (v == null) { if (preferred) hint.textContent = preferred; return; }
     if (isTemplate(v)) {
       try {
         const r = resolveTemplate(v, state.derived.params);
@@ -1892,39 +1892,61 @@ function renderMeshSettings(){
   },h("summary",{class:"mesh-summary",title:label,text:label}),...children);
   const refinements=doc.mesh?.refinements||[];
   const geometry=doc.geometry||[];
-  const supports=g=>["cylinder","cylindrical_shell"].includes(g.shape??g.type);
-  const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>
-    g.enabled!==false&&(isScriptInstance(g)||g.mesh!=null||supports(g)));
-  const meshMode=m=>m?.enabled===false?"off":m?.resolution_mm!=null?"absolute":m?.cells_across_radius!=null?"relative":"off";
-  const meshSummary=m=>meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r":"Global / box";
-  const meshFields=(path,name,radius)=>{
+  const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>g.enabled!==false);
+  const meshMode=m=>m?.enabled===false?"off":m?.resolution_xyz_mm!=null?"xyz":m?.resolution_mm!=null?"absolute":m?.cells_across_radius!=null?"relative":"off";
+  const meshSummary=m=>meshMode(m)==="xyz"?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm (legacy)":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r (legacy)":"Global / box";
+  const meshFields=(path,name,g)=>{
     const raw=getPath(doc,path),mode=meshMode(raw);
-    const select=h("select",{"aria-label":name+" mesh mode"},
-      ...[["off","Global / box"],["relative","Relative · cells/radius"],["absolute","Absolute · mm"]].map(([v,label])=>h("option",{value:v,text:label})));
+    const options=[["off","Global / box"],["xyz","XYZ bounding box"]];
+    if(mode==="relative")options.push(["relative","Legacy · cells/radius"]);
+    if(mode==="absolute")options.push(["absolute","Legacy · transverse mm"]);
+    const select=h("select",{"aria-label":name+" mesh mode"},...options.map(([v,label])=>h("option",{value:v,text:label})));
     select.value=mode;
-    const number=(v)=>{try{return Number(resolveTemplate(v,state.derived.params));}catch{return NaN;}};
-    const setMode=(d,next,value)=>{
+    const number=v=>{try{return Number(resolveTemplate(v,state.derived.params));}catch{return NaN;}};
+    const write=(d,next,value)=>{
       const m={...(getPath(d,path)||{})};
-      delete m.cells_across_radius;delete m.resolution_mm;
+      delete m.cells_across_radius;delete m.resolution_mm;delete m.resolution_xyz_mm;
       if(next==="off")m.enabled=false;
-      else {delete m.enabled;if(value!==undefined)m[next==="relative"?"cells_across_radius":"resolution_mm"]=value;else m.enabled=false;}
+      else {delete m.enabled;if(next==="xyz")m.resolution_xyz_mm=value;
+        else if(value!==undefined)m[next==="relative"?"cells_across_radius":"resolution_mm"]=value;else m.enabled=false;}
       setPath(d,path,m);
     };
     select.addEventListener("change",()=>edit(d=>{
       const next=select.value,old=getPath(d,path);
-      let value;
-      if(next==="relative"){
-        const step=number(old?.resolution_mm);
-        value=radius>0&&step>0?Math.max(1,Math.ceil(radius/step-1e-12)):8;
-      }else if(next==="absolute"){
-        const cells=number(old?.cells_across_radius);
-        value=radius>0&&cells>0?+(radius/cells).toPrecision(12):.5;
+      let xyz=[null,null,null];
+      if(next==="xyz"&&["relative","absolute"].includes(mode)){
+        const r=Number(g?.radius),cells=number(old?.cells_across_radius);
+        const step=mode==="absolute"?number(old?.resolution_mm):r/cells;
+        if(step>0&&Number.isFinite(step)){
+          // Preserve the legacy transverse intent on a world-aligned rod;
+          // for a group or tilted rod, use the value on all three axes.
+          let axis=-1;
+          if(g?.start&&g?.stop){
+            const t=transformer(g),a=t(g.start),b=t(g.stop),delta=b.map((v,i)=>Math.abs(v-a[i]));
+            const k=delta.indexOf(Math.max(...delta));
+            if(delta[k]>0&&delta.every((v,i)=>i===k||v<=delta[k]*1e-10))axis=k;
+          }
+          xyz=xyz.map((_,i)=>i===axis?null:+step.toPrecision(12));
+        }
       }
-      setMode(d,next,value);
+      write(d,next,xyz);
     }));
     const fields=[row("Mode",h("div",{class:"field"},select))];
-    if(mode==="relative")fields.push(row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius",write:(d,v)=>setMode(d,"relative",v)})));
-    if(mode==="absolute")fields.push(row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution",write:(d,v)=>setMode(d,"absolute",v)})));
+    if(g&&!isScriptInstance(g)){
+      try{const [lo,hi]=solverBounds(g);
+        fields.push(h("p",{class:"hint",text:"World box (X × Y × Z): "+hi.map((v,i)=>short(v-lo[i])).join(" × ")+" mm"}));
+      }catch{/* geometry checks report unresolved input */}
+    }
+    if(mode==="xyz"){
+      for(const [i,axis] of ["X","Y","Z"].entries()){
+        const p=[...path,"resolution_xyz_mm",i];
+        fields.push(row(axis+" resolution",numField(p,{optional:true,unit:"mm",placeholder:"Global",aria:name+" "+axis+" resolution",
+          write:(d,v)=>{const old=getPath(d,path)?.resolution_xyz_mm;const xyz=Array.isArray(old)?[...old]:[null,null,null];xyz[i]=v??null;write(d,"xyz",xyz);}})));
+      }
+      fields.push(h("p",{class:"hint",text:"Blank axes inherit the global/box grid. Finest overlapping target wins."}));
+    }else if(mode==="relative")fields.push(row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius",write:(d,v)=>write(d,"relative",v)})));
+    else if(mode==="absolute")fields.push(row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution",write:(d,v)=>write(d,"absolute",v)})));
+    if(mode==="relative"||mode==="absolute")fields.push(h("p",{class:"hint",text:"Legacy rod override retained; choose XYZ bounding box to refine any axis."}));
     return fields;
   };
   const childRows=(g,i)=>{
@@ -1945,11 +1967,10 @@ function renderMeshSettings(){
         h("div",{class:"refinement-head"},
           h("span",{class:"hint",text:o.shape}),
           overridden?h("button",{type:"button",class:"small",onclick:reset},"Inherit"):
-            supports(o)&&enabled?h("button",{type:"button",class:"small",onclick:()=>edit(d=>setPath(d,path,
-              o.mesh&&Object.keys(o.mesh).length?structuredClone(o.mesh):{cells_across_radius:8}))},"Override"):null),
+            enabled?h("button",{type:"button",class:"small",onclick:()=>edit(d=>setPath(d,path,
+              o.mesh&&Object.keys(o.mesh).length?structuredClone(o.mesh):{resolution_xyz_mm:[null,null,null]}))},"Override"):null),
         !enabled?h("p",{class:"hint",text:"Disabled generated primitive."}):
-          !supports(o)?h("p",{class:"hint",text:"Global / box mesh; individual refinement not supported for this shape."}):
-          overridden?meshFields(path,o.name,Number(o.radius)):
+          overridden?meshFields(path,o.name,o):
           h("p",{class:"hint",text:"Inherited: "+meshSummary(o.mesh)}));
     });
   };
@@ -1979,22 +2000,22 @@ function renderMeshSettings(){
       h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
       ...refinements.map((r,k)=>refinementFields(k,disclosure))),
     disclosure("objects",{class:"form-section"},"Per-object mesh ("+objectCount+")",true,
-      h("p",{class:"hint",text:"Fixed transverse planes for axis-aligned cylinders and shells. Choose Relative (cells/radius), Absolute (mm), or Global / box. Eight cells per radius is a starting point. Lines extend across the domain."}),
+      h("p",{class:"hint",text:"Every object uses its transformed world-space bounding box. Set independent X, Y and Z target spacing. Blank axes inherit the grid. Lines extend across the domain."}),
       ...candidates.map(([g,i])=>{
         const name=g.name||g.shape||g.script;
-        const fields=meshFields(["geometry",i,"mesh"],name,Number(state.derived.geometry[i]?.radius));
+        const fields=meshFields(["geometry",i,"mesh"],name,state.derived.geometry[i]);
         const reset=h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset");
         if(isScriptInstance(g)){
           const parts=state.derived.expanded[i]?.objects;
           return disclosure("script:"+i+":"+name,{class:"refinement-box mesh-script","data-mesh-script":name},name+" · "+(parts?.length??0)+" generated",true,
             disclosure("defaults:"+i+":"+name,{class:"refinement-box"},"Script defaults · "+meshSummary(g.mesh),false,
-              h("div",{class:"refinement-head"},reset),h("p",{class:"hint",text:"Applies to supported children without their own settings."}),...fields),
+              h("div",{class:"refinement-head"},reset),h("p",{class:"hint",text:"Applies to each generated primitive’s bounding box unless it has its own settings."}),...fields),
             ...childRows(g,i));
         }
         return disclosure("object:"+i+":"+name,{class:"refinement-box","data-mesh-object":name},name+" · "+meshSummary(g.mesh),false,
           h("div",{class:"refinement-head"},reset),...fields);
       }),
-      !candidates.length?h("p",{class:"hint",text:"No round objects or script instances in this model."}):null),
+      !candidates.length?h("p",{class:"hint",text:"No enabled geometry in this model."}):null),
     disclosure("diagnostics",{class:"form-section"},"Mesh diagnostics",false,
       h("button",{type:"button",onclick:measure},"Generate mesh / count cells"),count)));
   box.scrollTop=scroll;
