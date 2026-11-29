@@ -4,7 +4,7 @@
 
 import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate } from "./geometry.js";
 import { installGeometry } from "./sim/model.js";
-import { setupMesh } from "./sim/mesh.js";
+import { setupMesh, objectMeshSeeds, rodSections } from "./sim/mesh.js";
 
 const fin = v => typeof v === "number" && Number.isFinite(v);
 
@@ -318,6 +318,9 @@ export function checkCase(cfg) {
     else if (bounds && ds && de && !(bounds[0].every((v, k) => v >= ds[k]) && bounds[1].every((v, k) => v <= de[k]))) {
       err(label, "Geometry must fit inside domain including thickness", ref);
     }
+    if(g.mesh!=null){
+      tryv(()=>objectMeshSeeds([g],[installGeometry(g).preview],2500,mesh?.grid_mode==="uniform"),label,ref);
+    }
     if(bounds && bounds.flat().every(fin)) parts.push({ g, label, ref, bounds, material: m });
     if(bounds && bounds.flat().every(fin) && ["pec","conductive","conducting_sheet"].includes(m?.type)){
       try{
@@ -423,6 +426,23 @@ export function checkCase(cfg) {
     }catch{/* malformed inputs are covered by existing checks */}
     return feedGrid;
   };
+  // Measure the actual worst transverse cell intersecting each radius, not
+  // the nominal global limit (other objects may already share fine lines).
+  const rods=parts.filter(p=>["pec","conductive"].includes(p.material?.type)&&["cylinder","cylindrical_shell"].includes(p.g.shape??p.g.type));
+  if(rods.length&&mesh&&ds&&de){
+    const grid=getFeedGrid();
+    if(grid)for(const p of rods){
+      const sections=rodSections(installGeometry(p.g).preview);
+      if(!sections.length)continue;
+      let worst=Infinity;
+      for(const [axis,center,r] of sections){
+        const lines=grid.lines[axis];
+        const widths=lines.slice(1).map((v,i)=>v-lines[i]).filter((_,i)=>lines[i]<center+r-1e-9&&lines[i+1]>center-r+1e-9);
+        if(widths.length)worst=Math.min(worst,r/Math.max(...widths));
+      }
+      if(worst<8-1e-8)warn("mesh",p.label+": "+Number(worst.toPrecision(3))+" cells per radius on the coarsest transverse axis; aim for at least 8 and verify convergence.",p.ref);
+    }
+  }
   const active = ports.filter(p => p.excite ?? p.enabled ?? false);
   if (ports.length && active.length !== 1) err("ports", `Exactly one port must be excited per run (now ${active.length})`);
   const ids = ports.map(p => Math.trunc(Number(p.id ?? p.port_number ?? 1)));

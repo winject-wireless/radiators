@@ -488,16 +488,19 @@ function runChecks(doc, d) {
 }
 
 // ---------------------------------------------------------------- path helpers
-const getPath = (obj, path) => path.reduce((o, k) => (o == null ? undefined : o[k]), obj);
+const own = (o,k) => o!=null&&Object.prototype.hasOwnProperty.call(o,k);
+const getPath = (obj, path) => path.reduce((o, k) => own(o,k) ? o[k] : undefined, obj);
 function setPath(obj, path, value) {
   let o = obj;
   for (let i = 0; i < path.length - 1; i++) {
-    if (o[path[i]] === undefined || o[path[i]] === null) o[path[i]] = typeof path[i + 1] === "number" ? [] : {};
+    if (!own(o,path[i]) || o[path[i]] === undefined || o[path[i]] === null)
+      Object.defineProperty(o,path[i],{value:typeof path[i+1]==="number"?[]:{},enumerable:true,writable:true,configurable:true});
     o = o[path[i]];
   }
   if (value === undefined) {
     if (Array.isArray(o)) o.splice(path[path.length - 1], 1); else delete o[path[path.length - 1]];
-  } else o[path[path.length - 1]] = value;
+  } else if(Array.isArray(o))o[path[path.length-1]]=value;
+  else Object.defineProperty(o,path[path.length-1],{value,enumerable:true,writable:true,configurable:true});
 }
 
 // ---------------------------------------------------------------- fields
@@ -1156,6 +1159,7 @@ function renderSim() {
   runArea.querySelector(".sim-run-head")?.append(max);
   const settings=h("div",{class:"sim-settings"});
   inspectSim(settings,h("span"));
+  renderMeshSettings();
   const grid=h("div",{class:"sim-layout"});
   const sweep=renderSweep(d,new Set(Object.keys(state.doc.sweep?.parameters||{})));
   sweep.classList.add("sim-setup-card","sim-sweep-card");
@@ -1580,7 +1584,7 @@ function inspectGeometry(box, title, i) {
     bounds,
     h("p", { class: "hint", text: (def.hint ? def.hint + " " : "") + "Transform: rotate X→Y→Z, then translate. Higher priority wins where primitives overlap (default 10; ports 5)." }),
     g.transform ? h("div", { class: "actions" }, h("button", { type: "button", class: "small", onclick: () => edit(doc => { delete doc.geometry[i].transform; }) }, "Clear transform")) : null,
-    knownKeysNote(g, ["name", "material", "shape", "transform", "priority", "editor_id", "enabled", "editor_color", ...def.fields.map(f => f.key)])));
+    knownKeysNote(g, ["name", "material", "shape", "transform", "priority", "editor_id", "enabled", "editor_color", "mesh", ...def.fields.map(f => f.key)])));
 }
 
 const LEGACY_SHAPES = new Set(["helix", "hemisphere", "hemispherical_shell"]);
@@ -1877,13 +1881,99 @@ function refinementFields(k){
     }),
     row("Resolution",numField(["mesh","refinements",k,"resolution_mm"],{unit:"mm",aria:"Refinement "+(k+1)+" resolution"})));
 }
+function renderMeshSettings(){
+  const box=$("meshSettings"),scroll=box.scrollTop,doc=state.doc;
+  const refinements=doc.mesh?.refinements||[];
+  const geometry=doc.geometry||[];
+  const supports=g=>["cylinder","cylindrical_shell"].includes(g.shape??g.type);
+  const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>
+    g.enabled!==false&&(isScriptInstance(g)||g.mesh!=null||supports(g)));
+  const meshFields=(path,name)=>[
+    row("Enabled",checkField([...path,"enabled"],"Use override",true)),
+    row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius"})),
+    row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution"}))
+  ];
+  const meshSummary=m=>m?.enabled===false?"Disabled":m?.resolution_mm!=null?m.resolution_mm+" mm":m?.cells_across_radius!=null?m.cells_across_radius+" cells / radius":"Global / box mesh";
+  const childRows=(g,i)=>{
+    const ex=state.derived.expanded[i];
+    if(!ex?.objects)return [h("p",{class:"hint",text:ex?.error||"Waiting for generated geometry…" })];
+    const prefix=g.name+"/";
+    return ex.objects.map(o=>{
+      const local=o.name.slice(prefix.length),path=["geometry",i,"mesh_overrides",local];
+      const overridden=own(g.mesh_overrides,local);
+      const reset=()=>edit(d=>{
+        const overrides=d.geometry[i].mesh_overrides;
+        if(!overrides)return;
+        delete overrides[local];
+        if(!Object.keys(overrides).length)delete d.geometry[i].mesh_overrides;
+      });
+      const enabled=o.enabled!==false;
+      return h("div",{class:"refinement-box mesh-child","data-mesh-object":o.name},
+        h("div",{class:"refinement-head"},
+          h("strong",{text:o.name,title:o.name}),
+          h("span",{class:"hint",text:o.shape}),
+          overridden?h("button",{type:"button",class:"small",onclick:reset},"Inherit"):
+            supports(o)&&enabled?h("button",{type:"button",class:"small",onclick:()=>edit(d=>setPath(d,path,
+              o.mesh&&Object.keys(o.mesh).length?structuredClone(o.mesh):{cells_across_radius:8}))},"Override"):null),
+        !enabled?h("p",{class:"hint",text:"Disabled generated primitive."}):
+          !supports(o)?h("p",{class:"hint",text:"Global / box mesh; individual refinement not supported for this shape."}):
+          overridden?meshFields(path,o.name):
+          h("p",{class:"hint",text:"Inherited: "+meshSummary(o.mesh)}));
+    });
+  };
+  const objectCount=candidates.reduce((n,[g,i])=>n+(isScriptInstance(g)?state.derived.expanded[i]?.objects?.length??0:1),0);
+  const count=h("p",{class:"hint",text:"Generate the current case mesh to inspect its cell count."});
+  const measure=()=>{
+    try{
+      const c=simContext.getCase();
+      if(!c.config)throw Error(c.error||"Case is not resolved");
+      const m=buildModel(c.config,{meshOnly:true});
+      count.textContent=m.counts.join(" × ")+" = "+m.cells.toLocaleString()+" cells";
+    }catch(e){count.textContent=e.message;}
+  };
+  box.replaceChildren(h("div",{class:"sim-layout"},
+    h("details", { class: "form-section", open: true }, h("summary", { text: "Mesh" }),
+      row("Max cell", numField(["mesh", "max_cell_mm"], { unit: "mm", aria: "Max cell" })),
+      row("Growth ratio", numField(["mesh", "growth_ratio"], { optional: true, def: 1.4, aria: "Growth ratio" })),
+      row("Max cells", numField(["mesh", "max_cells"], { optional: true, def: 5000000, int: true, aria: "Max cells" })),
+      row("Local min cell", numField(["mesh", "local_min_cell_mm"], { optional: true, unit: "mm", aria: "Local min cell" })),
+      row("Auto-refine span", numField(["mesh", "auto_refine_max_span_mm"], { optional: true, def: 40, unit: "mm", aria: "Auto refine span" })),
+      row("Grid mode", selectField(["mesh", "grid_mode"], ["feature", "uniform"], { optional: true, aria: "Grid mode" })),
+      doc.mesh?.grid_mode === "uniform" ? row("Uniform step", numField(["mesh", "uniform_step_mm"], { optional: true, unit: "mm", aria: "Uniform step" })) : null),
+    h("details", {class:"form-section refinement-section",open:true},h("summary",{text:"Refinements ("+refinements.length+")"}),
+      doc.mesh?.grid_mode==="uniform" ? h("p",{class:"note warn",text:"Uniform grid ignores local refinements. Select Feature grid in Mesh."}):null,
+      h("div",{class:"refinement-actions"},h("button",{type:"button",onclick:()=>addRefinement(false)},"+ Box"),
+        h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
+      h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
+      ...refinements.map((r,k)=>refinementFields(k))),
+    h("details",{class:"form-section",open:true},h("summary",{text:"Per-object mesh ("+objectCount+")"}),
+      h("p",{class:"hint",text:"Fixed, symmetric cross-section planes for world-axis-aligned cylinders and shells. Eight cells per radius is a convergence starting point. Leave both fields blank to inherit global/box mesh. Resolution overrides cells per radius. Lines extend across the domain."}),
+      ...candidates.map(([g,i])=>{
+        const name=g.name||g.shape||g.script;
+        const fields=meshFields(["geometry",i,"mesh"],name);
+        const reset=h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete d.geometry[i].mesh;})},"Reset");
+        if(isScriptInstance(g)){
+          const parts=state.derived.expanded[i]?.objects;
+          return h("details",{class:"refinement-box mesh-script",open:true,"data-mesh-script":name},
+            h("summary",{text:name+" · "+(parts?.length??0)+" generated"}),
+            h("div",{class:"refinement-head"},h("strong",{text:"Script defaults"}),reset),
+            h("p",{class:"hint",text:"Applies to supported children without their own settings. Expand below to override individual primitives."}),
+            ...fields,...childRows(g,i));
+        }
+        return h("div",{class:"refinement-box","data-mesh-object":name},
+          h("div",{class:"refinement-head"},h("strong",{text:name}),reset),...fields);
+      }),
+      !candidates.length?h("p",{class:"hint",text:"No round objects or script instances in this model."}):null),
+    h("details",{class:"form-section",open:true},h("summary",{text:"Mesh diagnostics"}),
+      h("button",{type:"button",onclick:measure},"Generate mesh / count cells"),count)));
+  box.scrollTop=scroll;
+}
 function inspectSim(box, title) {
   title.textContent = "Simulation settings";
   const doc = state.doc;
   const boundary = doc.domain?.boundary;
   const bSel = (k, label) => selectField(["domain", "boundary", k], BOUNDARIES.includes(boundary?.[k]) || !boundary ? BOUNDARIES : [...BOUNDARIES, boundary[k]], {
     aria: "Boundary " + label, onCommit: v => edit(d => { d.domain ??= {}; d.domain.boundary ??= Array(6).fill("PML_8"); d.domain.boundary[k] = v; }) });
-  const refinements = doc.mesh?.refinements || [];
   const s11 = doc.outputs?.s11 || [];
   const pats = doc.outputs?.radiation_frequencies_hz || [];
   add(box, 
@@ -1904,20 +1994,6 @@ function inspectSim(box, title) {
         h("div", { class: "vec3" }, ["x+", "y+", "z+"].map((l, k) => bSel([1, 3, 5][k], l)))),
       h("p", { class: "hint", text: "Order: x−, x+, y−, y+, z−, z+. Leave ≥ λ/4 between radiators and PML for far-field accuracy." }),
       h("div", { class: "actions" }, h("button", { type: "button", class: "small", onclick: fitDomain }, "Fit domain to geometry (+λ/4)"))),
-    h("details", { class: "form-section", open: true }, h("summary", { text: "Mesh" }),
-      row("Max cell", numField(["mesh", "max_cell_mm"], { unit: "mm", aria: "Max cell" })),
-      row("Growth ratio", numField(["mesh", "growth_ratio"], { optional: true, def: 1.4, aria: "Growth ratio" })),
-      row("Max cells", numField(["mesh", "max_cells"], { optional: true, def: 5000000, int: true, aria: "Max cells" })),
-      row("Local min cell", numField(["mesh", "local_min_cell_mm"], { optional: true, unit: "mm", aria: "Local min cell" })),
-      row("Auto-refine span", numField(["mesh", "auto_refine_max_span_mm"], { optional: true, def: 40, unit: "mm", aria: "Auto refine span" })),
-      row("Grid mode", selectField(["mesh", "grid_mode"], ["feature", "uniform"], { optional: true, aria: "Grid mode" })),
-      doc.mesh?.grid_mode === "uniform" ? row("Uniform step", numField(["mesh", "uniform_step_mm"], { optional: true, unit: "mm", aria: "Uniform step" })) : null),
-    h("details", {class:"form-section refinement-section",open:true},h("summary",{text:"Refinements ("+refinements.length+")"}),
-      doc.mesh?.grid_mode==="uniform" ? h("p",{class:"note warn",text:"Uniform grid ignores local refinements. Select Feature grid in Mesh."}):null,
-      h("div",{class:"refinement-actions"},h("button",{type:"button",onclick:()=>addRefinement(false)},"+ Box"),
-        h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
-      h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
-      ...refinements.map((r,k)=>refinementFields(k))),
     h("details", { class: "form-section", open: true }, h("summary", { text: "Outputs" }),
       ...s11.map((s, k) => h("div", { class: "note" },
         h("div", { class: "hint", text: `S11 sweep ${k + 1}` }),
@@ -2828,7 +2904,7 @@ async function menuAction(action) {
 // ---------------------------------------------------------------- mobile sheets
 function openSheet(name, { peek = false } = {}) {
   if (!mobile()) {
-    if (["params", "scripts", "checks", "sim", "results", "json"].includes(name)) setDock(name);
+    if (["params", "scripts", "checks", "mesh", "sim", "results", "json"].includes(name)) setDock(name);
     return;
   }
   const cur = document.body.dataset.sheet;

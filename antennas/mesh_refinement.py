@@ -36,3 +36,55 @@ def refinement_seeds(lines, protected_lines, regions, resolution, max_intervals=
         out.extend(left+k*step for k in range(1,n))
         out.append(right)
     return out
+
+
+
+def rod_sections(preview):
+    """World-axis cross sections of an axis-aligned cylinder."""
+    a,b=preview["start"],preview["stop"]
+    delta=[abs(float(y)-float(x)) for x,y in zip(a,b)]
+    axis=max(range(3),key=lambda i:delta[i])
+    if not delta[axis] or any(delta[i]>delta[axis]*1e-10 for i in range(3) if i!=axis):
+        return []
+    radius=float(preview["radius"])
+    return [(i,(float(a[i])+float(b[i]))/2,radius) for i in range(3) if i!=axis]
+
+
+def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False):
+    """Fixed symmetric rod cuts; use the same policy in browser mesh.js."""
+    axes=[set(),set(),set()]
+    for g,p in zip(geometry,previews):
+        if g.get("enabled") is False:
+            continue
+        m=g.get("mesh")
+        if m is None:
+            continue
+        if not isinstance(m,dict):
+            raise ValueError("Object mesh must be an object")
+        if m.get("enabled") is False:
+            continue
+        cells=m.get("cells_across_radius")
+        step=m.get("resolution_mm")
+        if cells is None and step is None:
+            continue
+        if uniform:
+            raise ValueError("Per-object mesh requires Feature grid mode")
+        if g.get("shape",g.get("type")) not in ("cylinder","cylindrical_shell"):
+            raise ValueError("Per-object mesh currently supports axis-aligned cylinders and cylindrical shells")
+        sections=rod_sections(p)
+        if not sections:
+            raise ValueError("Per-object mesh requires a world-axis-aligned cylinder")
+        if cells is not None and (isinstance(cells,bool) or not isinstance(cells,(int,float)) or not math.isfinite(cells) or cells<1 or cells!=int(cells)):
+            raise ValueError("cells_across_radius must be a positive integer")
+        if step is not None and (isinstance(step,bool) or not isinstance(step,(int,float)) or not math.isfinite(step) or step<=0):
+            raise ValueError("Object mesh resolution_mm must be positive")
+        radius=sections[0][2]
+        count=radius/step if step is not None else cells
+        if not math.isfinite(count) or count>max_intervals/2:
+            raise ValueError("Per-object mesh axis exceeds cell budget")
+        n=max(1,math.ceil(count-1e-12))
+        for axis,center,radius in sections:
+            axes[axis].update(center+radius*k/n for k in range(-n,n+1))
+            if len(axes[axis])-1>max_intervals:
+                raise ValueError("Per-object mesh axis exceeds cell budget")
+    return [sorted(a) for a in axes]

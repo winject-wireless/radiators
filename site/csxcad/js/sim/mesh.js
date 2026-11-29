@@ -235,6 +235,41 @@ export function boundaryInfo(bc) {
   return { type: 3, size: Number(m[1]) + 1, mirror: 0 };
 }
 
+// Fixed symmetric cross-section lines, independent of the global smoothing limit.
+export function rodSections(preview) {
+  const a=preview.start,b=preview.stop;
+  const delta=a.map((x,i)=>Math.abs(b[i]-x));
+  const axis=delta.indexOf(Math.max(...delta));
+  if(!delta[axis]||delta.some((d,i)=>i!==axis&&d>delta[axis]*1e-10))return [];
+  return [0,1,2].filter(i=>i!==axis).map(i=>[i,(a[i]+b[i])/2,preview.radius]);
+}
+
+export function objectMeshSeeds(geometry,previews,maxIntervals=2500,uniform=false) {
+  const axes=[new Set(),new Set(),new Set()];
+  geometry.forEach((g,i)=>{
+    if(g.enabled===false||g.mesh==null)return;
+    const m=g.mesh;
+    require(typeof m==="object"&&!Array.isArray(m),"Object mesh must be an object");
+    if(m.enabled===false)return;
+    const cells=m.cells_across_radius,step=m.resolution_mm;
+    if(cells==null&&step==null)return;
+    require(!uniform,"Per-object mesh requires Feature grid mode");
+    require(["cylinder","cylindrical_shell"].includes(g.shape??g.type),"Per-object mesh currently supports axis-aligned cylinders and cylindrical shells");
+    const sections=rodSections(previews[i]);
+    require(sections.length,"Per-object mesh requires a world-axis-aligned cylinder");
+    if(cells!=null)require(Number.isInteger(cells)&&cells>=1,"cells_across_radius must be a positive integer");
+    if(step!=null)require(typeof step==="number"&&Number.isFinite(step)&&step>0,"Object mesh resolution_mm must be positive");
+    const count=step!=null?sections[0][2]/step:cells;
+    require(Number.isFinite(count)&&count<=maxIntervals/2,"Per-object mesh axis exceeds cell budget");
+    const n=Math.max(1,Math.ceil(count-1e-12));
+    for(const [axis,center,radius] of sections){
+      for(let k=-n;k<=n;k++)axes[axis].add(center+radius*k/n);
+      require(axes[axis].size-1<=maxIntervals,"Per-object mesh axis exceeds cell budget");
+    }
+  });
+  return axes.map(s=>uniqueSorted([...s]));
+}
+
 // geometryBounds / sourceBounds: [[lo, hi]]; previews: [{start, stop} | {center} | {points}]
 export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds, de) {
   const m = cfg.mesh;
@@ -243,6 +278,7 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
   require(growth >= 1.01 && growth <= 2, "mesh.growth_ratio must be 1.01..2");
   const grid = new Grid();
   const maxCells = Math.trunc(Number(m.max_cells ?? 5000000));
+  const fixed=objectMeshSeeds((cfg.geometry??[]).filter(g=>g.enabled!==false),previews,Math.min(2500,maxCells),(m.grid_mode??"feature")==="uniform");
   if ((m.grid_mode ?? "feature") === "uniform") {
     const step = positive(m.uniform_step_mm ?? resolution, "mesh.uniform_step_mm");
     const counts = [];
@@ -285,6 +321,7 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
     require(r.stop.every((v, i) => v > r.start[i]), "mesh refinement stop <= start");
     addRegion(r.start,r.stop,r.resolution_mm);
   }
+  for(let i=0;i<3;i++)grid.add(i,fixed[i].filter(v=>ds[i]<v&&v<de[i]));
   const boundary = cfg.domain.boundary ?? Array(6).fill("PML_8");
   const bounds = [...geometryBounds, ...sourceBounds];
   for (let i = 0; i < 3; i++) {

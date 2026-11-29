@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3
-from mesh_refinement import refinement_seeds
+from mesh_refinement import refinement_seeds, object_mesh_seeds
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -151,6 +151,10 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
     resolution=positive(mesh_cfg.get("resolution_mm",mesh_cfg.get("max_cell_mm",5)),"mesh max_cell_mm")
     growth=float(mesh_cfg.get("growth_ratio",1.4))
     require(1.01<=growth<=2,"mesh.growth_ratio must be 1.01..2")
+    active_geometry=[g for g in cfg["geometry"] if g.get("enabled") is not False]
+    fixed=object_mesh_seeds(active_geometry,geometry_previews,
+                            min(2500,int(mesh_cfg.get("max_cells",5000000))),
+                            mesh_cfg.get("grid_mode","feature")=="uniform")
     if mesh_cfg.get("grid_mode", "feature") == "uniform":
         # A rectilinear grid aligned to constant spacing avoids near-coincident
         # geometry extrema turning the Courant timestep into femtoseconds.
@@ -221,6 +225,10 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
         require(np.all(b>a),"mesh refinement stop <= start")
         add_region(a,b,region["resolution_mm"])
 
+    for i,axis in enumerate("xyz"):
+        for line in fixed[i]:
+            if domain_start[i]<line<domain_stop[i]:
+                mesh.AddLine(axis,line)
     boundary = cfg["domain"].get("boundary", ["PML_8"] * 6)
     bounds = geometry_bounds + source_bounds
     for i, axis in enumerate("xyz"):
