@@ -1,5 +1,8 @@
 # Yagi impedance vs global mesh limit
 
+**Resolved: see `FINDINGS.md`** (rod discretization; converged ~295 + j129 ohm). The text below is the
+original investigation notes.
+
 Question: the 15-director Yagi at feed 0.5 mm gives Z = 233.2 + j16.5 ohm with a 3 mm
 global cell limit and 284.2 + j40.3 ohm with 2.5 mm, though the grid lines within 2 mm of
 the feed are identical. What in the surrounding mesh moves it?
