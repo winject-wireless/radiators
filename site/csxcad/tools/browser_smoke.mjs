@@ -288,6 +288,22 @@ try {
   await page.getByRole("button",{name:"Show seam-rod",exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__csxcad.viewport.intersectionOutlines.children.length),1);
   console.log("CAD intersections render both rod/boom seams and respect visibility: PASS");
+  const wireDoc=structuredClone(seamDoc);
+  wireDoc.geometry.push({name:"smooth-loop",shape:"wire",material,wire_diameter:2,
+    points:Array.from({length:33},(_,i)=>{const a=.1+i*(2*Math.PI-.2)/32;return [40+6*Math.cos(a),6*Math.sin(a),0];})});
+  await openConfig(wireDoc);
+  await page.waitForFunction(()=>window.__csxcad.state.doc.geometry[2]?.name==="smooth-loop"&&window.__csxcad.viewport.parts.children.length===3);
+  const smooth=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    v.setSelection(null);
+    const [box,rod,wire]=v.parts.children;
+    return {wireEdges:wire.children.some(o=>o.isLineSegments),wireSilhouette:wire.children.some(o=>o.userData.outlineHull&&o.visible),
+      boxEdges:box.children.some(o=>o.isLineSegments),rodEdges:rod.children.some(o=>o.isLineSegments),
+      seams:v.intersectionOutlines.children.length};
+  });
+  assert.deepEqual(smooth,{wireEdges:false,wireSilhouette:true,boxEdges:true,rodEdges:true,seams:1});
+  console.log("Round wire retains silhouette but no tessellation edges: PASS");
+
   await openConfig(probeDoc);
   await page.getByRole("button",{name:"Edit current_driven",exact:true}).click();
   await page.getByRole("button",{name:"Flatten to XY plane",exact:true}).click();
