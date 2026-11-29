@@ -997,3 +997,42 @@ print(json.dumps(object_mesh_seeds(*json.load(sys.stdin))))
   assert.throws(()=>expandScripts(duplicate,editorRun),/duplicate name/);
   console.log("Script-generated primitive names and independent mesh overrides: PASS");
 }
+
+
+// XYZ object mesh uses transformed bounds for any primitive, including helices.
+{
+  const {objectMeshRegions,objectMeshSeeds,setupMesh}=await import("./js/sim/mesh.js");
+  const {installGeometry}=await import("./js/sim/model.js");
+  const helix={name:"helix",shape:"wire",material:"m",wire_diameter:2,
+    points:Array.from({length:73},(_,i)=>[10*Math.cos(i*Math.PI/12),10*Math.sin(i*Math.PI/12),i/2]),
+    transform:{rotate_deg:[0,0,90],translate:[7,3,10]},mesh:{resolution_xyz_mm:[1,2,.5]}};
+  const sheet={name:"sheet",shape:"box",material:"m",start:[-4,-2,-10],stop:[4,2,-10],mesh:{resolution_xyz_mm:[null,null,1]}};
+  const objects=[helix,sheet],installed=objects.map(installGeometry),bounds=installed.map(p=>[p.lo,p.hi]),previews=installed.map(p=>p.preview);
+  const regions=objectMeshRegions(objects,bounds);
+  const native=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from mesh_refinement import object_mesh_regions
+print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
+`,[objects,bounds]);
+  assert.deepEqual(regions,native);
+  assert.deepEqual(regions[2][1],[-10.5,-9.5,1]);
+  assert.equal(regions[0].length,1);
+  assert.deepEqual(objectMeshSeeds(objects,previews),[[],[],[]]);
+  const cfg={geometry:objects,mesh:{max_cell_mm:5,max_cells:10000000},domain:{boundary:Array(6).fill("PEC")}};
+  const {grid}=setupMesh(cfg,bounds,[],previews,[],[-50,-50,-50],[70,70,70]);
+  for(let i=0;i<3;i++){
+    const [lo,hi,step]=regions[i][0],lines=grid.lines[i];
+    const widths=lines.slice(1).map((v,j)=>v-lines[j]).filter((_,j)=>lines[j]<hi-1e-9&&lines[j+1]>lo+1e-9);
+    assert.ok(widths.length&&Math.max(...widths)<=step*(1+1e-9),"XYZ spacing limit "+i);
+  }
+  assert.throws(()=>objectMeshRegions(objects,bounds,true),/Feature grid/);
+  assert.throws(()=>objectMeshRegions([{...helix,mesh:{resolution_xyz_mm:[1,2,0]}}],bounds),/positive or null/);
+  assert.throws(()=>objectMeshRegions([{...helix,mesh:{resolution_xyz_mm:[1,2]}}],bounds),/three X\/Y\/Z/);
+  assert.deepEqual(objectMeshRegions([{...helix,mesh:{resolution_xyz_mm:[null,null,null]}}],bounds),[[],[],[]]);
+  const source='const args={}; function generate(){return [{shape:"wire",name:"coil",material:"m",wire_diameter:2,points:[[0,0,0],[1,2,3]]},{shape:"box",name:"base",material:"m",start:[0,0,-1],stop:[1,1,0]}]}';
+  const group={name:"helix",script:"coil",mesh:{resolution_xyz_mm:[1,1,.5]},mesh_overrides:{base:{resolution_xyz_mm:[null,null,.25]}}};
+  const expanded=expandScripts({materials:[{name:"m",type:"pec"}],scripts:{coil:{source}},geometry:[group]},editorRun).geometry;
+  assert.deepEqual(expanded.map(g=>g.mesh.resolution_xyz_mm),[[1,1,.5],[null,null,.25]]);
+  console.log("XYZ object bounding-box mesh and native/browser region parity: PASS");
+}

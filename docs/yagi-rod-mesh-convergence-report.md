@@ -211,3 +211,22 @@ Resetting to Inherit restores the script-emitted setting (if any), otherwise the
 group default. Entries absent from the current sweep case are retained, so
 they can apply when the named primitive reappears. Explicit stable names are
 recommended whenever a sweep changes generated order.
+
+
+### General XYZ object bounding-box refinement
+
+The rod-only mode is retained for existing saved configurations. New object
+meshing uses the same world-space bounding box as the native/browser mesher,
+including the full height of a helix and all transformed axes:
+
+```json
+"mesh": {"resolution_xyz_mm": [1, 1, 0.5]}
+```
+
+Use null for an axis that should inherit global/box constraints. A finer
+overlapping constraint wins on each axis. Zero-thickness geometry refines the
+cells surrounding the plane. Script defaults apply to each generated
+primitive's box; child overrides remain independent. Legacy scalar and radius
+fields are ignored when the XYZ vector is present. This is a rectilinear
+mesh, not local 3D subgridding. Verify impedance, gain, and timestep convergence
+for the new geometry rather than assuming the old rod results apply.

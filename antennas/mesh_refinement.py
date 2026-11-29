@@ -61,7 +61,7 @@ def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False):
             continue
         if not isinstance(m,dict):
             raise ValueError("Object mesh must be an object")
-        if m.get("enabled") is False:
+        if m.get("enabled") is False or m.get("resolution_xyz_mm") is not None:
             continue
         cells=m.get("cells_across_radius")
         step=m.get("resolution_mm")
@@ -88,3 +88,36 @@ def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False):
             if len(axes[axis])-1>max_intervals:
                 raise ValueError("Per-object mesh axis exceeds cell budget")
     return [sorted(a) for a in axes]
+
+
+def object_mesh_regions(geometry, bounds, uniform=False):
+    """Independent spacing limits over each enabled object's world-space AABB.
+
+    Each axis entry is [lo, hi, step]; null means no added constraint.
+    Zero-thickness faces refine the cells immediately surrounding the plane.
+    Legacy scalar/radius overrides are handled separately by object_mesh_seeds.
+    """
+    axes=[[],[],[]]
+    for g,(lo,hi) in zip(geometry,bounds):
+        m=g.get("mesh")
+        if g.get("enabled") is False or not isinstance(m,dict) or m.get("enabled") is False:
+            continue
+        xyz=m.get("resolution_xyz_mm")
+        if xyz is None:
+            continue
+        if not isinstance(xyz,list) or len(xyz)!=3:
+            raise ValueError("Object mesh resolution_xyz_mm must contain three X/Y/Z entries")
+        for i,step in enumerate(xyz):
+            if step is None:
+                continue
+            if isinstance(step,bool) or not isinstance(step,(int,float)) or not math.isfinite(step) or step<=0:
+                raise ValueError("Object mesh XYZ resolution must be positive or null")
+            if uniform:
+                raise ValueError("Per-object mesh requires Feature grid mode")
+            a,b=float(lo[i]),float(hi[i])
+            if not (math.isfinite(a) and math.isfinite(b) and a<=b):
+                raise ValueError("Invalid object mesh bounds")
+            if a==b:
+                a,b=a-step/2,b+step/2
+            axes[i].append([a,b,step])
+    return axes

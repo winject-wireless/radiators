@@ -250,7 +250,7 @@ export function objectMeshSeeds(geometry,previews,maxIntervals=2500,uniform=fals
     if(g.enabled===false||g.mesh==null)return;
     const m=g.mesh;
     require(typeof m==="object"&&!Array.isArray(m),"Object mesh must be an object");
-    if(m.enabled===false)return;
+    if(m.enabled===false||m.resolution_xyz_mm!=null)return;
     const cells=m.cells_across_radius,step=m.resolution_mm;
     if(cells==null&&step==null)return;
     require(!uniform,"Per-object mesh requires Feature grid mode");
@@ -270,6 +270,28 @@ export function objectMeshSeeds(geometry,previews,maxIntervals=2500,uniform=fals
   return axes.map(s=>uniqueSorted([...s]));
 }
 
+// Independent refinement intervals from the same transformed bounds used by
+// the native solver. Null axes inherit other mesh constraints.
+export function objectMeshRegions(geometry,bounds,uniform=false){
+  const axes=[[],[],[]];
+  geometry.forEach((g,i)=>{
+    const m=g.mesh;
+    if(g.enabled===false||!m||m.enabled===false||m.resolution_xyz_mm==null)return;
+    const xyz=m.resolution_xyz_mm;
+    require(Array.isArray(xyz)&&xyz.length===3,"Object mesh resolution_xyz_mm must contain three X/Y/Z entries");
+    xyz.forEach((step,k)=>{
+      if(step===null)return;
+      require(typeof step==="number"&&Number.isFinite(step)&&step>0,"Object mesh XYZ resolution must be positive or null");
+      require(!uniform,"Per-object mesh requires Feature grid mode");
+      let a=bounds[i][0][k],b=bounds[i][1][k];
+      require(Number.isFinite(a)&&Number.isFinite(b)&&a<=b,"Invalid object mesh bounds");
+      if(a===b){a-=step/2;b+=step/2;}
+      axes[k].push([a,b,step]);
+    });
+  });
+  return axes;
+}
+
 // geometryBounds / sourceBounds: [[lo, hi]]; previews: [{start, stop} | {center} | {points}]
 export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds, de) {
   const m = cfg.mesh;
@@ -278,7 +300,10 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
   require(growth >= 1.01 && growth <= 2, "mesh.growth_ratio must be 1.01..2");
   const grid = new Grid();
   const maxCells = Math.trunc(Number(m.max_cells ?? 5000000));
-  const fixed=objectMeshSeeds((cfg.geometry??[]).filter(g=>g.enabled!==false),previews,Math.min(2500,maxCells),(m.grid_mode??"feature")==="uniform");
+  const activeGeometry=(cfg.geometry??[]).filter(g=>g.enabled!==false);
+  const uniform=(m.grid_mode??"feature")==="uniform";
+  const fixed=objectMeshSeeds(activeGeometry,previews,Math.min(2500,maxCells),uniform);
+  const objectRegions=objectMeshRegions(activeGeometry,geometryBounds,uniform);
   if ((m.grid_mode ?? "feature") === "uniform") {
     const step = positive(m.uniform_step_mm ?? resolution, "mesh.uniform_step_mm");
     const counts = [];
@@ -351,12 +376,13 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
       parts.forEach((n, k) => seeds.push(...linspace(margin[k], margin[k + 1], n + 1).slice(1, -1)));
     }
     const baseLines=seeds.length===grid.lines[i].length?lines:SmoothMeshLines(seeds,resolution,growth);
-    if(!regions.length){grid.set(i,baseLines);continue;}
+    const axisRegions=[...regions.map(([lo,hi,step])=>[lo[i],hi[i],step]),...objectRegions[i]];
+    if(!axisRegions.length){grid.set(i,baseLines);continue;}
     // Retain enough outer grid planes for the NF2FF surface to remain clear
     // of geometry even if the coarse interior grid is rebuilt.
     const low=boundaryInfo(boundary[2*i]).size,high=boundaryInfo(boundary[2*i+1]).size;
     const hard=[...seeds,...baseLines.slice(0,low+1),...baseLines.slice(baseLines.length-high-1)];
-    grid.set(i,refineAxis(baseLines,hard,regions.map(([lo,hi,step])=>[lo[i],hi[i],step]),resolution,growth,Math.min(2500,maxCells)));
+    grid.set(i,refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(2500,maxCells)));
   }
   const counts = grid.lines.map(l => l.length - 1);
   const cells = counts[0] * counts[1] * counts[2];
