@@ -464,6 +464,10 @@ function seamTriangle(a,b){
 // all triangles of a neighboring part. Shared budgets bound edit-time work.
 export function intersectionSegments(a,b,budget={remaining:200000,segments:50000}){
   if(!seamOverlap(a.bounds,b.bounds)||budget.remaining<=0||budget.segments<=0)return [];
+  // Bound tree allocation as well as traversal on dense imported models.
+  const buildCost=(a.tree?0:a.indices.length/3)+(b.tree?0:b.indices.length/3);
+  if(buildCost>budget.remaining)return [];
+  budget.remaining-=buildCost;
   const out=[];
   function visit(x,y){
     if(budget.remaining--<=0||budget.segments<=0||!seamOverlap(x.bounds,y.bounds))return;
