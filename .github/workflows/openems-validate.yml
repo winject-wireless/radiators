@@ -1,0 +1,121 @@
+name: openEMS validation (no viewer)
+# Simulate antenna configs and judge the results. It builds no site, no viewer
+# and no Pages artifact: the only outputs are validation-report.json and the
+# per-case result files. The engine is a choice:
+#   wasm    openEMS compiled to WebAssembly, run in node (no Docker, no image)
+#   python  native openEMS + Python bindings in the Docker image
+# The structured workflow (openems-structured.yml) still builds and publishes
+# the viewer; this one is the fast gate.
+on:
+  workflow_dispatch:
+    inputs:
+      antenna:
+        description: 'Antenna config to validate (e.g. antennas/example_monopole.json)'
+        required: true
+        type: string
+      engine:
+        description: 'Solver engine'
+        type: choice
+        options: [wasm, python]
+        default: wasm
+  pull_request:
+    paths:
+      - 'antennas/**'
+      - 'scripts/validate*.py'
+      - 'scripts/test_validate_results.py'
+      - 'scripts/sweep.py'
+      - 'site/result_quality.py'
+      - 'site/csxcad/js/**'
+      - 'site/csxcad/tools/run_wasm.mjs'
+      - 'site/openems/**'
+      - '.github/workflows/openems-validate.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: radiators-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test the validator and the wasm runner entry points (no solver)
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_validate_results.py' -v
+          python3 -m unittest discover -s scripts -p 'test_sweep.py'
+          python3 -m py_compile scripts/validate.py scripts/validate_results.py antennas/simulate_v2.py
+          node --check site/csxcad/tools/run_wasm.mjs
+      - name: Select the configs to validate
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INPUT_ANTENNA: ${{ inputs.antenna }}
+          INPUT_ENGINE: ${{ inputs.engine }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > selected.txt
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            [[ "$INPUT_ANTENNA" =~ ^antennas/[a-zA-Z0-9_-]+\.json$ ]] || { echo "Invalid antenna path"; exit 1; }
+            [[ -f "$INPUT_ANTENNA" ]] || { echo "Antenna not found: $INPUT_ANTENNA"; exit 1; }
+            echo "$INPUT_ANTENNA" > selected.txt
+            engine="${INPUT_ENGINE:-wasm}"
+          else
+            engine=wasm
+            git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- 'antennas/*.json' |
+              while IFS= read -r candidate; do
+                if [[ "$candidate" =~ ^antennas/[a-zA-Z0-9_-]+\.json$ ]] && [[ -f "$candidate" ]]; then
+                  echo "$candidate"
+                fi
+              done > selected.txt
+            git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- \
+              'antennas/generators/*.py' 'scripts/sweep.py' 'scripts/geometry_scripts.mjs' \
+              'site/csxcad/js/scriptcore.js' 'site/csxcad/js/schema.js' > changed-sweep-code.txt
+            python3 scripts/select_sweep_dependents.py --changed changed-sweep-code.txt >> selected.txt
+            sort -u selected.txt -o selected.txt
+          fi
+          echo "engine=$engine" >> "$GITHUB_OUTPUT"
+          echo "count=$(wc -l < selected.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          echo "Selected ($engine):"; cat selected.txt
+      - name: Restore or bootstrap the openEMS Docker image
+        if: steps.select.outputs.count != '0' && steps.select.outputs.engine == 'python'
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ensure-openems-image.sh
+      - name: Save new solver image artifact (only on first build)
+        if: steps.select.outputs.count != '0' && steps.select.outputs.engine == 'python' && steps.image.outputs.cache_hit == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.image.outputs.artifact_name }}
+          path: openems-image.tar.zst
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+      - name: Simulate and validate
+        if: steps.select.outputs.count != '0'
+        env:
+          ENGINE: ${{ steps.select.outputs.engine }}
+        run: python3 scripts/validate.py --engine "$ENGINE" --list selected.txt --results results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: openems-validation
+          path: |
+            validation-report.json
+            selected.txt
+            results/*/case_config.json
+            results/*/result.json
+            results/*/pattern_*.json
+            results/*/geometry.xml
+            results/*/runner.log
+          if-no-files-found: ignore
+          retention-days: 14
