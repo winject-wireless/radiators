@@ -240,6 +240,39 @@ try {
   assert.equal(await nativePicker.inputValue(),oldColor);
   assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.geometry[0].editor_color),undefined);
   console.log("Per-object display color and material reset preserve cached simulation: PASS");
+  // Actual renderer: no fake transverse thickness and no diagonal excitation.
+  const portShapes = await page.evaluate(async () => {
+    const { buildLumpedPortOverlay } = await import("./js/viewport.js");
+    const { Vector3, Box3 } = await import("three");
+    return [
+      {start:[19.5,0,0],stop:[19.5,0,5.5],direction:"z"},
+      {start:[19,-0.5,0],stop:[20,-0.5,5.5],direction:"z"},
+      {start:[19,-0.5,0],stop:[20,0.5,5.5],direction:"z"},
+      {start:[20,0.5,5.5],stop:[19,-0.5,0],direction:"z"},
+      {start:[0,-1,-1],stop:[4,1,1],direction:"x"},
+      {start:[-1,4,-1],stop:[1,0,1],direction:"y"}
+    ].map(p => {
+      const g=buildLumpedPortOverlay(p,0xff4d5e);
+      const body=g.getObjectByName("lumped-port-region") ?? g.getObjectByName("lumped-port-line");
+      g.updateMatrixWorld(true);
+      const size=new Box3().setFromObject(body).getSize(new Vector3()).toArray().map(x=>Math.round(x*1e6)/1e6);
+      const arrow=g.getObjectByName("lumped-port-arrow");
+      const direction=new Vector3(0,1,0).applyQuaternion(arrow.quaternion).toArray().map(x=>Math.round(x)||0);
+      const outline=!!g.getObjectByName("lumped-port-outline");
+      const axis=!!g.getObjectByName("lumped-port-axis");
+      g.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+      return {size,direction,outline,axis};
+    });
+  });
+  assert.deepEqual(portShapes,[
+    {size:[0,0,5.5],direction:[0,0,1],outline:false,axis:false},
+    {size:[1,0,5.5],direction:[0,0,1],outline:true,axis:true},
+    {size:[1,1,5.5],direction:[0,0,1],outline:true,axis:true},
+    {size:[1,1,5.5],direction:[0,0,-1],outline:true,axis:true},
+    {size:[4,2,2],direction:[1,0,0],outline:true,axis:true},
+    {size:[2,4,2],direction:[0,-1,0],outline:true,axis:true}
+  ]);
+  console.log("Lumped port line, plane and volume bounds and axial arrows: PASS");
   // The picker must work without IndexedDB, including asynchronous helix scripts.
   const exampleContext=await browser.newContext({serviceWorkers:"block"});
   try {

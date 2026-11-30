@@ -1736,7 +1736,10 @@ function inspectPort(box, title, i) {
     h("div", { class: "row" }, h("span", { class: "lbl" }), h("label", { class: "check-inline" }, excite, "Excited (one per run)")));
   if (def) {
     for (const f of def.fields.filter(f => isMainField(f, p))) add(box, row(f.label, fieldFor(f, [...base, f.key])));
-    if (p.type !== "lumped" && !state.doc.materials.some(m => m.type === "pec")) {
+    if (p.type === "lumped" || p.type === "lumped_port") {
+      add(box, h("p", { class: "hint", text: "Start and Stop are opposite corners of the feed region. Equal transverse coordinates define a line; change one transverse coordinate for a plane, or both for a volume. Direction sets the excitation axis." }));
+    }
+    if (p.type !== "lumped" && p.type !== "lumped_port" && !state.doc.materials.some(m => m.type === "pec")) {
       add(box, h("div", { class: "note warn", text: "This port type needs a PEC material." }));
     }
   }

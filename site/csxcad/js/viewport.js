@@ -25,6 +25,71 @@ export function materialColor(m) {
   return new THREE.Color().setHSL((hsl.h + shift + 1) % 1, hsl.s, hsl.l);
 }
 
+// Lumped ports are solver boxes: zero transverse extent is a valid line or
+// plane. Draw the actual bounds and orient the arrow along the excitation
+// axis, rather than the diagonal between opposite corners.
+export function buildLumpedPortOverlay(p, color) {
+  const a = new THREE.Vector3(...p.start), b = new THREE.Vector3(...p.stop);
+  const lo = a.clone().min(b), hi = a.clone().max(b);
+  const size = hi.clone().sub(lo), center = lo.clone().add(hi).multiplyScalar(0.5);
+  const dims = size.toArray(), active = dims.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
+  const group = new THREE.Group();
+  const axis = "xyz".indexOf(p.direction ?? p.excitation_direction ?? "z");
+  if (active.length >= 2) {
+    let geo;
+    if (active.length === 3) {
+      geo = new THREE.BoxGeometry(...dims);
+    } else {
+      // An exact zero-thickness quad, with no invented third dimension.
+      const [u, v] = active, vertices = [];
+      for (const [su, sv] of [[-1,-1],[1,-1],[1,1],[-1,1]]) {
+        const pt = [0,0,0]; pt[u] = su*dims[u]/2; pt[v] = sv*dims[v]/2;
+        vertices.push(...pt);
+      }
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+      geo.setIndex([0,1,2,0,2,3]);
+    }
+    const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide
+    }));
+    fill.name = "lumped-port-region";
+    fill.position.copy(center);
+    group.add(fill);
+    const outline = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({color, transparent:true, opacity:0.9}));
+    outline.name = "lumped-port-outline";
+    outline.position.copy(center);
+    group.add(outline);
+  } else if (active.length === 1) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),
+      new THREE.LineBasicMaterial({color, depthTest:false}));
+    line.name = "lumped-port-line";
+    line.renderOrder = 5;
+    group.add(line);
+  }
+  if (axis >= 0 && dims[axis] > 0) {
+    const start = center.clone().setComponent(axis, a.getComponent(axis));
+    const stop = center.clone().setComponent(axis, b.getComponent(axis));
+    const direction = stop.clone().sub(start).normalize(), len = dims[axis];
+    if (active.length >= 2) {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([start,stop]),
+        new THREE.LineBasicMaterial({color, depthTest:false}));
+      line.name = "lumped-port-axis";
+      line.renderOrder = 5;
+      group.add(line);
+    }
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(len*0.18, len*0.4, 12),
+      new THREE.MeshBasicMaterial({color, depthTest:false}));
+    cone.name = "lumped-port-arrow";
+    cone.renderOrder = 5;
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), direction);
+    cone.position.copy(start.lerp(stop,0.6));
+    group.add(cone);
+  }
+  return group;
+}
+
 // A nearest-filtered ramp produces three discrete light bands without
 // specular highlights. Outline weight is adapted to the projected model size.
 function toonRamp() {
@@ -563,29 +628,16 @@ export class Viewport {
     });
 
     (model.ports || []).forEach((p, index) => {
-      if (!p || !Array.isArray(p.start) || !Array.isArray(p.stop) || [...p.start, ...p.stop].some(v => typeof v !== "number")) return;
+      if (!p || !nums(p.start) || !nums(p.stop)) return;
       const a = new THREE.Vector3(...p.start), b = new THREE.Vector3(...p.stop);
-      const group = new THREE.Group();
       const color = p.excite ? 0xff4d5e : 0xff9aa6;
+      const lumped = p.type === "lumped" || p.type === "lumped_port";
+      const group = lumped ? buildLumpedPortOverlay(p, color) : new THREE.Group();
       const lo = a.clone().min(b), hi = a.clone().max(b);
       const size = hi.clone().sub(lo);
-      if (p.type === "lumped" || p.type === "lumped_port") {
-        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]),
-          new THREE.LineBasicMaterial({ color, depthTest: false }));
-        line.renderOrder = 5;
-        group.add(line);
-        const len = a.distanceTo(b) || 1;
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(len * 0.18, len * 0.4, 12),
-          new THREE.MeshBasicMaterial({ color, depthTest: false }));
-        cone.renderOrder = 5;
-        const d = b.clone().sub(a).normalize();
-        if (d.lengthSq()) cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
-        cone.position.copy(a.clone().lerp(b, 0.6));
-        group.add(cone);
-      }
-      if (size.x || size.y || size.z) {
+      if (!lumped && (size.x || size.y || size.z)) {
         const fill = new THREE.Mesh(new THREE.BoxGeometry(Math.max(size.x, 0.05), Math.max(size.y, 0.05), Math.max(size.z, 0.05)),
-          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: p.type === "lumped" ? 0.12 : 0.3, depthWrite: false }));
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false }));
         fill.position.copy(lo.clone().add(hi).multiplyScalar(0.5));
         group.add(fill);
       }
