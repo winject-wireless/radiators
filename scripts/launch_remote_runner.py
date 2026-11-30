@@ -27,7 +27,7 @@ def defaults():
         "image": "radiators-openems:ci",
         "max_cpus": max(1, min(cpus, 16)),
         "max_timesteps": 2000000,
-        "timeout": 3600, "retain": 4, "work_dir": str(Path.home()/".local/state/radiators-runner/jobs"), "tls_cert": "", "tls_key": "",
+        "timeout": 0, "retain": 4, "work_dir": str(Path.home()/".local/state/radiators-runner/jobs"), "tls_cert": "", "tls_key": "",
     }
 
 
@@ -52,6 +52,9 @@ def load_config(path):
         raise ValueError("Configuration token must be at least 24 characters")
     if not isinstance(cfg.get("origins"), list) or not cfg["origins"] or any(not isinstance(x, str) or not x for x in cfg["origins"]):
         raise ValueError("Configure at least one exact editor origin")
+    cfg.setdefault("timeout", 0)
+    if type(cfg["timeout"]) is not int or cfg["timeout"] < 0:
+        raise ValueError("timeout must be a nonnegative integer in seconds (0 = unlimited)")
     return cfg
 
 
