@@ -36,6 +36,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python geometry verification dependencies
+        run: python3 -m pip install numpy
       - name: Verify schema v2 engine, sweep expansion and remote runner
         run: |
           python3 -m py_compile antennas/simulate_v2.py antennas/v2_validation.py
