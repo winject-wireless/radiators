@@ -350,6 +350,25 @@ export function checkCase(cfg) {
     if(min>=0&&min<quarter)warn("domain","Conductor-to-domain clearance at "+side+" is "+Number(min.toPrecision(3))+" mm before PML thickness, below λ/4 ("+Number(quarter.toPrecision(3))+" mm) at the excitation low edge. Check boundary convergence.");
   }
 
+  const ports = cfg.ports ?? cfg.sources ?? [];
+  // Lazily build exactly the same feature grid as the browser solver. Avoid
+  // paying for mesh construction unless a wire, rod or curved contact needs it.
+  let attemptedGrid=false,feedGrid=null;
+  const getFeedGrid=()=>{
+    if(attemptedGrid)return feedGrid;
+    attemptedGrid=true;
+    try{
+      if(!mesh||!ds||!de)return null;
+      const g=(geometry||[]).filter(x=>x.enabled!==false).map(installGeometry);
+      const bounds=ports.map(p=>{
+        const ext=p.type==="coaxial"?Number(p.outer_radius??0):0;
+        return [p.start.map((v,i)=>Math.min(v,p.stop[i])-ext),p.start.map((v,i)=>Math.max(v,p.stop[i])+ext)];
+      });
+      feedGrid=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,g.map(x=>x.preview),ports,ds,de).grid;
+    }catch{/* malformed inputs are covered by existing checks */}
+    return feedGrid;
+  };
+
   // Mesh against the materials and the real feature sizes. Inside a dielectric
   // the wavelength is shorter by √εr (FR4: 2.1×), so the free-space λ/10 rule
   // alone accepts meshes that are far too coarse in a substrate.
@@ -378,9 +397,29 @@ export function checkCase(cfg) {
       // chooses, which moves helix and loop impedance.
       const shape = part.g.shape ?? part.g.type;
       const diameter = Number(part.g.wire_diameter);
-      if ((shape === "wire" || shape === "helix") && diameter > 0 && diameter < spacing) {
-        warn("mesh", `${part.label}: wire Ø ${Number(diameter.toPrecision(3))} mm is thinner than the local cell ` +
-          `(${Number(spacing.toPrecision(3))} mm), so the mesh sets the effective radius. Refine around the wire before trusting its impedance.`, part.ref);
+      if ((shape === "wire" || shape === "helix") && diameter > 0) {
+        // Use the same rectilinear grid as the solver. Per-object XYZ,
+        // overlapping refinements and smoothing all influence the result.
+        // AABB projection is intentionally conservative for curved wires.
+        const grid=getFeedGrid();
+        if(grid){
+          const widths=grid.lines.map((lines,i)=>{
+            let worst=0;
+            for(let j=1;j<lines.length;j++){
+              if(lines[j-1]<hi[i]-EPS&&lines[j]>lo[i]+EPS)
+                worst=Math.max(worst,lines[j]-lines[j-1]);
+            }
+            return worst;
+          });
+          const worst=Math.max(...widths),axis=widths.indexOf(worst);
+          if(diameter<worst*(1-1e-9)){
+            warn("mesh", `${part.label}: wire Ø ${Number(diameter.toPrecision(3))} mm is thinner than the local cell ` +
+              `(${Number(worst.toPrecision(3))} mm on ${"XYZ"[axis]}, actual grid within the wire bounding box). ` +
+              "The mesh may affect its effective radius. Refine the coarse axis before trusting impedance.", part.ref);
+          }
+        }else{
+          warn("mesh",part.label+": wire resolution could not be verified because the generated mesh is unavailable. Check mesh validity and cell budget.",part.ref);
+        }
       }
     }
   }
@@ -410,26 +449,7 @@ export function checkCase(cfg) {
     }
   }
 
-  // Ports
-  const ports = cfg.ports ?? cfg.sources ?? [];
   if (!ports.length) err("ports", "At least one port is required");
-  // Lazily build exactly the same feature grid as the browser solver. Avoid
-  // paying for mesh construction unless a narrow curved contact needs it.
-  let attemptedGrid=false,feedGrid=null;
-  const getFeedGrid=()=>{
-    if(attemptedGrid)return feedGrid;
-    attemptedGrid=true;
-    try{
-      if(!mesh||!ds||!de)return null;
-      const g=(geometry||[]).filter(x=>x.enabled!==false).map(installGeometry);
-      const bounds=ports.map(p=>{
-        const ext=p.type==="coaxial"?Number(p.outer_radius??0):0;
-        return [p.start.map((v,i)=>Math.min(v,p.stop[i])-ext),p.start.map((v,i)=>Math.max(v,p.stop[i])+ext)];
-      });
-      feedGrid=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,g.map(x=>x.preview),ports,ds,de).grid;
-    }catch{/* malformed inputs are covered by existing checks */}
-    return feedGrid;
-  };
   // Measure the actual worst transverse cell intersecting each radius, not
   // the nominal global limit (other objects may already share fine lines).
   const rods=parts.filter(p=>["pec","conductive"].includes(p.material?.type)&&["cylinder","cylindrical_shell"].includes(p.g.shape??p.g.type));
