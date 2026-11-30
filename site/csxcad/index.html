@@ -67,13 +67,10 @@
   <section class="viewport-wrap" aria-label="3D view">
     <div id="viewport" class="viewport"></div>
     <div class="view-toolbar top-left">
-      <div class="seg view-presets" role="group" aria-label="View presets">
-        <button data-view="perspective" title="Perspective projection"><span class="control-label">Persp</span></button>
-        <button data-view="iso" title="Isometric projection (orthographic)"><span class="control-label">Iso</span></button>
-        <button data-view="top" aria-pressed="false" title="Show top view"><span class="control-label">Top</span></button>
-        <button data-view="front" aria-pressed="false" title="Show front view"><span class="control-label">Front</span></button>
-        <button data-view="right" aria-pressed="false" title="Show right view"><span class="control-label">Right</span></button>
+      <div class="seg view-presets" role="group" aria-label="Projection">
+        <button id="projectionToggle" type="button" aria-pressed="false" aria-label="Orthographic projection" title="Switch to isometric (orthographic) projection"><span class="control-label">Persp</span></button>
       </div>
+      <svg id="orientationCube" class="orientation-cube" viewBox="0 0 100 100" role="group" aria-label="View cube: select a face, edge or corner" hidden></svg>
       <div class="seg toggles" role="group" aria-label="Show">
         <button data-toggle="domain" aria-pressed="false" title="Simulation domain and mesh refinement boxes"><span class="control-label">Domain</span></button>
         <button data-toggle="ports" aria-pressed="true" title="Ports"><span class="control-label">Ports</span></button>

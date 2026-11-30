@@ -313,17 +313,20 @@ try {
         feature:v.parts.children[0].children.find(o=>o.isLineSegments).material.opacity,
         seam:v.intersectionOutlines.children[0].material.opacity};
     };
-    v.view("perspective");
+    v.setProjection(false);
+    v.view("fit");
     const perspectiveNear=sample();
     v.camera.position.sub(v.controls.target).multiplyScalar(16).add(v.controls.target);
     v.controls.update();
     const perspectiveFar=sample();
-    v.view("iso");
+    v.setProjection(true);
+    v.view("fit");
     const orthoNear=sample();
     v.camera.zoom/=16;
     v.camera.updateProjectionMatrix();
     const orthoFar=sample();
-    v.view("perspective");
+    v.setProjection(false);
+    v.view("fit");
     v.updateOutlineStyle();
     return [[perspectiveNear,perspectiveFar],[orthoNear,orthoFar]];
   });
@@ -404,28 +407,48 @@ try {
   assert.ok(await page.evaluate(()=>!window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
   await page.locator("#meshToggle").click();
   console.log("Native PEC preview and CAD/PEC display modes: PASS");
-  // Clicking the already-active projection restores its home pose and framing.
+  // Switching projection must retain the orbit pose and scale at the target.
   const cameraPose = () => page.evaluate(() => {
-    const { camera, controls } = window.__csxcad.viewport;
-    return [...camera.position.toArray(), ...camera.quaternion.toArray(), ...controls.target.toArray(), camera.zoom];
+    const { camera, controls, gizmo } = window.__csxcad.viewport;
+    const distance = camera.position.distanceTo(controls.target);
+    return {position:camera.position.toArray(),rotation:camera.quaternion.toArray(),
+      target:controls.target.toArray(),scale:camera.projectionMatrix.elements[5]/(camera.isOrthographicCamera?1:distance),
+      ortho:camera.isOrthographicCamera,linked:controls.object===camera&&gizmo.camera===camera};
   });
-  for (const mode of ["perspective", "iso"]) {
-    const preset = page.locator(`[data-view="${mode}"]`);
-    await preset.click();
-    const home = await cameraPose();
-    await page.evaluate(() => {
-      const { camera, controls } = window.__csxcad.viewport;
-      controls.target.addScalar(12);
-      camera.position.set(25, 17, -13);
-      camera.zoom *= 2;
-      camera.updateProjectionMatrix();
-      controls.update();
-    });
-    await preset.click();
-    const restored = await cameraPose();
-    assert.ok(restored.every((v, i) => Math.abs(v - home[i]) < 1e-8), mode + " failed to reset the view");
+  await page.evaluate(() => {
+    const v = window.__csxcad.viewport;
+    v.setProjection(false);
+    v.controls.target.addScalar(12);
+    v.camera.position.copy(v.controls.target).add({x:25,y:-17,z:13});
+    v.camera.zoom=1.7;
+    v.camera.updateProjectionMatrix();
+    v.controls.update();
+  });
+  const beforeProjection = await cameraPose();
+  const projection = page.locator("#projectionToggle");
+  for (const ortho of [true,false]) {
+    await projection.click();
+    const after = await cameraPose();
+    assert.equal(after.ortho,ortho);
+    assert.equal(await projection.getAttribute("aria-pressed"),String(ortho));
+    assert.ok(after.linked);
+    for (const key of ["position","rotation","target"]) assert.ok(after[key].every((v,i)=>Math.abs(v-beforeProjection[key][i])<1e-8),key+" changed");
+    assert.ok(Math.abs(after.scale-beforeProjection.scale)<1e-8,"projection scale changed");
   }
-  await page.locator('[data-view="perspective"]').click();
+  const cube=page.locator("#orientationCube");
+  assert.equal(await cube.locator("polygon").count(),54);
+  for (const [direction,region] of [[[1,-1,1],"corner"],[[1,-1,0],"edge"],[[0,-1,0],"face"]]) {
+    const cell=cube.locator(`polygon[data-direction="${direction.join(",")}"][data-region="${region}"]:visible`).first();
+    await cell.click();
+    const pose=await cameraPose();
+    const delta=pose.position.map((v,i)=>v-pose.target[i]);
+    const norm=Math.hypot(...delta),expected=Math.hypot(...direction);
+    assert.ok(delta.every((v,i)=>Math.abs(v/norm-direction[i]/expected)<1e-6),"cube did not snap "+region);
+    assert.deepEqual(pose.target,beforeProjection.target);
+    assert.ok(Math.abs(pose.scale-beforeProjection.scale)<1e-8);
+  }
+  await page.evaluate(()=>window.__csxcad.viewport.view("fit"));
+  console.log("Projection preserves pose/scale and orientation cube snaps faces, edges and corners: PASS");
   // Desktop splitter can resize the dock via pointer and keyboard.
   const dock=page.locator(".dock"),splitter=page.locator("#dockResize");
   const initialDock=(await dock.boundingBox()).height;

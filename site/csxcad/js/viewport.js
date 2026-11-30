@@ -616,7 +616,7 @@ export class Viewport {
     // of the model's bounding box. Negative-Z geometry must not move it.
     this.grid.position.set(0, 0, 0);
     this.setSelection(this.selection);
-    if (first) { this._fitted = true; this.view("perspective"); }
+    if (first) { this._fitted = true; this.view("fit"); }
     return errors;
   }
 
@@ -911,7 +911,130 @@ export class Viewport {
     return Math.tan(THREE.MathUtils.degToRad(this.perspective.fov / 2));
   }
 
+  // Switch cameras without resetting the orbit target or viewing direction.
+  // Match vertical scale at the target plane, where the two projections agree.
+  setProjection(orthographic) {
+    const old = this.camera;
+    const camera = orthographic ? this.orthographic : this.perspective;
+    if (camera === old) return;
+    this._focus = null;
+    const distance = Math.max(1e-9, old.position.distanceTo(this.controls.target));
+    const halfHeight = old.isOrthographicCamera
+      ? (old.top - old.bottom) / (2 * old.zoom)
+      : distance * this._tanHalfFov() / old.zoom;
+    camera.position.copy(old.position);
+    camera.quaternion.copy(old.quaternion);
+    camera.up.copy(old.up);
+    camera.zoom = orthographic
+      ? (camera.top - camera.bottom) / (2 * halfHeight)
+      : distance * this._tanHalfFov() / halfHeight;
+    this.scene.remove(old);
+    this.camera = camera;
+    this.scene.add(camera);
+    camera.add(this.keyLight);
+    this.controls.object = camera;
+    this.gizmo.camera = camera;
+    this.resize();
+    this._updateClipPlanes();
+    this._dirty = true;
+    this.updateOrientationCube();
+  }
+
+  // Snap orientation in place; unlike Fit, don't recenter or change zoom.
+  snapDirection(direction) {
+    this._focus = null;
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    const distance = Math.max(1e-9, this.camera.position.distanceTo(this.controls.target));
+    const dir = new THREE.Vector3(...direction).normalize();
+    // OrbitControls avoids the exact polar singularity. Keep a stable Z-up heading.
+    if (dir.x === 0 && dir.y === 0) dir.y = -0.0001 * Math.sign(dir.z);
+    this.camera.position.copy(this.controls.target).addScaledVector(dir.normalize(), distance);
+    this.controls.update();
+    this.controls.enableDamping = damping;
+    this._dirty = true;
+    this.updateOrientationCube();
+  }
+
+  mountOrientationCube(svg) {
+    const ns = "http://www.w3.org/2000/svg";
+    const make = tag => document.createElementNS(ns, tag);
+    this.orientationFaces = [];
+    // Local horizontal/vertical axes on each face; 3x3 regions encode
+    // six face, twelve edge and eight corner directions.
+    const faces = [
+      ["Right", [1,0,0], [0,1,0], [0,0,1]],
+      ["Left", [-1,0,0], [0,-1,0], [0,0,1]],
+      ["Back", [0,1,0], [-1,0,0], [0,0,1]],
+      ["Front", [0,-1,0], [1,0,0], [0,0,1]],
+      ["Top", [0,0,1], [1,0,0], [0,1,0]],
+      ["Bottom", [0,0,-1], [1,0,0], [0,-1,0]],
+    ];
+    const names = [["Left","Right"],["Front","Back"],["Bottom","Top"]];
+    const ticks = [-1,-0.64,0.64,1];
+    for (const [name,n,u,v] of faces) {
+      const normal = new THREE.Vector3(...n), horiz = new THREE.Vector3(...u), vert = new THREE.Vector3(...v);
+      const point = (x,y) => normal.clone().addScaledVector(horiz,x).addScaledVector(vert,y);
+      const group = make("g"), cells = [];
+      svg.append(group);
+      for (let y=0;y<3;y++) for (let x=0;x<3;x++) {
+        const direction = point(x-1,y-1).toArray();
+        const label = direction.map((value,axis) => value ? names[axis][value>0?1:0] : "").filter(Boolean).join(" / ");
+        const polygon = make("polygon");
+        polygon.setAttribute("role","button");
+        polygon.setAttribute("aria-label","View " + label);
+        polygon.dataset.direction = direction.join(",");
+        polygon.dataset.region = x===1 && y===1 ? "face" : x!==1 && y!==1 ? "corner" : "edge";
+        const title = make("title"); title.textContent = "View " + label; polygon.append(title);
+        const snap = () => this.snapDirection(direction);
+        polygon.addEventListener("click", snap);
+        polygon.addEventListener("keydown", e => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); snap(); }
+        });
+        group.append(polygon);
+        cells.push({polygon,points:[point(ticks[x],ticks[y]),point(ticks[x+1],ticks[y]),point(ticks[x+1],ticks[y+1]),point(ticks[x],ticks[y+1])]});
+      }
+      const text = make("text");
+      text.textContent = name.toUpperCase();
+      text.setAttribute("text-anchor","middle");
+      text.setAttribute("dominant-baseline","central");
+      group.append(text);
+      this.orientationFaces.push({normal,group,cells,text});
+    }
+    svg.removeAttribute("hidden");
+    this.controls.addEventListener("change", () => this.updateOrientationCube());
+    this.updateOrientationCube();
+  }
+
+  updateOrientationCube() {
+    if (!this.orientationFaces) return;
+    const inverse = this.camera.quaternion.clone().invert();
+    const project = p => {
+      const q = p.clone().applyQuaternion(inverse);
+      return [50 + 27*q.x, 50 - 27*q.y];
+    };
+    for (const {normal,group,cells,text} of this.orientationFaces) {
+      const depth = normal.clone().applyQuaternion(inverse).z;
+      const visible = depth > 0.015;
+      group.style.display = visible ? "" : "none";
+      for (const {polygon,points} of cells) {
+        polygon.setAttribute("tabindex",visible ? "0" : "-1");
+        if (visible) polygon.setAttribute("points",points.map(p=>project(p).join(",")).join(" "));
+      }
+      if (visible) {
+        const [x,y] = project(normal);
+        text.setAttribute("x",x); text.setAttribute("y",y);
+        text.style.display = depth > 0.23 ? "" : "none";
+      }
+    }
+  }
+
   view(name) {
+    if (name === "perspective" || name === "iso") {
+      this.setProjection(name === "iso");
+      return;
+    }
     this._dirty = true;
     this._focus = null;
     // Finish any pending damped orbit or pan before applying the exact preset pose.
@@ -924,16 +1047,7 @@ export class Viewport {
     const c = target.getCenter(new THREE.Vector3());
     const r = Math.max(target.getSize(new THREE.Vector3()).length() / 2, 1);
     const dist = r / Math.sin((this.perspective.fov * Math.PI / 180) / 2) * (this.perspective.aspect < 1 ? 1.25 / this.perspective.aspect ** 0.5 : 1.05);
-    const camera = name === "iso" ? this.orthographic : name === "perspective" ? this.perspective : this.camera;
-    if (camera !== this.camera) {
-      this.scene.remove(this.camera);
-      this.camera = camera;
-      this.scene.add(camera);
-      camera.add(this.keyLight);
-      this.controls.object = camera;
-      this.gizmo.camera = camera;
-      this.resize();
-    }
+    const camera = this.camera;
     if (camera.isOrthographicCamera) {
       const aspect = this.perspective.aspect;
       const halfHeight = 1.05 * r / Math.min(1, aspect);
@@ -952,6 +1066,7 @@ export class Viewport {
     this.controls.target.copy(c);
     this._updateClipPlanes();
     this.controls.update();
+    this.updateOrientationCube();
   }
 
   screenshot() {
