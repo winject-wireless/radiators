@@ -3112,36 +3112,17 @@ async function boot() {
   $("menu").addEventListener("click", e => { const a = e.target.closest("[data-action]"); if (a) menuAction(a.dataset.action); });
   $("addButton").addEventListener("click", e => { e.stopPropagation(); const wasOpen = !$("addMenu").hidden; closeMenus(); if (!wasOpen) openAddMenu(e.currentTarget); });
   document.addEventListener("click", e => { if (!e.target.closest(".menu, .menu-wrap, .add-wrap")) closeMenus(); });
-  const facePairs = {
-    top: ["top", "bottom", "z", 1],
-    front: ["front", "back", "y", -1],
-    right: ["right", "left", "x", 1],
-  };
-  const viewButtons = [...document.querySelectorAll("[data-view]")];
-  const label = face => face[0].toUpperCase() + face.slice(1);
-  let activeFace = null;
-  function syncFaceButtons() {
-    const direction = viewport.camera.position.clone().sub(viewport.controls.target).normalize();
-    let face = null;
-    for (const [first, opposite, axis, sign] of Object.values(facePairs)) {
-      const alignment = direction[axis] * sign;
-      if (Math.abs(alignment) > 0.999999) face = alignment > 0 ? first : opposite;
-    }
-    if (face === activeFace) return;
-    activeFace = face;
-    for (const button of viewButtons) {
-      const pair = facePairs[button.dataset.view];
-      if (!pair) continue;
-      const [first, opposite] = pair;
-      const selected = face === first || face === opposite;
-      button.setAttribute("aria-pressed", String(selected));
-      button.textContent = label(selected ? face : first);
-      button.title = "Show " + (face === first ? opposite : first) + " view";
-    }
+  const projectionToggle = $("projectionToggle");
+  function syncProjection() {
+    const ortho = viewport.camera.isOrthographicCamera;
+    projectionToggle.setAttribute("aria-pressed", String(ortho));
+    projectionToggle.querySelector(".control-label").textContent = ortho ? "Iso" : "Persp";
+    projectionToggle.title = ortho ? "Switch to perspective projection" : "Switch to isometric (orthographic) projection";
   }
-  for (const button of viewButtons) button.addEventListener("click", () => {
-    const preset = button.dataset.view;
-    viewport?.view(facePairs[preset] && activeFace === preset ? facePairs[preset][1] : preset);
+  projectionToggle.addEventListener("click", () => {
+    if (!viewport) return;
+    viewport.setProjection(!viewport.camera.isOrthographicCamera);
+    syncProjection();
   });
   for (const b of document.querySelectorAll("[data-toggle]")) {
     const key = b.dataset.toggle;
@@ -3316,7 +3297,8 @@ async function boot() {
       onHandle: onHandleTap,
       onHandleMove, onHandleDrag, onScalarMove,
     });
-    viewport.controls.addEventListener("change", syncFaceButtons);
+    viewport.mountOrientationCube($("orientationCube"));
+    syncProjection();
     // ?debug exposes internals for automated UI tests.
     if (new URLSearchParams(location.search).has("debug")) window.__csxcad = { state, viewport, scriptRT };
     for (const b of document.querySelectorAll("[data-toggle]")) viewport.setOption(b.dataset.toggle, b.getAttribute("aria-pressed") === "true");

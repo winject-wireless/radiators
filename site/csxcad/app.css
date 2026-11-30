@@ -1072,3 +1072,16 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 /* Script mesh settings belong to the parent, not to the geometry list. */
 #meshSettings .mesh-shared-settings {padding:5px 0 8px;margin:4px 0 6px;border-bottom:1px solid var(--line);min-width:0;}
 #meshSettings .mesh-shared-settings .refinement-head strong {flex:1;min-width:0;}
+
+/* Camera-aligned view cube; its SVG hit regions leave the surrounding CAD canvas interactive. */
+.view-toolbar.top-left { padding-right: 100px; }
+.view-toolbar > .orientation-cube { position:absolute; top:0; right:0; width:96px; height:96px; overflow:visible; pointer-events:none; touch-action:none; }
+.orientation-cube[hidden] { display:none; }
+.orientation-cube polygon { pointer-events:auto; cursor:pointer; fill:var(--panel-2); stroke:var(--muted); stroke-width:.7; stroke-linejoin:round; }
+.orientation-cube polygon[data-region="face"] { fill:var(--panel); }
+.orientation-cube polygon:hover,.orientation-cube polygon:focus-visible { fill:var(--accent); stroke:var(--text); outline:none; }
+.orientation-cube text { font: 600 8px sans-serif; fill:var(--text); pointer-events:none; }
+@media (max-width:760px), (max-height:520px) and (max-width:1000px) {
+  .view-toolbar.top-left { padding-right:0; }
+  .view-toolbar > .orientation-cube { top:100%; right:0; width:100px; height:100px; }
+}
