@@ -110,6 +110,9 @@ journalctl --user -u radiators-runner -f
 For startup before login, enable lingering for the service user if supported
 and appropriate. Stop the service before git pull; restart afterwards.
 A Ctrl+C or SIGTERM requests cancellation of active containers; queued jobs remain on disk for the next runner start.
+Send SIGUSR1 to dump Python thread stacks to stderr (for example
+`kill -USR1 $(pgrep -f remote_runner.py)` while following journal output); this
+does not stop the service.
 
 ## Limits and verification
 

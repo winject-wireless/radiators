@@ -5,6 +5,7 @@ Run on loopback behind HTTPS (see README). Docker is required; the server never
 executes submitted scripts, mounts the repository read-only, and isolates jobs.
 """
 import argparse
+import faulthandler
 import hmac
 import json
 import math
@@ -13,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import sys
 import ssl
 import subprocess
 import fcntl
@@ -330,15 +332,28 @@ class Runner:
             if j["state"] != "done":
                 raise RuntimeError("Job has no completed result")
             path = j["path"] / "out"
-            result = json.loads((path / "result.json").read_text())
-            for p in result.get("patterns", []):
-                filename = p.get("file", "")
-                if not PATTERN.fullmatch(filename):
-                    raise ValueError("Invalid pattern filename")
-                p["record"] = json.loads((path / filename).read_text())
-            result.update(generator="remote native openEMS", seconds=j["seconds"])
-            result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
-            return result
+            seconds = j["seconds"]
+        result = json.loads((path / "result.json").read_text())
+        for p in result.get("patterns", []):
+            filename = p.get("file", "")
+            if not PATTERN.fullmatch(filename):
+                raise ValueError("Invalid pattern filename")
+            p["record"] = json.loads((path / filename).read_text())
+        result.update(generator="remote native openEMS", seconds=seconds)
+        result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
+        return result
+
+
+_CONN_RESET = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class RadiatorsHTTPServer(ThreadingHTTPServer):
+    """Threaded HTTP server with bounded request threads and safer accept errors."""
+    daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        print(f"Runner HTTP error from {client_address[0]}:{client_address[1]}", flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -347,6 +362,21 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(30)
+
+    def handle(self):
+        try:
+            super().handle()
+        except _CONN_RESET:
+            pass
+        except Exception:
+            self.log_error("Unhandled request error", exc_info=True)
+            try:
+                self._safe_reply(500, {"error": "Internal runner error"})
+            except Exception:
+                pass
+
+    def log_message(self, fmt, *args):
+        print("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(), fmt % args), flush=True)
 
     def response_headers(self, code, size):
         self.send_response(code)
@@ -363,10 +393,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(size))
         self.end_headers()
 
-    def reply(self, code, payload):
+    def _safe_reply(self, code, payload):
         data = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
         self.response_headers(code, len(data))
         self.wfile.write(data)
+
+    def reply(self, code, payload):
+        try:
+            self._safe_reply(code, payload)
+        except _CONN_RESET:
+            pass
 
     def origin_ok(self):
         origin = self.headers.get("Origin")
@@ -495,7 +531,8 @@ def main():
         runner = Runner(args, docker, work)
         with runner.lock:
             runner.dispatch_locked()
-        with ThreadingHTTPServer((args.bind, args.port), Handler) as http:
+        faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
+        with RadiatorsHTTPServer((args.bind, args.port), Handler) as http:
             http.runner = runner
             if tls:
                 http.socket = tls.wrap_socket(http.socket, server_side=True)
