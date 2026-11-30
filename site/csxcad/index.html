@@ -66,16 +66,16 @@
 
   <section class="viewport-wrap" aria-label="3D view">
     <div id="viewport" class="viewport"></div>
+    <div id="viewNavigator" class="view-navigator" hidden>
+      <svg id="orientationCube" class="orientation-cube" viewBox="0 0 120 120" role="group" aria-label="View cube: select a face, edge or corner"></svg>
+      <button id="projectionToggle" class="projection-icon" type="button" aria-pressed="false" aria-label="Orthographic projection" title="Switch to isometric (orthographic) projection">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g data-projection-icon="perspective"><path class="projection-top" d="M4 6.5 12 3 20 6.5 12 10Z"/><path class="projection-left" d="M4 6.5 12 10 12 21 6 17Z"/><path class="projection-right" d="M12 10 20 6.5 18 17 12 21Z"/></g>
+          <g data-projection-icon="orthographic"><path class="projection-top" d="M4 7 12 3 20 7 12 11Z"/><path class="projection-left" d="M4 7 12 11 12 21 4 17Z"/><path class="projection-right" d="M12 11 20 7 20 17 12 21Z"/></g>
+        </svg>
+      </button>
+    </div>
     <div class="view-toolbar top-left">
-      <div id="viewNavigator" class="view-navigator" hidden>
-        <svg id="orientationCube" class="orientation-cube" viewBox="0 0 120 120" role="group" aria-label="View cube: select a face, edge or corner"></svg>
-        <button id="projectionToggle" class="projection-icon" type="button" aria-pressed="false" aria-label="Orthographic projection" title="Switch to isometric (orthographic) projection">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <g data-projection-icon="perspective"><path class="projection-top" d="M4 6.5 12 3 20 6.5 12 10Z"/><path class="projection-left" d="M4 6.5 12 10 12 21 6 17Z"/><path class="projection-right" d="M12 10 20 6.5 18 17 12 21Z"/></g>
-            <g data-projection-icon="orthographic"><path class="projection-top" d="M4 7 12 3 20 7 12 11Z"/><path class="projection-left" d="M4 7 12 11 12 21 4 17Z"/><path class="projection-right" d="M12 11 20 7 20 17 12 21Z"/></g>
-          </svg>
-        </button>
-      </div>
       <div class="seg toggles" role="group" aria-label="Show">
         <button data-toggle="domain" aria-pressed="false" title="Simulation domain and mesh refinement boxes"><span class="control-label">Domain</span></button>
         <button data-toggle="ports" aria-pressed="true" title="Ports"><span class="control-label">Ports</span></button>
