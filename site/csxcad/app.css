@@ -1073,15 +1073,33 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 #meshSettings .mesh-shared-settings {padding:5px 0 8px;margin:4px 0 6px;border-bottom:1px solid var(--line);min-width:0;}
 #meshSettings .mesh-shared-settings .refinement-head strong {flex:1;min-width:0;}
 
-/* Camera-aligned view cube; its SVG hit regions leave the surrounding CAD canvas interactive. */
-.view-toolbar.top-left { padding-right: 100px; }
-.view-toolbar > .orientation-cube { position:absolute; top:0; right:0; width:96px; height:96px; overflow:visible; pointer-events:none; touch-action:none; }
-.orientation-cube[hidden] { display:none; }
-.orientation-cube polygon { pointer-events:auto; cursor:pointer; fill:var(--panel-2); stroke:var(--muted); stroke-width:.7; stroke-linejoin:round; }
-.orientation-cube polygon[data-region="face"] { fill:var(--panel); }
-.orientation-cube polygon:hover,.orientation-cube polygon:focus-visible { fill:var(--accent); stroke:var(--text); outline:none; }
-.orientation-cube text { font: 600 8px sans-serif; fill:var(--text); pointer-events:none; }
+/* Camera-aligned CAD navigator. Only its hit regions intercept the canvas. */
+.view-toolbar.top-left { padding-right:132px; }
+.view-toolbar > .view-navigator { position:absolute; top:0; right:0; width:128px; height:128px; pointer-events:none; }
+.view-navigator[hidden] { display:none; }
+.orientation-cube { display:block; width:100%; height:100%; overflow:visible; pointer-events:none; touch-action:none; }
+.orientation-cube polygon { pointer-events:auto; cursor:pointer; fill:#c9d6e0; stroke:#c9d6e0; stroke-width:.8; stroke-linejoin:round; }
+.orientation-cube polygon[data-region="face"] { fill:#f6f9fc; stroke:#e5edf3; stroke-width:1.6; }
+.orientation-cube polygon[data-region="corner"] { fill:#dbe5ed; stroke:#dbe5ed; }
+.orientation-cube polygon:hover,.orientation-cube polygon:focus-visible { fill:#9fcaef; stroke:#3b86c5; outline:none; }
+.cube-face-label { font:600 9px sans-serif; fill:#344250; pointer-events:none; }
+.cube-corner-dot { fill:#f8fafc; pointer-events:none; }
+.cube-axes { pointer-events:none; }
+.cube-axes line { stroke-width:1.5; stroke-linecap:round; }
+.cube-axes text { font:700 8px sans-serif; }
+.cube-axes [data-axis="X"] { stroke:#d34b4b; fill:#d34b4b; }
+.cube-axes [data-axis="Y"] { stroke:#2d9e62; fill:#2d9e62; }
+.cube-axes [data-axis="Z"] { stroke:#5874db; fill:#5874db; }
+.cube-axes text { stroke:none!important; }
+.cube-arrows path { fill:var(--muted); stroke:transparent; stroke-width:5; pointer-events:all; cursor:pointer; }
+.cube-arrows path:hover,.cube-arrows path:focus-visible { fill:var(--accent); outline:none; }
+.projection-icon { position:absolute; right:0; bottom:0; width:27px; height:27px; min-height:0; padding:3px; display:grid; place-items:center; pointer-events:auto; border:1px solid var(--line); border-radius:6px; background:var(--glass); color:var(--text); }
+.projection-icon svg { width:100%; height:100%; display:block; stroke:currentColor; stroke-width:1.25; stroke-linejoin:round; }
+.projection-top { fill:#f4f7fa; } .projection-left { fill:#91a1ae; } .projection-right { fill:#c6d1da; }
+.projection-icon [data-projection-icon="orthographic"],.projection-icon[data-projection="orthographic"] [data-projection-icon="perspective"] { display:none; }
+.projection-icon[data-projection="orthographic"] [data-projection-icon="orthographic"] { display:inline; }
 @media (max-width:760px), (max-height:520px) and (max-width:1000px) {
   .view-toolbar.top-left { padding-right:0; }
-  .view-toolbar > .orientation-cube { top:100%; right:0; width:100px; height:100px; }
+  .view-toolbar.top-left > .toggles { grid-column:1/-1; justify-self:start; max-width:100%; }
+  .view-toolbar > .view-navigator { top:100%; right:0; width:118px; height:118px; }
 }
