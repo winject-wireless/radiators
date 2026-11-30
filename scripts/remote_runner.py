@@ -272,9 +272,10 @@ class Runner:
                 j["state"] = "running"
             with (path / "runner.log").open("wb") as log:
                 proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-                deadline = time.monotonic() + self.args.timeout
+                timeout = self.args.timeout
+                deadline = time.monotonic() + timeout if timeout > 0 else None
                 while proc.poll() is None:
-                    if j["cancel"].is_set() or time.monotonic() >= deadline:
+                    if j["cancel"].is_set() or (deadline is not None and time.monotonic() >= deadline):
                         state = "cancelled" if j["cancel"].is_set() else "failed"
                         error = None if state == "cancelled" else "Runner wall-clock timeout"
                         self.remove_container(name)
@@ -465,14 +466,14 @@ def main():
     p.add_argument("--max-memory-gib", type=float, help=argparse.SUPPRESS)  # legacy CLI; ignored
     p.add_argument("--max-cells", type=int, help=argparse.SUPPRESS)  # legacy CLI; ignored
     p.add_argument("--max-timesteps", type=int, default=2000000)
-    p.add_argument("--timeout", type=int, default=3600)
+    p.add_argument("--timeout", type=int, default=0, help="Optional job wall-clock timeout in seconds (0 = unlimited)")
     p.add_argument("--retain", type=int, default=4)
     p.add_argument("--lease-timeout", type=int, help=argparse.SUPPRESS)  # legacy; ignored
     p.add_argument("--work-dir", type=Path, default=Path.home()/".local/state/radiators-runner/jobs")
     args = p.parse_args()
     args.token = os.environ.get("RADIATORS_RUNNER_TOKEN", "")
-    if len(args.token) < 24 or not args.origin or args.retain < 1 or args.timeout < 1:
-        p.error("Set RADIATORS_RUNNER_TOKEN (at least 24 chars), --origin, positive --retain and --timeout")
+    if len(args.token) < 24 or not args.origin or args.retain < 1 or args.timeout < 0:
+        p.error("Set RADIATORS_RUNNER_TOKEN (at least 24 chars), --origin, positive --retain and nonnegative --timeout")
     if bool(args.tls_cert) != bool(args.tls_key):
         p.error("TLS requires both --tls-cert and --tls-key")
     if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost"):

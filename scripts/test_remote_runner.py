@@ -29,7 +29,7 @@ class RemoteTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.args = SimpleNamespace(max_cpus=4,max_cells=10000,
-            max_timesteps=100000,retain=2,token=TOKEN,origin=[ORIGIN])
+            max_timesteps=100000,retain=2,token=TOKEN,origin=[ORIGIN],timeout=0)
         self.runner = Runner(self.args, [], Path(self.temp.name))
 
     def test_private_config(self):
@@ -38,6 +38,8 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(a,load_config(path))
         self.assertEqual(path.stat().st_mode & 0o777,0o600)
         self.assertNotIn(a["token"],server_command(a))
+        self.assertEqual(a["timeout"],0)
+        self.assertEqual(server_command(a)[server_command(a).index("--timeout")+1],"0")
         self.assertNotIn("max_memory_gib",a)
         a["max_memory_gib"]=48  # existing settings are accepted, but ignored
         self.assertNotIn("--max-memory-gib",server_command(a))
@@ -217,6 +219,57 @@ class RemoteTests(unittest.TestCase):
         self.assertIn("RADIATORS_OPENEMS_THREADS=2",cmd)
         self.assertIn("OPENEMS_ENGINE=cpu",cmd)
         self.assertFalse(any(a.startswith(("--memory","--memory-swap")) for a in cmd))
+
+    def test_timeout_config_preserves_explicit_limit(self):
+        path=Path(self.temp.name)/"config.json"
+        cfg=load_config(path)
+        for value in (0, 3600, 86400):
+            cfg["timeout"]=value
+            path.write_text(json.dumps(cfg))
+            self.assertEqual(load_config(path)["timeout"],value)
+        del cfg["timeout"]
+        path.write_text(json.dumps(cfg))
+        self.assertEqual(load_config(path)["timeout"],0)
+        for invalid in (-1, True, 1.5, "0", None):
+            cfg["timeout"]=invalid
+            path.write_text(json.dumps(cfg))
+            with self.assertRaisesRegex(ValueError,"timeout must be"):
+                load_config(path)
+
+    def test_wall_clock_timeout_is_optional_and_cancel_still_works(self):
+        from unittest.mock import MagicMock
+        self.args.image="radiators-openems:ci"
+        for timeout,cancel,expected in ((0,False,"done"),(3600,False,"failed"),(0,True,"cancelled")):
+            with self.subTest(timeout=timeout,cancel=cancel):
+                self.args.timeout=timeout
+                path=Path(tempfile.mkdtemp(dir=self.temp.name))
+                (path/"out").mkdir()
+                (path/"out/result.json").write_text("{}")
+                j={"id":ID,"path":path,"state":"starting","cancel":threading.Event(),"created":0,"error":None}
+                process=MagicMock()
+                process.returncode=0
+                clock=[0]
+                stopped=[False]
+                def poll():
+                    return 0 if stopped[0] or clock[0]>=14400 else None
+                def sleep(_):
+                    clock[0]+=7200
+                    if cancel: j["cancel"].set()
+                def remove(_):
+                    stopped[0]=True
+                process.poll.side_effect=poll
+                with patch("remote_runner.subprocess.Popen",return_value=process), \\
+                     patch("remote_runner.time.monotonic",side_effect=lambda:clock[0]), \\
+                     patch("remote_runner.time.sleep",side_effect=sleep), \\
+                     patch.object(self.runner,"remove_container",side_effect=remove) as cleanup:
+                    self.runner.execute(j,2)
+                self.assertEqual(j["state"],expected)
+                if expected=="done":
+                    self.assertEqual(j["seconds"],14400)
+                    cleanup.assert_not_called()
+                else:
+                    cleanup.assert_called()
+                    self.assertEqual(j["error"],"Runner wall-clock timeout" if expected=="failed" else None)
 
     def test_api(self):
         def fake(j, cpus):
