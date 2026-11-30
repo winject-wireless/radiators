@@ -566,6 +566,21 @@ const MONOPOLE_FIXTURE = {
   const wire = { ...cfg, mesh: { max_cell_mm: 4, growth_ratio: 1.4 },
     geometry: [...cfg.geometry, { name: "thin", shape: "wire", material: metal, wire_diameter: 0.4, points: [[-10, 0, 10], [10, 0, 10]] }] };
   assert.ok(msgs(wire).some(m => /thin: wire Ø 0.4 mm is thinner than the local cell/.test(m)), "thin wire vs cell size");
+  // Script-generated helix wire with independent per-object XYZ targets.
+  // Coarse global resolution must not produce a false wire warning.
+  const coil={name:"helix/coil",shape:"wire",material:metal,wire_diameter:2,
+    points:Array.from({length:49},(_,i)=>[10+8*Math.cos(i*Math.PI/12),8*Math.sin(i*Math.PI/12),10+i/2])};
+  const coilConfig={...cfg,mesh:{max_cell_mm:6,growth_ratio:1.4,max_cells:10000000},
+    geometry:[...cfg.geometry,coil]};
+  const wireWarnings=c=>msgs(c).filter(m=>m.includes("helix/coil: wire Ø"));
+  assert.ok(wireWarnings(coilConfig).length,"coarse helix must still warn");
+  const coilMesh=xyz=>({...coilConfig,geometry:[...cfg.geometry,{...coil,mesh:{resolution_xyz_mm:xyz}}]});
+  assert.deepEqual(wireWarnings(coilMesh([.5,.5,.5])),[],"XYZ refinement clears stale global wire warning");
+  assert.ok(wireWarnings(coilMesh([.5,.5,null])).some(m=>m.includes("on Z")),"unrefined Z still warns");
+  const disabledCoil={...coilConfig,geometry:[...cfg.geometry,{...coil,mesh:{enabled:false,resolution_xyz_mm:[.5,.5,.5]}}]};
+  assert.ok(wireWarnings(disabledCoil).length,"disabled XYZ refinement must not clear warning");
+  const manualCoil={...coilConfig,mesh:{...coilConfig.mesh,refinements:[{start:[0,-10,8],stop:[20,10,36],resolution_mm:.5}]}};
+  assert.deepEqual(wireWarnings(manualCoil),[],"manual refinements still clear wire warnings");
   // Uniform mode: geometry off the grid, and a feed shorter than one cell.
   // Place the rod half a cell off the grid relative to the domain start, so the
   // test does not depend on the starter's domain.
