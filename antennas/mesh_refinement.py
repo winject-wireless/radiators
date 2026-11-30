@@ -39,6 +39,22 @@ def refinement_seeds(lines, protected_lines, regions, resolution, max_intervals=
 
 
 
+def optional_wire_planes(hard, candidates, regions, resolution):
+    """Keep wire endpoint hints unless they create a sub-half-target interval.
+
+    Domain, geometry bounds, ports, coax interfaces and explicit rod cuts
+    always win. Never move or merge those hard features. Use the finest
+    applicable spacing, rather than the global step, near a refined wire.
+    """
+    kept = set(map(float, hard))
+    for value in sorted(set(map(float, candidates))):
+        target = min([resolution] + [step for lo, hi, step in regions
+                                     if lo <= value <= hi])
+        if all(abs(value - other) >= target / 2 for other in kept):
+            kept.add(value)
+    return sorted(kept)
+
+
 def rod_sections(preview):
     """World-axis cross sections of an axis-aligned cylinder."""
     a,b=preview["start"],preview["stop"]

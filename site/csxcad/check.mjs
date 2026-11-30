@@ -863,6 +863,40 @@ await import("./tools/check_mesh_view.mjs");
 }
 
 
+// A rotated helix endpoint nearly coincides with a matching-post edge.
+{
+  const {optionalWirePlanes,setupMesh}=await import("./js/sim/mesh.js");
+  const cases=[
+    [[-30,14,19.5,20.488121126872368,30],[19.488121126872368],[[8,21,.5]],6],
+    [[-30,-.5,.5,30],[-.680540185698769],[[ -5,5,.5]],6],
+    [[0,5,5.01,10],[5.005,6],[[0,10,.5]],6],
+    [[0,5,10],[4.9,6],[[4,7,.05]],6]
+  ];
+  const native=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from mesh_refinement import optional_wire_planes
+print(json.dumps([optional_wire_planes(*args) for args in json.load(sys.stdin)]))
+`,cases);
+  const actual=cases.map(args=>optionalWirePlanes(...args));
+  assert.deepEqual(actual,native);
+  assert.deepEqual(actual[0],cases[0][0]);
+  assert.deepEqual(actual[1],cases[1][0]);
+  assert.deepEqual(actual[2],[0,5,5.01,6,10]); // hard narrow gaps stay exact
+  assert.deepEqual(actual[3],[0,4.9,5,6,10]); // finer local target retains hint
+  const cfg={geometry:[{shape:"wire",mesh:{resolution_xyz_mm:[.5,.5,.5]}},{shape:"cylinder"}],
+    mesh:{max_cell_mm:6,growth_ratio:1.4,max_cells:20000000},domain:{boundary:Array(6).fill("PEC")}};
+  const points=[[19.488121126872368,-.680540185698769,6.5],[19.488121126872368,-.680540185698769,16.5]];
+  const bounds=[[[18.488121126872368,-1.680540185698769,5.5],[20.488121126872368,.319459814301231,17.5]],[[8.5,-5.5,0],[19.5,5.5,7.5]]];
+  const previews=[{points,radius:1},{start:[14,0,5.5],stop:[14,0,7.5],radius:5.5}];
+  const port={type:"lumped",start:[13.5,-.5,0],stop:[14.5,.5,5.5],direction:"z"};
+  const {grid}=setupMesh(cfg,bounds,[[port.start,port.stop]],previews,[port],[-30,-30,-30],[30,30,30]);
+  assert.ok(grid.lines[0].includes(19.5)&&!grid.lines[0].includes(points[0][0]));
+  assert.ok(grid.lines[0].includes(13.5)&&grid.lines[0].includes(14.5));
+  assert.ok(grid.lines[1].includes(-.5)&&!grid.lines[1].includes(points[0][1]));
+  console.log("Optional wire endpoint mesh planes: PASS");
+}
+
 // Priority refinement uses the same region partition in Python and JS.
 {
   const {refinementSeeds,refineAxis}=await import("./js/sim/mesh.js");
