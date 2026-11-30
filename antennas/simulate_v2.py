@@ -86,11 +86,38 @@ def frequencies(sweeps, f0, fc):
     return result
 
 
+def lumped_kwargs(m):
+    direction=m.get("direction")
+    require(direction in ("x","y","z"),"Lumped element requires direction=x/y/z")
+    topology=m.get("topology","series")
+    require(topology in ("series","parallel"),"Lumped element topology must be series or parallel")
+    caps=m.get("caps",True)
+    require(isinstance(caps,bool),"Lumped element caps must be boolean")
+    values={}
+    for key,attr in (("resistance_ohm","R"),("inductance_h","L"),("capacitance_f","C")):
+        if key in m:
+            require(isinstance(m[key],(int,float)) and not isinstance(m[key],bool),f"{key} must be a positive number")
+            values[attr]=positive(m[key],key)
+    require(bool(values),"Lumped element requires at least one R, L or C value")
+    return dict(ny="xyz".index(direction),caps=caps,LEtype=int(topology=="series"),**values)
+
+
+def validate_lumped_geometry(g,m):
+    require(g.get("shape",g.get("type"))=="box","Lumped elements require box geometry")
+    require(not any(g.get("transform",{}).get("rotate_deg",[0,0,0])),
+            "Lumped element boxes cannot be rotated; change direction and coordinates instead")
+    a,b=vec3(g["start"],"lumped.start"),vec3(g["stop"],"lumped.stop")
+    k="xyz".index(m["direction"])
+    require(b[k]>a[k],"Lumped element box must span its selected direction")
+
+
 def add_material(csx, m):
     name=m["name"]
     kind=m["type"]
     if kind=="pec":
         return csx.AddMetal(name)
+    if kind=="lumped_rlc":
+        return csx.AddLumpedElement(name,**lumped_kwargs(m))
     if kind=="dielectric":
         eps=positive(m["epsilon"],"dielectric.epsilon")
         require(eps>=1,"relative permittivity must be >= 1")
@@ -333,6 +360,8 @@ def output_data(config, resultdir):
     for g in geometry:
         mat=g["material"]
         require(mat in props,f"Undefined material {mat}")
+        if material_defs[mat]["type"]=="lumped_rlc":
+            validate_lumped_geometry(g,material_defs[mat])
         if material_defs[mat]["type"]=="conducting_sheet":
             require(g.get("shape",g.get("type"))=="box",
                     "Conducting sheets require 2D box geometry")
@@ -363,6 +392,14 @@ def output_data(config, resultdir):
     diagnostic_objects=prepare_probes(config,dstart,dstop)
     counts,cells=setup_mesh(mesh,config,geometry_bounds,port_bounds,previews,configured_ports,dstart,dstop)
     mesh_lines_mm=[list(map(float,mesh.GetLines(axis))) for axis in "xyz"]
+    for g,(lo,hi) in zip(geometry,geometry_bounds):
+        m=material_defs[g["material"]]
+        if m["type"]!="lumped_rlc":
+            continue
+        k="xyz".index(m["direction"])
+        lines=mesh_lines_mm[k]
+        require(min(lines,key=lambda x:abs(x-lo[k]))!=min(lines,key=lambda x:abs(x-hi[k])),
+                f"Lumped element {g.get('name',g['material'])} collapses on the mesh; refine its terminals")
 
     # Audit every feed against the final grid while the structure still holds
     # geometry alone, so a conductor found inside a port box is real geometry.

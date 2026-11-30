@@ -188,7 +188,7 @@ export function portDiscretization(meshLines, port, f0, previews) {
 }
 
 export const losslessMaterials = config => (config?.materials ?? []).every(m =>
-  m.type === "pec" || (m.type === "dielectric" && Number(m.kappa_s_per_m ?? 0) === 0));
+  m.type === "pec" || (m.type === "dielectric" && Number(m.kappa_s_per_m ?? 0) === 0) || (m.type === "lumped_rlc" && m.resistance_ohm === undefined));
 
 // Compare the power the port delivered with the power that crossed the box.
 export function powerBalance(accepted, radiated, lossless, limit) {

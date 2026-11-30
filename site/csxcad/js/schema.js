@@ -99,6 +99,16 @@ export const SHAPES = {
 };
 
 export const MATERIALS = {
+  lumped_rlc: {
+    label: "Lumped RLC",
+    fields: [
+      { key: "direction", type: "select", options: ["x", "y", "z"], label: "Direction", default: "z" },
+      { key: "topology", type: "select", options: ["series", "parallel"], label: "Topology", default: "series" },
+      { key: "resistance_ohm", type: "num", unit: "Ω", label: "Resistance", optional: true },
+      { key: "inductance_h", type: "num", unit: "H", label: "Inductance", optional: true },
+      { key: "capacitance_f", type: "num", unit: "F", label: "Capacitance", optional: true },
+    ],
+  },
   pec: { label: "PEC (perfect conductor)", fields: [] },
   dielectric: {
     label: "Dielectric",

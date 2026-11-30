@@ -1,0 +1,194 @@
+{
+  "schema_version": 2,
+  "name": "Dipole with passive RLC fixture",
+  "description": "Native/browser parity for independent series and parallel lumped components.",
+  "units": "mm",
+  "domain": {
+    "start": [
+      -90,
+      -90,
+      -110
+    ],
+    "stop": [
+      90,
+      90,
+      110
+    ],
+    "boundary": [
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8"
+    ]
+  },
+  "mesh": {
+    "max_cell_mm": 6,
+    "local_min_cell_mm": 1,
+    "auto_refine_max_span_mm": 40,
+    "growth_ratio": 1.4,
+    "max_cells": 2000000
+  },
+  "solver": {
+    "max_timesteps": 100000,
+    "end_criteria": 0.000001
+  },
+  "excitation": {
+    "center_hz": 2450000000,
+    "bandwidth_hz": 750000000
+  },
+  "materials": [
+    {
+      "name": "pec",
+      "type": "pec"
+    },
+    {
+      "name": "series-loading",
+      "type": "lumped_rlc",
+      "direction": "z",
+      "topology": "series",
+      "inductance_h": 1e-8,
+      "caps": true
+    },
+    {
+      "name": "parallel-loading",
+      "type": "lumped_rlc",
+      "direction": "z",
+      "topology": "parallel",
+      "resistance_ohm": 75,
+      "capacitance_f": 1e-12,
+      "caps": false
+    }
+  ],
+  "geometry": [
+    {
+      "name": "arm-top",
+      "shape": "box",
+      "material": "pec",
+      "start": [
+        -1,
+        -1,
+        1
+      ],
+      "stop": [
+        1,
+        1,
+        8
+      ]
+    },
+    {
+      "name": "arm-bottom",
+      "shape": "box",
+      "material": "pec",
+      "start": [
+        -1,
+        -1,
+        -28
+      ],
+      "stop": [
+        1,
+        1,
+        -1
+      ]
+    },
+    {
+      "name": "arm-top-mid",
+      "shape": "box",
+      "material": "pec",
+      "start": [
+        -1,
+        -1,
+        10
+      ],
+      "stop": [
+        1,
+        1,
+        17
+      ]
+    },
+    {
+      "name": "arm-top-end",
+      "shape": "box",
+      "material": "pec",
+      "start": [
+        -1,
+        -1,
+        19
+      ],
+      "stop": [
+        1,
+        1,
+        28
+      ]
+    },
+    {
+      "name": "series-loading",
+      "shape": "box",
+      "material": "series-loading",
+      "start": [
+        -1,
+        -1,
+        8
+      ],
+      "stop": [
+        1,
+        1,
+        10
+      ]
+    },
+    {
+      "name": "parallel-loading",
+      "shape": "box",
+      "material": "parallel-loading",
+      "start": [
+        -1,
+        -1,
+        17
+      ],
+      "stop": [
+        1,
+        1,
+        19
+      ]
+    }
+  ],
+  "ports": [
+    {
+      "id": 1,
+      "name": "feed",
+      "type": "lumped",
+      "start": [
+        0,
+        0,
+        -1
+      ],
+      "stop": [
+        0,
+        0,
+        1
+      ],
+      "direction": "z",
+      "impedance_ohm": 73,
+      "excite": true
+    }
+  ],
+  "outputs": {
+    "s11": [
+      {
+        "start": 1900000000,
+        "step": 25000000,
+        "end": 3000000000
+      }
+    ],
+    "radiation_frequencies_hz": [
+      2450000000
+    ],
+    "include_impedance": true,
+    "radiation_grid": {
+      "theta_step_deg": 10,
+      "phi_step_deg": 15
+    },
+    "include_realized_gain": true
+  }
+}

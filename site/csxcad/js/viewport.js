@@ -9,7 +9,7 @@ import { planeSegments } from "./sim/radiation.js";
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 // Base material colors for the CAD cel-shaded view.
-const MATERIAL_COLORS = { pec: 0xd8a368, conductive: 0xc9825f, conducting_sheet: 0xe0a070, dielectric: 0x3fa882 };
+const MATERIAL_COLORS = { pec: 0xd8a368, conductive: 0xc9825f, conducting_sheet: 0xe0a070, dielectric: 0x3fa882, lumped_rlc: 0x896acb };
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 function hashHue(name) {

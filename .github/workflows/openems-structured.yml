@@ -63,7 +63,7 @@ jobs:
           if-no-files-found: error
       - name: Verify native and browser model parity (no FDTD)
         run: |
-          python3 site/csxcad/tools/sim_parity.py --emit-js parity-js tests/fixtures/dipole_2450.json tests/fixtures/xyz_object_mesh.json examples/*.json
+          python3 site/csxcad/tools/sim_parity.py --emit-js parity-js tests/fixtures/dipole_2450.json tests/fixtures/xyz_object_mesh.json tests/fixtures/lumped_rlc.json examples/*.json
           docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
             --env PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/work" --workdir /work \
             radiators-openems:ci python site/csxcad/tools/sim_parity.py --js-dir parity-js
