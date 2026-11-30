@@ -397,11 +397,13 @@ export const UNIT_GROUPS = {
   frequency: { Hz:1, kHz:1e3, MHz:1e6, GHz:1e9 },
   angle: { "°":1, rad:180/Math.PI },
   resistance: { "Ω":1, "kΩ":1e3, "MΩ":1e6, "mΩ":1e-3 },
+  inductance: { H:1, mH:1e-3, "µH":1e-6, nH:1e-9, pH:1e-12 },
+  capacitance: { F:1, mF:1e-3, "µF":1e-6, nF:1e-9, pF:1e-12, fF:1e-15 },
   conductivity: { "S/m":1, "mS/m":1e-3, "kS/m":1e3, "MS/m":1e6 },
   memory: { GiB:1, MiB:1/1024, KiB:1/(1024**2) }
 };
-export const DEFAULT_WORKSPACE_UNITS = {length:"mm",frequency:"GHz",angle:"°",resistance:"Ω",conductivity:"S/m",memory:"GiB"};
-const ALIASES = {um:"µm","μm":"µm",inch:"in",inches:"in",deg:"°",degree:"°",degrees:"°",ohm:"Ω",Ohm:"Ω",ohms:"Ω",kohm:"kΩ",kOhm:"kΩ",Mohm:"MΩ",mohm:"mΩ"};
+export const DEFAULT_WORKSPACE_UNITS = {length:"mm",frequency:"GHz",angle:"°",resistance:"Ω",inductance:"nH",capacitance:"pF",conductivity:"S/m",memory:"GiB"};
+const ALIASES = {uH:"µH","μH":"µH",uF:"µF","μF":"µF",um:"µm","μm":"µm",inch:"in",inches:"in",deg:"°",degree:"°",degrees:"°",ohm:"Ω",Ohm:"Ω",ohms:"Ω",kohm:"kΩ",kOhm:"kΩ",Mohm:"MΩ",mohm:"mΩ"};
 export function normalizeWorkspaceUnits(settings) {
   return Object.fromEntries(Object.entries(DEFAULT_WORKSPACE_UNITS).map(([group,def])=>[
     group,Object.hasOwn(UNIT_GROUPS[group],settings?.[group])?settings[group]:def

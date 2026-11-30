@@ -651,6 +651,20 @@ assert.equal(starter.solver.end_criteria, 1e-4);
 assert.equal(starter.solver.max_timesteps, 50000);
 assert.equal(starter.geometry.length, 2);
 assert.ok(buildModel(starter).patterns.includes(2450000000));
+{
+  const material = {name:"tuning",type:"lumped_rlc",direction:"z",topology:"series",inductance_h:10e-9,capacitance_f:1e-12,caps:false};
+  const element = {name:"tuning",shape:"box",material:"tuning",start:[9,-1,8],stop:[11,1,10]};
+  const cfg = {...starter,materials:[...starter.materials,material],geometry:[...starter.geometry,element]};
+  const model = buildModel(cfg);
+  assert.match(model.xml, /<LumpedElement[^>]*Name="tuning" Direction="2" Caps="0" LEtype="1" L="1e-8" C="1e-12"/);
+  assert.equal(model.lossless,true);
+  assert.equal(buildModel({...cfg,materials:[...starter.materials,{...material,resistance_ohm:2,topology:"parallel"}]}).lossless,false);
+  assert.ok(checkCase({...cfg,materials:[...starter.materials,{...material,inductance_h:-1}]}).some(x=>x.level==="error"));
+  assert.throws(()=>buildModel({...cfg,geometry:[...starter.geometry,{...element,stop:[11,1,8]}]}),/span its selected direction/);
+  assert.throws(()=>buildModel({...cfg,geometry:[...starter.geometry,{...element,transform:{rotate_deg:[0,90,0]}}]}),/cannot be rotated/);
+  assert.equal(parseUnitField("10 nH","H","nH"),10e-9);
+  assert.equal(parseUnitField("1 pF","F","pF"),1e-12);
+}
 for (const [shape, def] of Object.entries(SHAPES)) assert.ok(tessellate({ shape, ...def.template }).indices.length > 0, shape);
 
 // Feed connectivity checks: actual conductor, not just an enclosing AABB.

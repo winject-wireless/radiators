@@ -176,7 +176,7 @@ def lossless_materials(config):
     """True when no material in the model can dissipate power."""
     for material in config.get("materials", []):
         kind = material.get("type")
-        if kind == "pec":
+        if kind == "pec" or (kind == "lumped_rlc" and "resistance_ohm" not in material):
             continue
         if kind == "dielectric" and float(material.get("kappa_s_per_m", 0)) == 0:
             continue
