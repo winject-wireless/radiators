@@ -258,10 +258,10 @@ class RemoteTests(unittest.TestCase):
                 def remove(_):
                     stopped[0]=True
                 process.poll.side_effect=poll
-                with patch("remote_runner.subprocess.Popen",return_value=process), \\
-                     patch("remote_runner.time.monotonic",side_effect=lambda:clock[0]), \\
-                     patch("remote_runner.time.sleep",side_effect=sleep), \\
-                     patch.object(self.runner,"remove_container",side_effect=remove) as cleanup:
+                with (patch("remote_runner.subprocess.Popen",return_value=process),
+                      patch("remote_runner.time.monotonic",side_effect=lambda:clock[0]),
+                      patch("remote_runner.time.sleep",side_effect=sleep),
+                      patch.object(self.runner,"remove_container",side_effect=remove) as cleanup):
                     self.runner.execute(j,2)
                 self.assertEqual(j["state"],expected)
                 if expected=="done":
