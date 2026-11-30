@@ -273,6 +273,18 @@ try {
     {size:[2,4,2],direction:[0,-1,0],outline:true,axis:true}
   ]);
   console.log("Lumped port line, plane and volume bounds and axial arrows: PASS");
+  const coax=await page.evaluate(async()=>{
+    const {buildCoaxPortOverlay}=await import("./js/viewport.js");
+    const {Box3,Vector3}=await import("three");
+    const p={type:"coaxial",start:[3,4,-10],stop:[3,4,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,feed_shift_mm:1,measurement_shift_mm:6,excite:true};
+    const g=buildCoaxPortOverlay(p,0xff4d5e);g.updateMatrixWorld(true);
+    const sizes=["coax-center","coax-shield","coax-dielectric"].map(n=>new Box3().setFromObject(g.getObjectByName(n)).getSize(new Vector3()).toArray().map(v=>Math.round(v*1000)/1000));
+    const planes=["coax-excitation","coax-measurement"].map(n=>g.getObjectByName(n).position.z);
+    g.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    return {sizes,planes};
+  });
+  assert.deepEqual(coax,{sizes:[[1,1,10],[4,4,10],[3.34,3.34,10]],planes:[-9,-4]});
+  console.log("Coax conductor, dielectric, shield and plane positions: PASS");
   // The picker must work without IndexedDB, including asynchronous helix scripts.
   const exampleContext=await browser.newContext({serviceWorkers:"block"});
   try {

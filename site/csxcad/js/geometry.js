@@ -22,6 +22,34 @@ export function positive(v, label) {
   return x;
 }
 
+// Resolved native coax geometry. Both endpoints describe the cable axis.
+export function coaxPortSpec(p) {
+  const a=vec3(p.start,"coax.start"), b=vec3(p.stop,"coax.stop");
+  const axis=["x","y","z"].indexOf(p.propagation_direction);
+  if(axis<0)throw Error("Coax propagation direction must be x/y/z");
+  const length=Math.abs(b[axis]-a[axis]), sign=Math.sign(b[axis]-a[axis]);
+  if(!length||a.some((v,i)=>i!==axis&&v!==b[i]))throw Error("Coax endpoints must lie on its propagation axis and have nonzero length");
+  const ri=positive(p.inner_radius,"coax.inner_radius"), ro=positive(p.outer_inner_radius,"coax.outer_inner_radius"), rs=positive(p.outer_radius,"coax.outer_radius");
+  if(!(ri<ro&&ro<rs))throw Error("Coax radii must satisfy 0 < inner < outer_inner < outer");
+  const feed=p.feed_shift_mm??0, measurement=p.measurement_shift_mm??length/2;
+  if(!Number.isFinite(feed)||feed<0||feed>=length)throw Error("Coax feed shift must be in [0, length)");
+  if(!Number.isFinite(measurement)||measurement<=0||measurement>=length)throw Error("Coax measurement shift must be strictly inside the line");
+  if((p.excite??p.enabled??false)&&measurement<=feed)throw Error("Coax measurement plane must follow the excitation plane");
+  const step=p.radial_mesh_mm??Math.min(ri,ro-ri,rs-ro)/3;
+  positive(step,"coax.radial_mesh_mm");
+  const lo=a.map((v,i)=>Math.min(v,b[i])-(i===axis?0:rs)),hi=a.map((v,i)=>Math.max(v,b[i])+(i===axis?0:rs));
+  const at=d=>a[axis]+sign*d;
+  return {a,b,axis,length,ri,ro,rs,feed,measurement,step,lo,hi,feedPosition:at(feed),measurementPosition:at(measurement)};
+}
+export function portBounds(p) {
+  if(p.type==="coaxial"){const {lo,hi}=coaxPortSpec(p);return [lo,hi];}
+  return [p.start.map((v,i)=>Math.min(v,p.stop[i])),p.start.map((v,i)=>Math.max(v,p.stop[i]))];
+}
+export function coaxCharacteristicOhm(p,epsilon=1,mue=1){
+  const {ri,ro}=coaxPortSpec(p);
+  return 376.730313668/(2*Math.PI)*Math.sqrt(positive(mue,"coax.mu")/positive(epsilon,"coax.epsilon"))*Math.log(ro/ri);
+}
+
 export function rotationMatrix(deg) {
   const [r, p, y] = vec3(deg, "rotation").map(d => d * Math.PI / 180);
   const cx = Math.cos(r), sx = Math.sin(r), cy = Math.cos(p), sy = Math.sin(p), cz = Math.cos(y), sz = Math.sin(y);

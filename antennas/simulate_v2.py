@@ -135,6 +135,31 @@ def add_material(csx, m):
     raise ValueError(f"Unsupported material type {kind!r}")
 
 
+def coax_port_spec(s):
+    a,b=vec3(s["start"],"coax.start"),vec3(s["stop"],"coax.stop")
+    direction=s.get("propagation_direction")
+    require(direction in ("x","y","z"),"Coax propagation direction must be x/y/z")
+    axis="xyz".index(direction)
+    length=abs(float(b[axis]-a[axis]))
+    sign=float(np.sign(b[axis]-a[axis]))
+    require(length>0 and all(a[i]==b[i] for i in range(3) if i!=axis),
+            "Coax endpoints must lie on its propagation axis and have nonzero length")
+    ri,ro,rs=(positive(s[k],"coax."+k) for k in ("inner_radius","outer_inner_radius","outer_radius"))
+    require(ri<ro<rs,"Coax radii must satisfy 0 < inner < outer_inner < outer")
+    feed=float(s.get("feed_shift_mm",0))
+    measurement=float(s.get("measurement_shift_mm",length/2))
+    require(0<=feed<length,"Coax feed shift must be in [0, length)")
+    require(0<measurement<length,"Coax measurement shift must be strictly inside the line")
+    require(not s.get("excite",s.get("enabled",False)) or measurement>feed,
+            "Coax measurement plane must follow the excitation plane")
+    step=positive(s.get("radial_mesh_mm",min(ri,ro-ri,rs-ro)/3),"coax.radial_mesh_mm")
+    extent=np.full(3,rs)
+    extent[axis]=0
+    return dict(a=a,b=b,axis=axis,length=length,ri=ri,ro=ro,rs=rs,feed=feed,measurement=measurement,
+                step=step,lo=np.minimum(a,b)-extent,hi=np.maximum(a,b)+extent,
+                feed_position=float(a[axis])+sign*feed,measurement_position=float(a[axis])+sign*measurement)
+
+
 def add_port(fdtd, props, material_defs, s):
     pid=int(s.get("id",s.get("port_number",1)))
     require(pid>=1,"Port ID must be >= 1")
@@ -162,14 +187,10 @@ def add_port(fdtd, props, material_defs, s):
         dielectric=s.get("dielectric_material")
         if dielectric:
             require(material_defs[dielectric]["type"]=="dielectric","Coax dielectric must be a dielectric material")
-        ri=positive(s["inner_radius"],"coax.inner_radius")
-        ro=positive(s["outer_inner_radius"],"coax.outer_inner_radius")
-        ros=positive(s["outer_radius"],"coax.outer_radius")
-        require(ri<ro<ros,"Coax radii must satisfy inner < outer_inner < outer")
-        direction=s["propagation_direction"]
-        require(direction in "xyz","Coax propagation direction must be x/y/z")
-        return fdtd.AddCoaxialPort(pid,props[name],props.get(dielectric),a,b,direction,
-                                   ri,ro,ros,drive,priority=priority)
+        c=coax_port_spec(s)
+        return fdtd.AddCoaxialPort(pid,props[name],props.get(dielectric),a,b,s["propagation_direction"],
+                                   c["ri"],c["ro"],c["rs"],drive,priority=priority,
+                                   FeedShift=c["feed"],MeasPlaneShift=c["measurement"])
     raise ValueError(f"Unsupported port type {kind!r}")
 
 
@@ -232,6 +253,23 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
     for port in port_definitions:
         add_point_planes(port["start"])
         add_point_planes(port["stop"])
+
+    for port in port_definitions:
+        if port["type"]!="coaxial":
+            continue
+        c=coax_port_spec(port)
+        for i,axis in enumerate("xyz"):
+            if i==c["axis"]:
+                for x in (c["feed_position"],c["measurement_position"]):
+                    if domain_start[i]<x<domain_stop[i]:
+                        mesh.AddLine(axis,x)
+                object_regions[i].append((c["lo"][i],c["hi"][i],min(resolution,c["length"]/8)))
+            else:
+                for r in (c["ri"],c["ro"],c["rs"]):
+                    for x in (c["a"][i]-r,c["a"][i]+r):
+                        if domain_start[i]<x<domain_stop[i]:
+                            mesh.AddLine(axis,float(x))
+                object_regions[i].append((c["lo"][i],c["hi"][i],c["step"]))
 
     regions=[]
     def add_region(lo,hi,step):
@@ -383,15 +421,30 @@ def output_data(config, resultdir):
     for s in configured_ports:
         a=vec3(s["start"],"port.start")
         b=vec3(s["stop"],"port.stop")
-        ext=float(s.get("outer_radius",0)) if s["type"]=="coaxial" else 0.
-        lo=np.minimum(a,b)-ext
-        hi=np.maximum(a,b)+ext
+        if s["type"]=="coaxial":
+            c=coax_port_spec(s)
+            lo,hi=c["lo"],c["hi"]
+        else:
+            lo,hi=np.minimum(a,b),np.maximum(a,b)
         require(np.all(lo>=dstart) and np.all(hi<=dstop),"Port must fit within domain")
         port_bounds.append((lo,hi))
 
     diagnostic_objects=prepare_probes(config,dstart,dstop)
     counts,cells=setup_mesh(mesh,config,geometry_bounds,port_bounds,previews,configured_ports,dstart,dstop)
     mesh_lines_mm=[list(map(float,mesh.GetLines(axis))) for axis in "xyz"]
+    for s in configured_ports:
+        if s["type"]!="coaxial":
+            continue
+        c=coax_port_spec(s)
+        lines=np.array(mesh_lines_mm[c["axis"]])
+        idx=int(np.argmin(np.abs(lines-c["measurement_position"])))
+        require(0<idx<len(lines)-1 and lines[idx-1]>=c["lo"][c["axis"]]-1e-9
+                and lines[idx+1]<=c["hi"][c["axis"]]+1e-9,
+                "Coax measurement needs three axial mesh lines inside the cable; refine the mesh or move the plane")
+        feed_idx=int(np.argmin(np.abs(lines-c["feed_position"])))
+        if s.get("excite",s.get("enabled",False)):
+            require((idx-feed_idx)*(1 if c["b"][c["axis"]]>c["a"][c["axis"]] else -1)>0,
+                    "Coax feed and measurement planes coincide on the mesh; refine axial cells")
     for g,(lo,hi) in zip(geometry,geometry_bounds):
         m=material_defs[g["material"]]
         if m["type"]!="lumped_rlc":

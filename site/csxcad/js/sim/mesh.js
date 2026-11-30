@@ -3,6 +3,8 @@
 // antennas/simulate_v2.py setup_mesh / v2_geometry.add_local_mesh, including the numpy
 // semantics they rely on, so the editor produces the same grid as the Python simulator.
 
+import { coaxPortSpec } from "../geometry.js";
+
 // ---- numpy helpers -------------------------------------------------------
 const uniqueSorted = a => {
   const s = [...a].sort((x, y) => x - y);
@@ -330,6 +332,18 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
   }
   for (const p of ports) { addPointPlanes(p.start); addPointPlanes(p.stop); }
   const regions=[];
+  for(const p of ports.filter(p=>p.type==="coaxial")){
+    const c=coaxPortSpec(p);
+    for(let i=0;i<3;i++){
+      if(i===c.axis){
+        for(const x of [c.feedPosition,c.measurementPosition])if(ds[i]<x&&x<de[i])grid.add(i,x);
+        objectRegions[i].push([c.lo[i],c.hi[i],Math.min(resolution,c.length/8)]);
+      }else{
+        for(const r of [c.ri,c.ro,c.rs])for(const x of [c.a[i]-r,c.a[i]+r])if(ds[i]<x&&x<de[i])grid.add(i,x);
+        objectRegions[i].push([c.lo[i],c.hi[i],c.step]);
+      }
+    }
+  }
   const addRegion=(lo,hi,step)=>{
     step=positive(step,"mesh refinement resolution_mm");
     if(step<resolution)regions.push([lo,hi,step]);

@@ -13,7 +13,7 @@ import { upgradeTextarea } from "./code-editor.js";
 import { renderRunPanel, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewAvailable } from "./sim/panel.js";
 import { ARG_TYPES, SCRIPT_TEMPLATE, SCRIPT_NAME, SCRIPT_LIMITS, BUILTIN_SCRIPTS, isBuiltinScript, scriptSource,
   normalizeSpec, prepareArgs, normalizeObjects, isScriptInstance } from "./scriptcore.js";
-import { solverBounds, displayBounds, transformer, rotationMatrix } from "./geometry.js";
+import { solverBounds, displayBounds, transformer, rotationMatrix, coaxCharacteristicOhm } from "./geometry.js";
 import { storage, saveFile, registerServiceWorker, onUpdateReady, isNative, installAppViewport } from "./platform.js";
 import { sampleDirection, defaultProbe } from "./sim/radiation.js";
 import { buildModel } from "./sim/model.js";
@@ -1738,6 +1738,14 @@ function inspectPort(box, title, i) {
     for (const f of def.fields.filter(f => isMainField(f, p))) add(box, row(f.label, fieldFor(f, [...base, f.key])));
     if (p.type === "lumped" || p.type === "lumped_port") {
       add(box, h("p", { class: "hint", text: "Start and Stop are opposite corners of the feed region. Equal transverse coordinates define a line; change one transverse coordinate for a plane, or both for a volume. Direction sets the excitation axis." }));
+    }
+    if(p.type==="coaxial"){
+      const rp=state.derived?.case?.config?.ports?.[i]??p;
+      const dielectric=state.derived?.case?.config?.materials?.find(m=>m.name===rp.dielectric_material);
+      try{const z=coaxCharacteristicOhm(rp,dielectric?.epsilon??1,dielectric?.mue??1);
+        add(box,h("p",{class:"hint",text:"Ideal TEM Z₀ ≈ "+z.toFixed(2)+" Ω (not the simulated reference impedance)."}));}catch{}
+      add(box,h("p",{class:"hint",text:"Native solver only. Start/Stop are the cable centerline. Red ring: excitation; violet ring: requested measurement plane. Shifts are distances from Start; default measurement is at midpoint. Feature mesh automatically refines the conductor and dielectric radii; override Radial mesh step under More."}));
+      add(box,h("p",{class:"hint",text:"The default native feed end is open, not a matched termination. Connect the shield and center conductor correctly; verify reflections and convergence."}));
     }
     if (p.type !== "lumped" && p.type !== "lumped_port" && !state.doc.materials.some(m => m.type === "pec")) {
       add(box, h("div", { class: "note warn", text: "This port type needs a PEC material." }));

@@ -2,7 +2,7 @@
 // antennas/simulate_v2.py enforces before it starts openEMS. Passing these
 // does not mean the model is electrically sound (feed, mesh convergence).
 
-import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate } from "./geometry.js";
+import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate, coaxPortSpec, portBounds } from "./geometry.js";
 import { installGeometry, lumpedAttributes, validateLumpedGeometry } from "./sim/model.js";
 import { setupMesh, objectMeshSeeds, objectMeshRegions, rodSections } from "./sim/mesh.js";
 
@@ -363,10 +363,7 @@ export function checkCase(cfg) {
     try{
       if(!mesh||!ds||!de)return null;
       const g=(geometry||[]).filter(x=>x.enabled!==false).map(installGeometry);
-      const bounds=ports.map(p=>{
-        const ext=p.type==="coaxial"?Number(p.outer_radius??0):0;
-        return [p.start.map((v,i)=>Math.min(v,p.stop[i])-ext),p.start.map((v,i)=>Math.max(v,p.stop[i])+ext)];
-      });
+      const bounds=ports.map(portBounds);
       feedGrid=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,g.map(x=>x.preview),ports,ds,de).grid;
     }catch{/* malformed inputs are covered by existing checks */}
     return feedGrid;
@@ -527,7 +524,9 @@ export function checkCase(cfg) {
         if (!(p.inner_radius > 0 && p.inner_radius < p.outer_inner_radius && p.outer_inner_radius < p.outer_radius)) {
           err(label, "Coax radii must satisfy 0 < inner < outer_inner < outer", ref);
         }
-        if (!["x", "y", "z"].includes(p.propagation_direction)) err(label, "Coax propagation direction must be x/y/z", ref);
+        const c=tryv(()=>coaxPortSpec(p),label,ref);
+        if(c&&ds&&de&&c.lo.some((v,k)=>v<ds[k]||c.hi[k]>de[k]))err(label,"Coax shield must fit within domain",ref);
+        if(c&&mesh?.grid_mode==="uniform"&&(mesh.uniform_step_mm??mesh.resolution_mm??mesh.max_cell_mm??5)>c.step)warn(label,"Uniform grid is coarser than coax radial target; refine or use Feature grid.",ref);
       }
     } else err(label, "Unsupported port type " + JSON.stringify(p.type), ref);
   });
