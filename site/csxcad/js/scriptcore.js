@@ -16,6 +16,8 @@ export const ARG_TYPES = {
   number: { label: "Number", control: "num" },
   int: { label: "Integer", control: "int" },
   angle: { label: "Angle", control: "num", unit: "°" },
+  turns: { label: "Turns", control: "num", unit: "T", unitChoices: ["T", "°"] },
+  phase: { label: "Phase", control: "num", unit: "°", unitChoices: ["°", "T"] },
   material: { label: "Material", control: "material" },
   choice: { label: "Choice", control: "select" },
   bool: { label: "Yes / no", control: "bool" },
@@ -38,9 +40,9 @@ const args = {
                        handle: { from: "origin", dir: "axis", perp: true, scale: 2 } },
   height:            { type: "length", default: 24, label: "Height", step: 0.1,
                        handle: { from: "origin", dir: "axis" }, hint: "Pitch = height / turns." },
-  turns:             { type: "number", default: 4, min: 0.01, label: "Turns", step: 0.25 },
+  turns:             { type: "turns", default: 4, label: "Turns", step: 0.025 },
   wire_diameter:     { type: "length", default: 1.2, label: "Wire diameter", step: 0.1 },
-  phase:             { type: "angle",  default: 0, label: "Start phase (°)", more: true, step: 15 },
+  phase:             { type: "phase",  default: 0, label: "Start phase", step: 15 },
   segments_per_turn: { type: "int",    default: 24, min: 8, max: 80, label: "Segments / turn", more: true,
                        hint: "Straight wire segments per turn (8–80, at most 8000 in total)." },
   material:          { type: "material" },
@@ -50,6 +52,7 @@ function generate(a) {
   const n = Math.hypot(...a.axis);
   if (!(n > 0)) throw new Error("axis must be nonzero");
   if (!(a.diameter > 0 && a.height > 0 && a.wire_diameter > 0)) throw new Error("diameter, height and wire diameter must be positive");
+  if (!(a.turns > 0)) throw new Error("turns must be positive");
   if (a.turns * a.segments_per_turn > 8000) throw new Error("at most 8000 segments");
   const w = a.axis.map(x => x / n);
   const trial = Math.abs(w[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
@@ -222,7 +225,7 @@ export function scriptSource(defs, name) {
 }
 
 export const SCRIPT_TEMPLATE = `// Arguments: each one becomes an input in the object editor.
-// Types: point, vector, length, number, int, angle, material, choice, bool.
+// Types: point, vector, length, number, int, angle, turns, phase, material, choice, bool.
 // Optional keys: label, hint (help text), more (show under "More"), step (snapping),
 // min, max, options (choice), handle (drag diamond for length/number).
 const args = {
@@ -288,7 +291,7 @@ export function normalizeSpec(spec) {
       n.more = d.more;
     }
     if (d.step !== undefined) {
-      if (!["point", "vector", "length", "number", "int", "angle"].includes(type) || !isNum(d.step) || d.step <= 0) {
+      if (!["point", "vector", "length", "number", "int", "angle", "turns", "phase"].includes(type) || !isNum(d.step) || d.step <= 0) {
         throw Error(`args.${key}.step must be a positive number (numeric and point arguments only)`);
       }
       n.step = d.step;
@@ -328,8 +331,9 @@ function checkValue(def, v, where) {
     case "point": case "vector":
       if (!vec3(v)) throw Error(`${where} must be [x, y, z]`);
       return [...v];
-    case "length": case "number": case "angle": case "int":
+    case "length": case "number": case "angle": case "turns": case "phase": case "int":
       if (!isNum(v)) throw Error(`${where} must be a number`);
+      if (def.type === "turns" && !(v > 0)) throw Error(`${where} must be positive`);
       if (def.type === "int" && !Number.isInteger(v)) throw Error(`${where} must be an integer`);
       if (def.type === "length" && v < 0) throw Error(`${where} must not be negative`);
       if (def.min !== undefined && v < def.min) throw Error(`${where} must be ≥ ${def.min}`);

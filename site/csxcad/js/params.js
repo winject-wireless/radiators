@@ -395,7 +395,7 @@ export function parseEndCriteria(text) {
 export const UNIT_GROUPS = {
   length: { mm:1, cm:10, m:1000, "µm":0.001, nm:1e-6, in:25.4, mil:0.0254, ft:304.8 },
   frequency: { Hz:1, kHz:1e3, MHz:1e6, GHz:1e9 },
-  angle: { "°":1, rad:180/Math.PI },
+  angle: { "°":1, rad:180/Math.PI, T:360 },
   resistance: { "Ω":1, "kΩ":1e3, "MΩ":1e6, "mΩ":1e-3 },
   inductance: { H:1, mH:1e-3, "µH":1e-6, nH:1e-9, pH:1e-12 },
   capacitance: { F:1, mF:1e-3, "µF":1e-6, nF:1e-9, pF:1e-12, fF:1e-15 },
