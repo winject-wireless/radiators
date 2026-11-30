@@ -1527,6 +1527,15 @@ function knownKeysNote(obj, known) {
   return extra.length ? h("p", { class: "hint", text: "Also preserved (edit in JSON): " + extra.join(", ") }) : null;
 }
 
+function lumpedFields(index) {
+  const base = ["materials", index];
+  return [
+    ...MATERIALS.lumped_rlc.fields.map(f => row(f.label, fieldFor(f, [...base, f.key]))),
+    row("Terminal caps", checkField([...base, "caps"], "PEC end plates", true)),
+    h("p", { class: "hint", text: "Blank R/L/C fields are omitted. The box must span the selected axis; use translation, not rotation. Values belong to the assigned material and are shared by objects using it." }),
+  ];
+}
+
 function inspectGeometry(box, title, i) {
   const g = state.doc.geometry[i];
   const def = SHAPES[g.shape];
@@ -1553,6 +1562,8 @@ function inspectGeometry(box, title, i) {
       h("div", { class: "prim-row" }, h("span", { class: "prim-chip", text: primitiveLabel(g, state.derived.geometry[i]) }),
         def?.hint ? h("span", { class: "unit", text: def.hint }) : null)));
   if (!def) { add(box, h("div", { class: "note warn", text: "This shape is not part of schema v2; edit it in JSON." })); return; }
+  const lumpedIndex = state.doc.materials.findIndex(m => m.name === g.material && m.type === "lumped_rlc");
+  if (lumpedIndex >= 0) add(box, ...lumpedFields(lumpedIndex));
   if (g.shape === "helix") {
     add(box, h("div", { class: "note" }, "Helix is not a CSXCAD primitive; it is now the built-in helix script (one Wire). ",
       h("button", { type: "button", class: "small", onclick: () => convertHelix(i) }, "Convert to built-in script")));
@@ -1813,9 +1824,10 @@ function inspectMaterial(box, title, i) {
     row("Type", selectField([...base, "type"], Object.entries(MATERIALS).map(([k, v]) => [k, v.label]), { aria: "Material type", onCommit: v => edit(doc => {
       const next = { name: m.name, type: v };
       for (const f of MATERIALS[v].fields) if (!f.optional) next[f.key] = m[f.key] ?? f.default;
+      if (v === "lumped_rlc" && !["resistance_ohm", "inductance_h", "capacitance_f"].some(k => next[k] != null)) next.resistance_ohm = 50;
       doc.materials[i] = next;
     }) })),
-    ...(def?.fields || []).map(f => row(f.label, numField([...base, f.key], { optional: f.optional, def: f.default, unit:f.unit, aria: f.label })))),
+    ...(m.type === "lumped_rlc" ? lumpedFields(i) : (def?.fields || []).map(f => row(f.label, fieldFor(f, [...base, f.key]))))),
   h("p", { class: "hint", text: `Used by ${uses} item${uses === 1 ? "" : "s"}.` + (m.type === "conducting_sheet" ? " Conducting sheets apply only to zero-thickness boxes; thickness is in metres." : "") }));
 }
 
@@ -2154,6 +2166,12 @@ function addItem(kind, type) {
         material: (metal || doc.materials[0]).name, ...clone(SHAPES[type].template) };
       doc.geometry.push(item);
       state.sel = { kind, index: doc.geometry.length - 1 };
+    } else if (kind === "lumped") {
+      const values = { resistor: { resistance_ohm: 50 }, inductor: { inductance_h: 10e-9 }, capacitor: { capacitance_f: 1e-12 }, rlc: { resistance_ohm: 1, inductance_h: 10e-9, capacitance_f: 1e-12 } };
+      const name = uniqueName(doc.materials.map(m => m.name), type);
+      doc.materials.push({ name, type: "lumped_rlc", direction: "z", topology: "series", caps: true, ...values[type] });
+      doc.geometry.push({ name: uniqueName(doc.geometry.map(g => g.name), type), shape: "box", material: name, start: [-1,-1,-1], stop: [1,1,1] });
+      state.sel = { kind: "geometry", index: doc.geometry.length - 1 };
     } else if (kind === "port") {
       const id = Math.max(0, ...doc.ports.map(p => +p.id || 0)) + 1;
       const item = { id, name: id === 1 ? "feed" : `port-${id}`, type, ...clone(PORTS[type].template), excite: !doc.ports.some(p => p.excite) };
@@ -2175,6 +2193,7 @@ function addItem(kind, type) {
     } else if (kind === "material") {
       const m = { name: uniqueName(doc.materials.map(x => x.name), type === "dielectric" ? "substrate" : type.replace("_", "-")), type };
       for (const f of MATERIALS[type].fields) if (!f.optional) m[f.key] = f.default;
+      if (type === "lumped_rlc") m.resistance_ohm = 50;
       doc.materials.push(m);
       state.sel = { kind, index: doc.materials.length - 1 };
     }
@@ -2690,6 +2709,9 @@ function openAddMenu(anchor, only) {
     menu.append(heading("Geometry"));
     // Helix and hemisphere are not CSXCAD primitives: they are offered as built-in scripts below.
     for (const [k, v] of Object.entries(SHAPES)) if (!LEGACY_SHAPES.has(k)) menu.append(h("button", { role: "menuitem", onclick: () => addItem("geometry", k) }, v.label));
+    menu.append(heading("Lumped components"));
+    for (const [k, label] of Object.entries({resistor:"Resistor (R)",inductor:"Inductor (L)",capacitor:"Capacitor (C)",rlc:"RLC network"}))
+      menu.append(h("button", { role: "menuitem", onclick: () => addItem("lumped", k) }, label));
   }
   const scriptNames = [...Object.keys(BUILTIN_SCRIPTS), ...Object.keys(state.doc.scripts || {})];
   if (!only || only === "geometry") {
@@ -2888,7 +2910,7 @@ function openFromText(text, label) {
 
 function showWorkspaceUnits() {
   const current=normalizeWorkspaceUnits(state.doc.workspace_units),fields={};
-  const labels={length:"Length",frequency:"Frequency",angle:"Angle",resistance:"Resistance",conductivity:"Conductivity",memory:"Memory"};
+  const labels={length:"Length",frequency:"Frequency",angle:"Angle",resistance:"Resistance",inductance:"Inductance",capacitance:"Capacitance",conductivity:"Conductivity",memory:"Memory"};
   const content=h("div",{class:"workspace-unit-settings"},
     h("p",{class:"hint",text:"Defaults for bare values and expressions in dimensional fields. Explicit units override them. Saved with this antenna; existing physical values do not change."}),
     ...Object.entries(UNIT_GROUPS).map(([group,units])=>{
@@ -3114,7 +3136,7 @@ async function boot() {
   document.addEventListener("click", e => { if (!e.target.closest(".menu, .menu-wrap, .add-wrap")) closeMenus(); });
   const projectionToggle = $("projectionToggle");
   function syncProjection() {
-    const ortho = viewport.camera.isOrthographicCamera;
+    const ortho = !!viewport.camera.isOrthographicCamera;
     projectionToggle.setAttribute("aria-pressed", String(ortho));
     projectionToggle.querySelector(".control-label").textContent = ortho ? "Iso" : "Persp";
     projectionToggle.title = ortho ? "Switch to perspective projection" : "Switch to isometric (orthographic) projection";

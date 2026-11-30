@@ -115,10 +115,31 @@ export function installGeometry(g) {
   throw Error(`Unsupported schema v2 shape: ${JSON.stringify(shape)}`);
 }
 
+export function lumpedAttributes(m) {
+  require(AXES.includes(m.direction), "Lumped element requires direction=x/y/z");
+  require(["series", "parallel"].includes(m.topology ?? "series"), "Lumped element topology must be series or parallel");
+  require(m.caps === undefined || typeof m.caps === "boolean", "Lumped element caps must be boolean");
+  const values = [["R","resistance_ohm"],["L","inductance_h"],["C","capacitance_f"]].filter(([,k]) => m[k] !== undefined);
+  require(values.length > 0, "Lumped element requires at least one R, L or C value");
+  const terms = values.map(([attr,k]) => {
+    require(typeof m[k] === "number", k + " must be a positive number");
+    return `${attr}="${num(positive(m[k], k))}"`;
+  });
+  return `Direction="${AXES.indexOf(m.direction)}" Caps="${m.caps === false ? 0 : 1}" LEtype="${(m.topology ?? "series") === "series" ? 1 : 0}" ${terms.join(" ")}`;
+}
+
+export function validateLumpedGeometry(g,m) {
+  require((g.shape ?? g.type) === "box", "Lumped elements require box geometry");
+  require(!(g.transform?.rotate_deg ?? [0,0,0]).some(v => v !== 0), "Lumped element boxes cannot be rotated; change direction and coordinates instead");
+  const a = vec3(g.start,"lumped.start"), b = vec3(g.stop,"lumped.stop"), k = AXES.indexOf(m.direction);
+  require(k >= 0 && b[k] > a[k], "Lumped element box must span its selected direction");
+}
+
 function materialXml(m, id, prims) {
   const name = esc(m.name), body = `<Primitives>${prims.join("")}</Primitives>`;
   switch (m.type) {
     case "pec": return `<Metal ID="${id}" Name="${name}">${body}</Metal>`;
+    case "lumped_rlc": return `<LumpedElement ID="${id}" Name="${name}" ${lumpedAttributes(m)}>${body}</LumpedElement>`;
     case "dielectric": {
       const eps = positive(m.epsilon, "dielectric.epsilon");
       require(eps >= 1, "relative permittivity must be >= 1");
@@ -184,6 +205,10 @@ export function buildModel(config, {meshOnly=false}={}) {
     require(!("script" in g), "Script instances must be expanded before building the model");
     require(mats.has(g.material), `Undefined material ${g.material}`);
     const md = mats.get(g.material).def;
+    if (md.type === "lumped_rlc") {
+      lumpedAttributes(md);
+      validateLumpedGeometry(g,md);
+    }
     if (md.type === "conducting_sheet") {
       require((g.shape ?? g.type) === "box", "Conducting sheets require 2D box geometry");
       require(g.start.filter((v, i) => Number(v) === Number(g.stop[i])).length === 1, "Conducting sheet must have exactly one zero-thickness dimension");
@@ -212,6 +237,14 @@ export function buildModel(config, {meshOnly=false}={}) {
   });
   const { grid, counts, cells } = setupMesh(config, geometryBounds, sourceBounds, previews, ports, ds, de);
 
+  for (const [i,g] of geometry.entries()) {
+    const m = mats.get(g.material).def;
+    if (m.type !== "lumped_rlc") continue;
+    const k = AXES.indexOf(m.direction), lines = grid.lines[k];
+    const nearest = v => lines.reduce((a,b) => Math.abs(b-v) < Math.abs(a-v) ? b : a);
+    require(nearest(geometryBounds[i][0][k]) !== nearest(geometryBounds[i][1][k]),
+      `Lumped element ${g.name ?? g.material} collapses on the mesh; refine its terminals`);
+  }
   if(meshOnly)return {meshLines:grid.lines.map(a=>[...a]),counts,cells};
 
   // properties in creation order (IDs as CSXCAD assigns them)

@@ -6,7 +6,7 @@ real simulate_v2.output_data() with native CSXCAD/openEMS up to the point where 
 geometry.xml (fdtd.Run is stubbed), builds the same case with the JS builder, and compares the
 mesh lines and every property's primitives. Needs native openEMS: source /opt/openEMS/env.sh.
 """
-import argparse, json, re, subprocess, sys, tempfile, xml.etree.ElementTree as ET
+import argparse, json, math, re, subprocess, sys, tempfile, xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -82,6 +82,14 @@ def compare(a, b, rel=1e-9):
     for name in set(pa) & set(pb):
         if pa[name].tag != pb[name].tag:
             problems.append(f"{name}: {pa[name].tag} vs {pb[name].tag}")
+        if pa[name].tag == pb[name].tag == "LumpedElement":
+            # Missing R/L/C and native NaN both mean an absent branch.
+            for key, default in (("Direction", "-1"), ("Caps", "1"), ("LEtype", "0"),
+                                 ("R", "nan"), ("L", "nan"), ("C", "nan")):
+                u = float(pa[name].attrib.get(key, default))
+                v = float(pb[name].attrib.get(key, default))
+                if not ((math.isnan(u) and math.isnan(v)) or math.isclose(u, v, rel_tol=1e-6, abs_tol=0)):
+                    problems.append(f"{name}: {key} {u} vs {v}")
         sa = [prim_signature(p) for p in (pa[name].find("Primitives") if pa[name].find("Primitives") is not None else [])]
         sb = [prim_signature(p) for p in (pb[name].find("Primitives") if pb[name].find("Primitives") is not None else [])]
         if len(sa) != len(sb):

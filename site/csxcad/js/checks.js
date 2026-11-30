@@ -3,7 +3,7 @@
 // does not mean the model is electrically sound (feed, mesh convergence).
 
 import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate } from "./geometry.js";
-import { installGeometry } from "./sim/model.js";
+import { installGeometry, lumpedAttributes, validateLumpedGeometry } from "./sim/model.js";
 import { setupMesh, objectMeshSeeds, objectMeshRegions, rodSections } from "./sim/mesh.js";
 
 const fin = v => typeof v === "number" && Number.isFinite(v);
@@ -292,6 +292,8 @@ export function checkCase(cfg) {
       if (!(m.conductivity_s_per_m > 0)) err("materials", `${m.name}: sheet conductivity must be positive`);
       if (!(m.thickness_m > 0)) err("materials", `${m.name}: sheet thickness (metres) must be positive`);
       else if (m.thickness_m > 1e-3) warn("materials", `${m.name}: thickness_m is ${m.thickness_m} m — the unit is metres, not mm`);
+    } else if (m.type === "lumped_rlc") {
+      tryv(() => lumpedAttributes(m), "materials");
     } else if (m.type !== "pec") err("materials", `${m.name}: unsupported material type ${JSON.stringify(m.type)}`);
   }
 
@@ -305,6 +307,7 @@ export function checkCase(cfg) {
     const ref = { kind: "geometry", index: i };
     const m = mats.get(g.material);
     if (!m) err(label, "Undefined material " + JSON.stringify(g.material), ref);
+    if (m?.type === "lumped_rlc") tryv(() => validateLumpedGeometry(g,m),label,ref);
     if (m?.type === "conducting_sheet") {
       if ((g.shape ?? g.type) !== "box") err(label, "Conducting sheets require 2D box geometry", ref);
       else if (Array.isArray(g.start) && Array.isArray(g.stop) &&
