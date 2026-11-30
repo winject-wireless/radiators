@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec } from "./geometry.js";
+import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement } from "./geometry.js";
 import { planeSegments } from "./sim/radiation.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -645,8 +645,9 @@ export class Viewport {
       this.domainBox = new THREE.Box3(a.clone().min(b), a.clone().max(b));
     } else this.domainBox = null;
 
-    (model.mesh?.refinements||[]).forEach((r,index)=>{
-      if(r?.enabled===false||!nums(r?.start)||!nums(r?.stop))return;
+    (model.mesh?.refinements||[]).forEach((local,index)=>{
+      if(local?.enabled===false||!nums(local?.start)||!nums(local?.stop))return;
+      let r;try{r=worldRefinement(local);}catch{return;}
       const a=new THREE.Vector3(...r.start),b=new THREE.Vector3(...r.stop);
       const helper=new THREE.Box3Helper(new THREE.Box3(a.clone().min(b),a.clone().max(b)),0x9d7bff);
       helper.userData.overlay="domain";
@@ -654,8 +655,9 @@ export class Viewport {
       this.overlays.add(helper);
     });
 
-    (model.ports || []).forEach((p, index) => {
-      if (!p || !nums(p.start) || !nums(p.stop)) return;
+    (model.ports || []).forEach((local, index) => {
+      if (!local || !nums(local.start) || !nums(local.stop)) return;
+      let p;try{p=worldPort(local);}catch{return;}
       const a = new THREE.Vector3(...p.start), b = new THREE.Vector3(...p.stop);
       const color = p.excite ? 0xff4d5e : 0xff9aa6;
       const lumped = p.type === "lumped" || p.type === "lumped_port";

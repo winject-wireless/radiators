@@ -40,6 +40,51 @@ def transformed(points, geometry):
     return rotate(points, r) + shift
 
 
+def grid_transform(obj, label):
+    t=obj.get("transform") or {}
+    rot=vec3(t.get("rotate_deg",[0,0,0]),label+" rotation")
+    if np.any(np.abs(rot/90-np.rint(rot/90))>1e-9):
+        raise ValueError(label+" supports rotations in 90° steps only")
+    # rotate() returns row vectors; exact integer permutation removes trig residue.
+    m=np.rint(rotate(np.eye(3),np.rint(rot/90)*90)).astype(int).T
+    shift=vec3(t.get("translate",[0,0,0]),label+" translation")
+    def point(p):
+        p=vec3(p,label+" coordinate")
+        return [float(sum((int(m[i,j])*float(p[j]) for j in range(3)),float(shift[i]))) for i in range(3)]
+    def axis(d):
+        if d not in ("x","y","z"):
+            raise ValueError(label+" direction must be x/y/z")
+        return "xyz"[int(np.argmax(np.abs(m[:,"xyz".index(d)])))]
+    return point,axis
+
+
+def world_port(p):
+    if not p.get("transform"):
+        return p
+    point,axis=grid_transform(p,"Port")
+    out={k:v for k,v in p.items() if k!="transform"}
+    out["start"],out["stop"]=point(p["start"]),point(p["stop"])
+    for k in ("direction","propagation_direction","excitation_direction"):
+        if p.get(k) is not None:
+            out[k]=axis(p[k])
+    if p.get("type") in ("lumped","lumped_port") and p.get("direction") is None and p.get("excitation_direction") is None:
+        out["direction"]=axis("z")
+    return out
+
+
+def world_refinement(r):
+    if not r.get("transform") or r.get("enabled") is False:
+        return r
+    a,b=vec3(r["start"],"refinement.start"),vec3(r["stop"],"refinement.stop")
+    if np.any(b<=a):
+        raise ValueError("Refinement stop must exceed start in local coordinates")
+    point,_=grid_transform(r,"Refinement")
+    u,v=point(a),point(b)
+    out={k:v for k,v in r.items() if k!="transform"}
+    out["start"],out["stop"]=list(map(min,zip(u,v))),list(map(max,zip(u,v)))
+    return out
+
+
 def helix_points(g):
     origin = vec3(g["origin"], "helix.origin")
     axis = vec3(g.get("axis", [0, 0, 1]), "helix.axis")

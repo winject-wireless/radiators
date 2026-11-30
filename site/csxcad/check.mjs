@@ -87,6 +87,33 @@ const repo = path.resolve(here, "../..");
 const py = (code, input) => JSON.parse(execFileSync("python3", ["-c", code], {
   cwd: repo, input: JSON.stringify(input), maxBuffer: 1 << 28, encoding: "utf8" }));
 
+// Ports/refinements preserve local source data and match Python world transforms.
+{
+  const {worldPort,worldRefinement}=await import("./js/geometry.js");
+  const p={type:"lumped",start:[0,0,0],stop:[1,2,5],direction:"z",transform:{rotate_deg:[0,90,0],translate:[10,20,30]}};
+  const c={type:"coaxial",start:[0,0,-10],stop:[0,0,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,transform:{rotate_deg:[0,-90,0],translate:[10,20,30]}};
+  const r={start:[0,0,0],stop:[1,2,5],resolution_mm:.5,transform:{rotate_deg:[0,-90,0],translate:[10,20,30]}};
+  const expected=[worldPort(p),worldPort(c),worldRefinement(r)];
+  assert.deepEqual(expected[0].start,[10,20,30]);
+  assert.deepEqual(expected[0].stop,[15,22,29]);
+  assert.equal(expected[0].direction,"x");
+  assert.equal(expected[1].propagation_direction,"x");
+  assert.deepEqual(expected[2].start,[5,20,30]);
+  assert.deepEqual(expected[2].stop,[10,22,31]);
+  assert.ok(p.transform);
+  assert.deepEqual(worldPort(expected[0]),expected[0]);
+  assert.throws(()=>worldPort({...p,transform:{rotate_deg:[0,45,0]}}),/90/);
+  assert.throws(()=>worldRefinement({...r,transform:{rotate_deg:[0,0,15]}}),/90/);
+  const actual=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from v2_geometry import world_port,world_refinement
+p,c,r=json.load(sys.stdin)
+print(json.dumps([world_port(p),world_port(c),world_refinement(r)]))
+`,[p,c,r]);
+  assert.deepEqual(actual,expected);
+}
+
 // 1. expressions --------------------------------------------------------
 const params = { a: 3, b: 0.5, n: 4, s: "pec", t: true };
 const exprs = ["1+2*3", "-2**2", "2**-1", "(1+2)*3", "a*b", "7 % 3", "-7 % 3", "7 % -3", "7.5 % 2",

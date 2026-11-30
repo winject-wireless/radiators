@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import numpy as np
 
-from v2_geometry import install_geometry, positive, vec3
+from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
 from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
@@ -283,9 +283,10 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
             if np.max(hi-lo)<=float(mesh_cfg.get("auto_refine_max_span_mm",40)):
                 add_region(lo,hi,step)
 
-    for region in mesh_cfg.get("refinements",[]):
-        if region.get("enabled") is False:
+    for local in mesh_cfg.get("refinements",[]):
+        if local.get("enabled") is False:
             continue
+        region=world_refinement(local)
         a=vec3(region["start"],"mesh region start")
         b=vec3(region["stop"],"mesh region stop")
         require(np.all(b>a),"mesh refinement stop <= start")
@@ -411,7 +412,7 @@ def output_data(config, resultdir):
         previews.append(preview)
         geometry_bounds.append((lo,hi))
 
-    configured_ports=config.get("ports",config.get("sources",[]))
+    configured_ports=[world_port(p) for p in config.get("ports",config.get("sources",[]))]
     require(bool(configured_ports),"At least one port is required")
     active=[p for p in configured_ports if p.get("excite",p.get("enabled",False))]
     require(len(active)==1,"Exactly one port must be excited in each FDTD run")

@@ -13,7 +13,7 @@ import { upgradeTextarea } from "./code-editor.js";
 import { renderRunPanel, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewAvailable } from "./sim/panel.js";
 import { ARG_TYPES, SCRIPT_TEMPLATE, SCRIPT_NAME, SCRIPT_LIMITS, BUILTIN_SCRIPTS, isBuiltinScript, scriptSource,
   normalizeSpec, prepareArgs, normalizeObjects, isScriptInstance } from "./scriptcore.js";
-import { solverBounds, displayBounds, transformer, rotationMatrix, coaxCharacteristicOhm } from "./geometry.js";
+import { solverBounds, displayBounds, transformer, rotationMatrix, coaxCharacteristicOhm, gridTransform, worldPort, worldRefinement, portBounds } from "./geometry.js";
 import { storage, saveFile, registerServiceWorker, onUpdateReady, isNative, installAppViewport } from "./platform.js";
 import { sampleDirection, defaultProbe } from "./sim/radiation.js";
 import { buildModel } from "./sim/model.js";
@@ -867,8 +867,10 @@ function computeHandles() {
     const raw=state.doc.probes?.[s.index],p=d.resolved.probes?.[s.index];
     if(!raw||!p||raw.enabled===false)return out;
     try{
-      const fwd=transformer(p),m=rotationMatrix(p.transform?.rotate_deg??[0,0,0]),t=p.transform?.translate??[0,0,0];
-      const xf={fwd,rotated:(p.transform?.rotate_deg??[0,0,0]).some(v=>v!==0),inv:w=>[0,1,2].map(k=>m.reduce((sum,row,j)=>sum+row[k]*(w[j]-t[j]),0))};
+      const xf=gridTransform(p,"Diagnostic");
+      const path=["probes",s.index,"transform","translate"];
+      point(path,xf.shift,raw.transform?.translate??[0,0,0],identity);
+      if(!raw.transform?.translate)out.get(handleKey(path)).init=[0,0,0];
       for(const k of ["start","stop"]){
         const path=["probes",s.index,k];
         point(path,p[k],raw[k],xf);
@@ -885,7 +887,13 @@ function computeHandles() {
   }
   if(s.kind==="refinement"){
     const raw=state.doc.mesh?.refinements?.[s.index],resolved=d.resolved.mesh?.refinements?.[s.index];
-    if(raw&&resolved&&raw.enabled!==false&&resolved.enabled!==false)for(const k of ["start","stop"])point(["mesh","refinements",s.index,k],resolved[k],raw[k],identity);
+    if(raw&&resolved&&raw.enabled!==false&&resolved.enabled!==false)try{
+      const base=["mesh","refinements",s.index],xf=gridTransform(resolved,"Refinement");
+      for(const k of ["start","stop"])point([...base,k],resolved[k],raw[k],xf);
+      const path=[...base,"transform","translate"];
+      point(path,xf.shift,raw.transform?.translate??[0,0,0],identity);
+      if(!raw.transform?.translate)out.get(handleKey(path)).init=[0,0,0];
+    }catch{}
     return out;
   }
   if (s.kind === "geometry" && isScriptInstance(state.doc.geometry[s.index])) {
@@ -1035,7 +1043,13 @@ function computeHandles() {
   } else if (s.kind === "port") {
     const p = state.doc.ports[s.index], rp = d.ports?.[s.index];
     if (!rp) return out;
-    for (const k of ["start", "stop"]) point(["ports", s.index, k], rp[k], p[k], identity);
+    try{
+      const base=["ports",s.index],xf=gridTransform(rp,"Port");
+      for(const k of ["start","stop"])point([...base,k],rp[k],p[k],xf);
+      const path=[...base,"transform","translate"];
+      point(path,xf.shift,p.transform?.translate??[0,0,0],identity);
+      if(!p.transform?.translate)out.get(handleKey(path)).init=[0,0,0];
+    }catch{}
   }
   return out;
 }
@@ -1093,18 +1107,22 @@ function onHandleMove(key, world) {
   const target = getPath(state.doc, hd.path);
   if (!Array.isArray(target)) return;
   // Refinement corners must remain strictly ordered while dragging.
-  if(state.sel?.kind==="refinement"&&hd.path?.[0]==="mesh"){
+  if(state.sel?.kind==="refinement"&&hd.path?.[0]==="mesh"&&["start","stop"].includes(hd.path.at(-1))){
     const r=state.derived.resolved.mesh?.refinements?.[state.sel.index],dom=state.derived.resolved.domain;
     if(r){
       const start=hd.path.at(-1)==="start",other=start?r.stop:r.start;
+      let lower=dom?.start??[-Infinity,-Infinity,-Infinity],upper=dom?.stop??[Infinity,Infinity,Infinity];
+      if(r.transform&&nums3(dom?.start)&&nums3(dom?.stop)){
+        const u=hd.xf.inv(dom.start),v=hd.xf.inv(dom.stop);
+        lower=u.map((x,i)=>Math.min(x,v[i]));upper=u.map((x,i)=>Math.max(x,v[i]));
+      }
       for(let k=0;k<3;k++)if(hd.axes[k]){
-        const lo=start?(dom?.start?.[k]??-Infinity):other[k]+.001;
-        const hi=start?other[k]-.001:(dom?.stop?.[k]??Infinity);
+        const lo=start?lower[k]:other[k]+.001,hi=start?other[k]-.001:upper[k];
         if(lo<=hi)local[k]=Math.max(lo,Math.min(hi,local[k]));
       }
     }
   }
-  if(hd.path[0]==="probes"&&state.doc.probes[hd.path[1]]?.type==="current"){
+  if(hd.path[0]==="probes"&&["start","stop"].includes(hd.path.at(-1))&&state.doc.probes[hd.path[1]]?.type==="current"){
     const p=state.doc.probes[hd.path[1]],corner=hd.path[2];
     moveCurrentCorner(p,corner,local,hd.axes);
   }else hd.axes.forEach((ok, k) => { if (ok) target[k] = +local[k].toFixed(6); });
@@ -1710,6 +1728,18 @@ function argControl(i, key, d) {
   return h("span", { text: "?" });
 }
 
+// Same transform convention as geometry; rectilinear objects permit quarter turns.
+function placementFields(base,object){
+  return [
+    ...["translate","rotate_deg"].map(k=>row(k==="translate"?"Translate":"Rotate (90° steps)",
+      vec3Field([...base,"transform",k],{label:base.join(".")+" "+k,unit:k==="translate"?"mm":"°",defaults:[0,0,0],prepare:d=>{
+        const o=getPath(d,base);o.transform??={};o.transform[k]??=[0,0,0];
+      }}))),
+    h("p",{class:"hint",text:"Local coordinates: rotate X → Y → Z about the origin, then translate. Direction axes rotate with the object."}),
+    object.transform?h("button",{type:"button",class:"small",onclick:()=>edit(d=>{delete getPath(d,base).transform;})},"Clear transform"):null
+  ];
+}
+
 function inspectPort(box, title, i) {
   const p = state.doc.ports[i];
   const def = PORTS[p.type === "lumped_port" ? "lumped" : p.type];
@@ -1729,7 +1759,7 @@ function inspectPort(box, title, i) {
       h("div", { class: "pair" }, textField([...base, "name"], { optional: true, aria: "Port name" }), numField([...base, "id"], { int: true, aria: "Port ID" }))),
     row("Type", selectField([...base, "type"], Object.entries(PORTS).map(([k, v]) => [k, v.label]), { aria: "Port type", onCommit: v => edit(doc => {
       const old = doc.ports[i];
-      doc.ports[i] = { id: old.id, name: old.name, type: v, ...clone(PORTS[v].template), start: old.start, stop: old.stop, excite: old.excite };
+      doc.ports[i] = { id: old.id, name: old.name, type: v, ...clone(PORTS[v].template), start: old.start, stop: old.stop, excite: old.excite, ...(old.transform?{transform:clone(old.transform)}:{}) };
       const pec = doc.materials.find(m => m.type === "pec");
       if (v !== "lumped" && pec) doc.ports[i].metal_material = pec.name;
     }) })),
@@ -1751,11 +1781,12 @@ function inspectPort(box, title, i) {
       add(box, h("div", { class: "note warn", text: "This port type needs a PEC material." }));
     }
   }
+  add(box,...placementFields(base,p));
   add(box, moreSection(
     ...(def?.fields.filter(f => !isMainField(f, p)) || []).map(f => row(f.label, fieldFor(f, [...base, f.key]))),
     row("Priority", numField([...base, "priority"], { optional: true, def: 5, int: true, aria: "Port priority" })),
     h("p", { class: "hint", text: "One excited port per FDTD run; the simulator exports S11 of that port only." }),
-    knownKeysNote(p, ["id", "name", "type", "excite", "priority", ...(def?.fields.map(f => f.key) || [])])));
+    knownKeysNote(p, ["id", "name", "type", "excite", "priority", "transform", ...(def?.fields.map(f => f.key) || [])])));
 }
 
 function currentPlaneFields(p,base,i){
@@ -1793,7 +1824,7 @@ function inspectDiagnostic(box,title,i){
     checkField([...base,"enabled"],"Enabled",true),
     ...(p.type==="current"?currentPlaneFields(p,base,i):[row("Start",vec3Field([...base,"start"],{unit:"mm"})),
     row("Stop",vec3Field([...base,"stop"],{unit:"mm"}))]),
-    ...["translate","rotate_deg"].map(k=>row(k==="translate"?"Translate":"Rotate (90° steps)",vec3Field([...base,"transform",k],{unit:k==="translate"?"mm":"°",placeholder:"0",prepare:d=>{const p=d.probes[i];p.transform??={};p.transform[k]??=[0,0,0];}}))),
+    ...placementFields(base,p),
     p.type==="voltage"?row("Direction (local)",selectField([...base,"direction"],["x","y","z","-x","-y","-z"],{optional:true,emptyLabel:"Automatic"})):null,
     p.type==="field_dump"?row("Field",selectField([...base,"field"],["E","H","J","J_total","D","B"])):null,
     p.type==="field_dump"?row("Spatial subsampling",vec3Field([...base,"sub_sampling"],{int:true,unit:"",placeholder:"2",prepare:d=>{d.probes[i].sub_sampling??=[2,2,2];}})):null,
@@ -1847,7 +1878,7 @@ function inspectMaterial(box, title, i) {
 function feedRegion(){
   const ports=state.derived?.ports||[],p=ports.find(p=>p&&(p.excite??p.enabled))||ports.find(p=>p);
   if(!p||!nums3(p.start)||!nums3(p.stop))return null;
-  return {start:p.start.map((v,i)=>Math.min(v,p.stop[i])-5),stop:p.start.map((v,i)=>Math.max(v,p.stop[i])+5),resolution_mm:.25};
+  try{const [lo,hi]=portBounds(worldPort(p));return {start:lo.map(v=>v-5),stop:hi.map(v=>v+5),resolution_mm:.25};}catch{return null;}
 }
 function addRefinement(aroundFeed){
   const r=aroundFeed?feedRegion():{start:[-10,-10,-10],stop:[10,10,10],resolution_mm:.5};
@@ -1904,7 +1935,8 @@ function refinementFields(k,disclosure=null){
       field.addEventListener("focusin",()=>selectRefinement(k,key));
       return row(key==="start"?"Start":"Stop",field);
     }),
-    row("Resolution",numField(["mesh","refinements",k,"resolution_mm"],{unit:"mm",aria:"Refinement "+(k+1)+" resolution"})));
+    row("Resolution",numField(["mesh","refinements",k,"resolution_mm"],{unit:"mm",aria:"Refinement "+(k+1)+" resolution"})),
+    ...placementFields(["mesh","refinements",k],r));
   return disclosure?disclosure("box:"+k,attrs,"Box "+(k+1)+" · "+(enabled?valueToField(r.resolution_mm)+" mm":"Disabled"),true,content):h("div",attrs,content);
 }
 function renderMeshSettings(){
@@ -2118,6 +2150,7 @@ function fitDomain() {
     try { const [a, b] = solverBounds(g); for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a[k]); hi[k] = Math.max(hi[k], b[k]); } }
     catch { /* skip */ }
   }
+  for(const p of d.ports??[])try{const [a,b]=portBounds(worldPort(p));for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],a[k]);hi[k]=Math.max(hi[k],b[k]);}}catch{}
   if (!Number.isFinite(lo[0])) return setStatus("No valid geometry to fit", true);
   const ex = d.resolved.excitation || {};
   const fmin = (ex.center_hz || 2.45e9) - (ex.bandwidth_hz || 0);
