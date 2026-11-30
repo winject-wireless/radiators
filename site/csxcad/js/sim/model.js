@@ -2,7 +2,7 @@
 // up to fdtd.Run(), using the same CSXCAD / openEMS python semantics (install_geometry,
 // ports.LumpedPort, CreateNF2FFBox), so the XML matches what the Python simulator writes.
 // Input: a resolved, script-expanded schema v2 config (see editor expandResolved()).
-import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix } from "../geometry.js";
+import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds } from "../geometry.js";
 import { setupMesh, boundaryInfo } from "./mesh.js";
 import { meshStatistics } from "./diagnostics.js";
 import { prepareDiagnostics, diagnosticXML } from "./wasm-diagnostics.js";
@@ -229,9 +229,8 @@ export function buildModel(config, {meshOnly=false}={}) {
   const pid = p => Math.trunc(Number(p.id ?? p.port_number ?? 1));
   require(new Set(ports.map(pid)).size === ports.length, "Port IDs must be unique");
   const sourceBounds = ports.map(p => {
-    const a = vec3(p.start, "port.start"), b = vec3(p.stop, "port.stop");
-    const ext = p.type === "coaxial" ? Number(p.outer_radius ?? 0) : 0;
-    const lo = a.map((v, i) => Math.min(v, b[i]) - ext), hi = a.map((v, i) => Math.max(v, b[i]) + ext);
+    vec3(p.start,"port.start");vec3(p.stop,"port.stop");
+    const [lo,hi]=portBounds(p);
     require(lo.every((v, i) => v >= ds[i]) && hi.every((v, i) => v <= de[i]), "Port must fit within domain");
     return [lo, hi];
   });

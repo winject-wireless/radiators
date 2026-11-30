@@ -20,6 +20,24 @@ import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/
 import { buildModel } from "./js/sim/model.js";
 import { sampleDirection, angularValue, defaultProbe, planeSegments } from "./js/sim/radiation.js";
 
+// Coax bounds and mesh features match the native helper for every propagation axis.
+{
+  const {coaxPortSpec,coaxCharacteristicOhm,portBounds}=await import("./js/geometry.js");
+  const {setupMesh}=await import("./js/sim/mesh.js");
+  const p={type:"coaxial",start:[3,4,-10],stop:[3,4,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,feed_shift_mm:1,measurement_shift_mm:6,excite:true};
+  assert.deepEqual(portBounds(p),[[1,2,-10],[5,6,0]]);
+  assert.ok(Math.abs(coaxCharacteristicOhm(p,2.1)-50)<.2);
+  assert.equal(coaxPortSpec(p).measurementPosition,-4);
+  assert.equal(coaxPortSpec({...p,start:p.stop,stop:p.start}).measurementPosition,-6);
+  assert.throws(()=>coaxPortSpec({...p,stop:[4,4,0]}),/propagation axis/);
+  assert.throws(()=>coaxPortSpec({...p,measurement_shift_mm:1}),/follow/);
+  const ds=[-20,-20,-20],de=[20,20,20];
+  const cfg={geometry:[],mesh:{max_cell_mm:4,growth_ratio:1.4,max_cells:20000000},domain:{boundary:Array(6).fill("PEC")}};
+  const {grid}=setupMesh(cfg,[],[portBounds(p)],[],[p],ds,de);
+  for(const value of [3-.5,3+.5,3-1.67,3+1.67,1,5])assert.ok(grid.lines[0].some(v=>Math.abs(v-value)<1e-9),"coax radial mesh interface");
+  for(const value of [-10,-9,-4,0])assert.ok(grid.lines[2].some(v=>Math.abs(v-value)<1e-9),"coax axial plane");
+}
+
 // Native VTP uses separately base64-encoded header and compressed data.
 // Test multiple blocks, unit conversion, Int64 connectivity and malformed edges.
 {

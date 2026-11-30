@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { tessellate, transformer, intersectionMesh, modelIntersections } from "./geometry.js";
+import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec } from "./geometry.js";
 import { planeSegments } from "./sim/radiation.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -87,6 +87,33 @@ export function buildLumpedPortOverlay(p, color) {
     cone.position.copy(start.lerp(stop,0.6));
     group.add(cone);
   }
+  return group;
+}
+
+// Port-generated coax is rendered from the same radii as native openEMS.
+export function buildCoaxPortOverlay(p, color) {
+  const group=new THREE.Group();
+  let c;try{c=coaxPortSpec(p);}catch{return group;}
+  const primitive=(name,shape,rad,thickness,material)=>{
+    const geo=indexedGeometry(tessellate({shape,start:c.a,stop:c.b,radius:rad,thickness},{hardCaps:true}));
+    const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial(material));
+    mesh.name=name;group.add(mesh);
+  };
+  primitive("coax-center","cylinder",c.ri,undefined,{color:0xd8a368});
+  primitive("coax-shield","cylindrical_shell",(c.ro+c.rs)/2,c.rs-c.ro,
+    {color:0x94a3b8,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
+  primitive("coax-dielectric","cylindrical_shell",(c.ri+c.ro)/2,c.ro-c.ri,
+    {color:0x60a5fa,transparent:true,opacity:p.dielectric_material?0.18:0.08,depthWrite:false,side:THREE.DoubleSide});
+  const normal=new THREE.Vector3().setComponent(c.axis,1);
+  const ring=(name,position,tint)=>{
+    const mesh=new THREE.Mesh(new THREE.RingGeometry(c.ri,c.ro,64),new THREE.MeshBasicMaterial({
+      color:tint,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false,depthTest:false
+    }));
+    mesh.name=name;mesh.position.set(...c.a).setComponent(c.axis,position);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);mesh.renderOrder=5;group.add(mesh);
+  };
+  if(p.excite??p.enabled??false)ring("coax-excitation",c.feedPosition,color);
+  ring("coax-measurement",c.measurementPosition,0x9d7bff);
   return group;
 }
 
@@ -632,10 +659,11 @@ export class Viewport {
       const a = new THREE.Vector3(...p.start), b = new THREE.Vector3(...p.stop);
       const color = p.excite ? 0xff4d5e : 0xff9aa6;
       const lumped = p.type === "lumped" || p.type === "lumped_port";
-      const group = lumped ? buildLumpedPortOverlay(p, color) : new THREE.Group();
+      const coax = p.type === "coaxial";
+      const group = lumped ? buildLumpedPortOverlay(p, color) : coax ? buildCoaxPortOverlay(p,color) : new THREE.Group();
       const lo = a.clone().min(b), hi = a.clone().max(b);
       const size = hi.clone().sub(lo);
-      if (!lumped && (size.x || size.y || size.z)) {
+      if (!lumped && !coax && (size.x || size.y || size.z)) {
         const fill = new THREE.Mesh(new THREE.BoxGeometry(Math.max(size.x, 0.05), Math.max(size.y, 0.05), Math.max(size.z, 0.05)),
           new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false }));
         fill.position.copy(lo.clone().add(hi).multiplyScalar(0.5));
@@ -651,7 +679,8 @@ export class Viewport {
       group.userData.overlay = "ports";
       group.visible = this.options.ports;
       this.overlays.add(group);
-      box.expandByPoint(a).expandByPoint(b);
+      if(coax){try{const c=coaxPortSpec(p);box.expandByPoint(new THREE.Vector3(...c.lo)).expandByPoint(new THREE.Vector3(...c.hi));}catch{box.expandByPoint(a).expandByPoint(b);}}
+      else box.expandByPoint(a).expandByPoint(b);
     });
 
     if (box.isEmpty()) box.copy(this.domainBox || new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50)));
