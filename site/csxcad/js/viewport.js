@@ -5,6 +5,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement } from "./geometry.js";
 import { planeSegments } from "./sim/radiation.js";
+import { cameraClipPlan } from "./camera-clip.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -181,6 +182,7 @@ export class Viewport {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;
+    this._basePanSpeed = this.controls.panSpeed;
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
     // A camera-relative key and neutral fill keep the cel bands legible.
@@ -442,20 +444,27 @@ export class Viewport {
     }
   }
 
-  // Fit sets the pose, not a permanent near plane. At close feed inspection
-  // distances the original fit-dependent near plane can cut through conductors.
+  // Fit depth to the scene, not just to the distance from the orbit target.
+  // A close dolly or projection switch can otherwise put the eye inside the
+  // model/mesh and the near plane slices the geometry diagonally.
   _updateClipPlanes() {
-    const distance=Math.max(1e-4,this.camera.position.distanceTo(this.controls.target));
-    const center=this.bounds.getCenter(new THREE.Vector3());
-    const diagonal=Math.max(1,this.bounds.getSize(new THREE.Vector3()).length());
-    const near=Math.max(1e-5,Math.min(distance/1000,diagonal/2000));
-    let far=Math.max(10,distance*4,this.camera.position.distanceTo(center)+diagonal*4);
-    if(this.domainBox&&this.options.domain){
-      far=Math.max(far,this.camera.position.distanceTo(this.domainBox.getCenter(new THREE.Vector3()))+this.domainBox.getSize(new THREE.Vector3()).length());
-    }
-    if(Math.abs(this.camera.near-near)>near*0.01||Math.abs(this.camera.far-far)>far*0.01){
-      this.camera.near=near;this.camera.far=far;
-      this.camera.updateProjectionMatrix();
+    const camera=this.camera;
+    const bounds=this.bounds.clone();
+    if(this.domainBox&&(this.options.domain||this.meshView.children.length))
+      bounds.union(this.domainBox);
+    for(const group of [this.meshView,this.pecView,this.radiation,this.sections,this.diagnosticObjects])
+      if(group.visible&&group.children.length)bounds.union(new THREE.Box3().setFromObject(group));
+    if(this.grid?.visible)bounds.union(new THREE.Box3().setFromObject(this.grid));
+    const distance=Math.max(1e-6,camera.position.distanceTo(this.controls.target));
+    const forward=camera.getWorldDirection(new THREE.Vector3());
+    const plan=cameraClipPlan({position:camera.position.toArray(),forward:forward.toArray(),
+      min:bounds.min.toArray(),max:bounds.max.toArray(),distance,zoom:camera.zoom,
+      orthographic:camera.isOrthographicCamera});
+    if(Math.abs(plan.shift)>1e-9)camera.position.addScaledVector(forward,-plan.shift);
+    this.controls.panSpeed=this._basePanSpeed/(camera.isOrthographicCamera?1:plan.zoom);
+    if(camera.near!==plan.near||camera.far!==plan.far||camera.zoom!==plan.zoom){
+      camera.near=plan.near;camera.far=plan.far;camera.zoom=plan.zoom;
+      camera.updateProjectionMatrix();
     }
   }
 
@@ -851,7 +860,9 @@ export class Viewport {
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
     this._focus = { t0: performance.now(), fromT: this.controls.target.clone(), toT: c,
       fromZoom: this.camera.zoom, toZoom: 1 / (dist * this._tanHalfFov()),
-      fromP: this.camera.position.clone(), toP: c.clone().add(dir.multiplyScalar(dist)) };
+      fromP: this.camera.isOrthographicCamera ? this.camera.position.clone() :
+        this.controls.target.clone().lerp(this.camera.position,1/this.camera.zoom),
+      toP: c.clone().add(dir.multiplyScalar(dist)) };
   }
   _stepFocus(now) {
     const f = this._focus;
@@ -862,7 +873,12 @@ export class Viewport {
     if (this.camera.isOrthographicCamera) {
       this.camera.zoom = THREE.MathUtils.lerp(f.fromZoom, f.toZoom, e);
       this.camera.updateProjectionMatrix();
+    } else {
+      // Focus interpolation uses the virtual (uncompensated) perspective eye.
+      this.camera.zoom=1;
+      this.camera.updateProjectionMatrix();
     }
+    this.camera.lookAt(this.controls.target);
     if (k >= 1) this._focus = null;
   }
 
@@ -1219,14 +1235,15 @@ export class Viewport {
     const d = new THREE.Vector3(...(dirs[name] || (camera.isOrthographicCamera ? dirs.iso : dirs.perspective))).normalize();
     this.camera.position.copy(c.clone().add(d.multiplyScalar(dist)));
     this.controls.target.copy(c);
-    this._updateClipPlanes();
     this.controls.update();
+    this._updateClipPlanes();
     this.updateOrientationCube();
   }
 
   screenshot() {
     // Composite onto the themed background; the live canvas is transparent.
     this.scene.background = new THREE.Color(css("--viewport-bg") || "#0e1726");
+    this._updateClipPlanes();
     this.updateOutlineStyle();
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL("image/png");
