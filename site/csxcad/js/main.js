@@ -3138,7 +3138,7 @@ async function boot() {
   function syncProjection() {
     const ortho = !!viewport.camera.isOrthographicCamera;
     projectionToggle.setAttribute("aria-pressed", String(ortho));
-    projectionToggle.querySelector(".control-label").textContent = ortho ? "Iso" : "Persp";
+    projectionToggle.dataset.projection = ortho ? "orthographic" : "perspective";
     projectionToggle.title = ortho ? "Switch to perspective projection" : "Switch to isometric (orthographic) projection";
   }
   projectionToggle.addEventListener("click", () => {
@@ -3321,6 +3321,7 @@ async function boot() {
     });
     viewport.mountOrientationCube($("orientationCube"));
     syncProjection();
+    $("viewNavigator").hidden = false;
     // ?debug exposes internals for automated UI tests.
     if (new URLSearchParams(location.search).has("debug")) window.__csxcad = { state, viewport, scriptRT };
     for (const b of document.querySelectorAll("[data-toggle]")) viewport.setOption(b.dataset.toggle, b.getAttribute("aria-pressed") === "true");

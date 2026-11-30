@@ -431,12 +431,18 @@ try {
     const after = await cameraPose();
     assert.equal(after.ortho,ortho);
     assert.equal(await projection.getAttribute("aria-pressed"),String(ortho));
+    assert.equal(await projection.getAttribute("data-projection"),ortho?"orthographic":"perspective");
+    assert.ok(await projection.locator(`[data-projection-icon="${ortho?"orthographic":"perspective"}"]`).isVisible());
     assert.ok(after.linked);
     for (const key of ["position","rotation","target"]) assert.ok(after[key].every((v,i)=>Math.abs(v-beforeProjection[key][i])<1e-8),key+" changed");
     assert.ok(Math.abs(after.scale-beforeProjection.scale)<1e-8,"projection scale changed");
   }
   const cube=page.locator("#orientationCube");
-  assert.equal(await cube.locator("polygon").count(),54);
+  assert.equal(await cube.locator("polygon").count(),26);
+  assert.equal(await cube.locator("polygon[data-region=face]").count(),6);
+  assert.equal(await cube.locator("polygon[data-region=edge]").count(),12);
+  assert.equal(await cube.locator("polygon[data-region=corner]").count(),8);
+  assert.equal(await cube.locator("[data-view-step]").count(),6);
   for (const [direction,region] of [[[1,-1,1],"corner"],[[1,-1,0],"edge"],[[0,-1,0],"face"]]) {
     const cell=cube.locator(`polygon[data-direction="${direction.join(",")}"][data-region="${region}"]:visible`).first();
     await cell.click();
@@ -447,8 +453,18 @@ try {
     assert.deepEqual(pose.target,beforeProjection.target);
     assert.ok(Math.abs(pose.scale-beforeProjection.scale)<1e-8);
   }
+  const beforeArrow=await cameraPose();
+  await cube.locator('[data-view-step="right"]').click();
+  const afterArrow=await cameraPose();
+  assert.ok(afterArrow.position.some((v,i)=>Math.abs(v-beforeArrow.position[i])>1),"arrow did not orbit");
+  assert.deepEqual(afterArrow.target,beforeArrow.target);
+  assert.ok(Math.abs(afterArrow.scale-beforeArrow.scale)<1e-8);
+  await cube.locator('[data-view-step="roll-right"]').click();
+  const afterRoll=await cameraPose();
+  assert.ok(afterRoll.position.every((v,i)=>Math.abs(v-afterArrow.position[i])<1e-8),"roll moved camera");
+  assert.ok(afterRoll.rotation.some((v,i)=>Math.abs(v-afterArrow.rotation[i])>0.1),"roll did not rotate");
   await page.evaluate(()=>window.__csxcad.viewport.view("fit"));
-  console.log("Projection preserves pose/scale and orientation cube snaps faces, edges and corners: PASS");
+  console.log("Projection preserves pose/scale and orientation cube snaps and rotates: PASS");
   // Desktop splitter can resize the dock via pointer and keyboard.
   const dock=page.locator(".dock"),splitter=page.locator("#dockResize");
   const initialDock=(await dock.boundingBox()).height;

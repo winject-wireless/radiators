@@ -941,15 +941,16 @@ export class Viewport {
   }
 
   // Snap orientation in place; unlike Fit, don't recenter or change zoom.
-  snapDirection(direction) {
+  snapDirection(direction, resetUp = true) {
     this._focus = null;
     const damping = this.controls.enableDamping;
     this.controls.enableDamping = false;
     this.controls.update();
     const distance = Math.max(1e-9, this.camera.position.distanceTo(this.controls.target));
     const dir = new THREE.Vector3(...direction).normalize();
-    // OrbitControls avoids the exact polar singularity. Keep a stable Z-up heading.
-    if (dir.x === 0 && dir.y === 0) dir.y = -0.0001 * Math.sign(dir.z);
+    // Avoid the OrbitControls polar singularity with a stable Z-up heading.
+    if (Math.hypot(dir.x,dir.y) < 1e-6) dir.y = -0.0001 * Math.sign(dir.z);
+    if (resetUp) this.camera.up.set(0,0,1);
     this.camera.position.copy(this.controls.target).addScaledVector(dir.normalize(), distance);
     this.controls.update();
     this.controls.enableDamping = damping;
@@ -957,76 +958,144 @@ export class Viewport {
     this.updateOrientationCube();
   }
 
+  stepView(action) {
+    this._focus = null;
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    if (action === "roll-left" || action === "roll-right") {
+      // A quarter turn around the sight line, without orbiting the target.
+      this.camera.up.set(0,1,0).applyQuaternion(this.camera.quaternion)
+        .applyAxisAngle(dir, action === "roll-left" ? -Math.PI/2 : Math.PI/2);
+      this.controls.update();
+    } else {
+      const horizontal = action === "left" || action === "right";
+      const axis = new THREE.Vector3(horizontal?0:1,horizontal?1:0,0).applyQuaternion(this.camera.quaternion);
+      dir.applyAxisAngle(axis, (action === "left" || action === "up" ? 1 : -1)*Math.PI/4);
+      this.snapDirection(dir.toArray(), false);
+    }
+    this.controls.enableDamping = damping;
+    this._dirty = true;
+    this.updateOrientationCube();
+  }
+
   mountOrientationCube(svg) {
     const ns = "http://www.w3.org/2000/svg";
-    const make = tag => document.createElementNS(ns, tag);
+    const make = (tag,attrs={}) => {
+      const el = document.createElementNS(ns,tag);
+      for (const [k,val] of Object.entries(attrs)) el.setAttribute(k,val);
+      return el;
+    };
+    const activate = (el,label,fn) => {
+      el.setAttribute("role","button"); el.setAttribute("aria-label",label);
+      const title=make("title"); title.textContent=label; el.append(title);
+      el.addEventListener("click",fn);
+      el.addEventListener("keydown",e=>{
+        if(e.key==="Enter"||e.key===" "){e.preventDefault();fn();}
+      });
+    };
     this.orientationFaces = [];
-    // Local horizontal/vertical axes on each face; 3x3 regions encode
-    // six face, twelve edge and eight corner directions.
-    const faces = [
-      ["Right", [1,0,0], [0,1,0], [0,0,1]],
-      ["Left", [-1,0,0], [0,-1,0], [0,0,1]],
-      ["Back", [0,1,0], [-1,0,0], [0,0,1]],
-      ["Front", [0,-1,0], [1,0,0], [0,0,1]],
-      ["Top", [0,0,1], [1,0,0], [0,1,0]],
-      ["Bottom", [0,0,-1], [1,0,0], [0,-1,0]],
-    ];
-    const names = [["Left","Right"],["Front","Back"],["Bottom","Top"]];
-    const ticks = [-1,-0.64,0.64,1];
-    for (const [name,n,u,v] of faces) {
-      const normal = new THREE.Vector3(...n), horiz = new THREE.Vector3(...u), vert = new THREE.Vector3(...v);
-      const point = (x,y) => normal.clone().addScaledVector(horiz,x).addScaledVector(vert,y);
-      const group = make("g"), cells = [];
-      svg.append(group);
-      for (let y=0;y<3;y++) for (let x=0;x<3;x++) {
-        const direction = point(x-1,y-1).toArray();
-        const label = direction.map((value,axis) => value ? names[axis][value>0?1:0] : "").filter(Boolean).join(" / ");
-        const polygon = make("polygon");
-        polygon.setAttribute("role","button");
-        polygon.setAttribute("aria-label","View " + label);
-        polygon.dataset.direction = direction.join(",");
-        polygon.dataset.region = x===1 && y===1 ? "face" : x!==1 && y!==1 ? "corner" : "edge";
-        const title = make("title"); title.textContent = "View " + label; polygon.append(title);
-        const snap = () => this.snapDirection(direction);
-        polygon.addEventListener("click", snap);
-        polygon.addEventListener("keydown", e => {
-          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); snap(); }
-        });
-        group.append(polygon);
-        cells.push({polygon,points:[point(ticks[x],ticks[y]),point(ticks[x+1],ticks[y]),point(ticks[x+1],ticks[y+1]),point(ticks[x],ticks[y+1])]});
+    const body=make("g",{class:"cube-body"}); svg.append(body);
+    const names=[["Left","Right"],["Front","Back"],["Bottom","Top"]];
+    const bevel=0.73;
+    // A genuinely chamfered cube: one region per physical face, edge or corner.
+    // The central panels, bevels and corners have independent hit targets.
+    for (let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++){
+      const direction=[x,y,z],active=[0,1,2].filter(i=>direction[i]!==0);
+      if(!active.length) continue;
+      const region=["","face","edge","corner"][active.length];
+      const normal=new THREE.Vector3(...direction).normalize();
+      const points=[];
+      const push=values=>points.push(new THREE.Vector3(...values));
+      let horiz,vert;
+      if(region==="face"){
+        const k=active[0],sign=direction[k];
+        // Label baselines follow the actual projected face, not the screen.
+        horiz=new THREE.Vector3(...(k===0?[0,sign,0]:k===1?[-sign,0,0]:[1,0,0]));
+        vert=new THREE.Vector3(...(k===2?[0,sign,0]:[0,0,1]));
+        for(const [u,w] of [[-1,-1],[1,-1],[1,1],[-1,1]])
+          points.push(normal.clone().addScaledVector(horiz,u*bevel).addScaledVector(vert,w*bevel));
+      } else {
+        for(const k of active){
+          const p=direction.map((s,i)=>s*(i===k?1:bevel));
+          if(region==="corner")push(p);
+          else {
+            const free=[0,1,2].find(i=>!direction[i]);
+            for(const t of [-bevel,bevel]){const q=p.slice();q[free]=t;push(q);}
+          }
+        }
+        // Sort bevel vertices cyclically around their centre.
+        const center=points.reduce((sum,p)=>sum.add(p),new THREE.Vector3()).multiplyScalar(1/points.length);
+        const u=points[0].clone().sub(center).normalize(),w=normal.clone().cross(u);
+        points.sort((a,b)=>Math.atan2(a.clone().sub(center).dot(w),a.clone().sub(center).dot(u))-
+          Math.atan2(b.clone().sub(center).dot(w),b.clone().sub(center).dot(u)));
       }
-      const text = make("text");
-      text.textContent = name.toUpperCase();
-      text.setAttribute("text-anchor","middle");
-      text.setAttribute("dominant-baseline","central");
-      group.append(text);
-      this.orientationFaces.push({normal,group,cells,text});
+      const label=direction.map((s,i)=>s?names[i][s>0?1:0]:"").filter(Boolean).join(" / ");
+      const group=make("g"),polygon=make("polygon",{"data-direction":direction.join(","),"data-region":region});
+      activate(polygon,"View "+label,()=>this.snapDirection(direction));
+      group.append(polygon);
+      let text=null,dot=null;
+      if(region==="face"){
+        text=make("text",{"text-anchor":"middle","dominant-baseline":"central",class:"cube-face-label"});
+        text.textContent=label;group.append(text);
+      }else if(region==="corner"){
+        dot=make("ellipse",{class:"cube-corner-dot",rx:1.5,ry:1.5});group.append(dot);
+      }
+      body.append(group);
+      this.orientationFaces.push({normal,group,polygon,points,text,dot,horiz,vert});
     }
-    svg.removeAttribute("hidden");
-    this.controls.addEventListener("change", () => this.updateOrientationCube());
+    // RGB triad follows the same camera rotation, offset below the cube.
+    const axes=make("g",{class:"cube-axes","aria-hidden":"true"});svg.append(axes);
+    this.orientationAxes=["X","Y","Z"].map((name,i)=>{
+      const line=make("line",{"data-axis":name}),text=make("text",{"data-axis":name,"text-anchor":"middle","dominant-baseline":"central"});
+      text.textContent=name;axes.append(line,text);
+      return {line,text,dir:new THREE.Vector3(i===0?1:0,i===1?1:0,i===2?1:0)};
+    });
+    const arrows=make("g",{class:"cube-arrows"});svg.append(arrows);
+    for(const [action,label,d] of [
+      ["up","Orbit up","M60 3 54 11H66Z"],["down","Orbit down","M60 117 54 109H66Z"],
+      ["left","Orbit left","M3 57 11 51V63Z"],["right","Orbit right","M117 57 109 51V63Z"],
+      ["roll-left","Roll left 90 degrees","M42 5Q25 8 17 22L13 17 12 30 25 29 21 25Q30 13 44 10Z"],
+      ["roll-right","Roll right 90 degrees","M78 5Q95 8 103 22L107 17 108 30 95 29 99 25Q90 13 76 10Z"],
+    ]){
+      const path=make("path",{d,"data-view-step":action,tabindex:0});
+      activate(path,label,()=>this.stepView(action));arrows.append(path);
+    }
+    this.controls.addEventListener("change",()=>this.updateOrientationCube());
     this.updateOrientationCube();
   }
 
   updateOrientationCube() {
     if (!this.orientationFaces) return;
-    const inverse = this.camera.quaternion.clone().invert();
-    const project = p => {
-      const q = p.clone().applyQuaternion(inverse);
-      return [50 + 27*q.x, 50 - 27*q.y];
+    const inverse=this.camera.quaternion.clone().invert();
+    const project=p=>{
+      const q=p.clone().applyQuaternion(inverse);
+      return [60+25*q.x,57-25*q.y];
     };
-    for (const {normal,group,cells,text} of this.orientationFaces) {
-      const depth = normal.clone().applyQuaternion(inverse).z;
-      const visible = depth > 0.015;
-      group.style.display = visible ? "" : "none";
-      for (const {polygon,points} of cells) {
-        polygon.setAttribute("tabindex",visible ? "0" : "-1");
-        if (visible) polygon.setAttribute("points",points.map(p=>project(p).join(",")).join(" "));
+    for(const {normal,group,polygon,points,text,dot,horiz,vert} of this.orientationFaces){
+      const depth=normal.clone().applyQuaternion(inverse).z;
+      const visible=depth>0.015;
+      group.style.display=visible?"":"none";
+      polygon.setAttribute("tabindex",visible?"0":"-1");
+      if(!visible)continue;
+      polygon.setAttribute("points",points.map(p=>project(p).join(",")).join(" "));
+      if(text){
+        const [x,y]=project(normal),u=horiz.clone().applyQuaternion(inverse),v=vert.clone().applyQuaternion(inverse);
+        // Apply the face's projected 2D basis so the text lies on the face.
+        text.setAttribute("transform",`matrix(${u.x} ${-u.y} ${-v.x} ${v.y} ${x} ${y})`);
+        text.style.display=depth>0.24?"":"none";
       }
-      if (visible) {
-        const [x,y] = project(normal);
-        text.setAttribute("x",x); text.setAttribute("y",y);
-        text.style.display = depth > 0.23 ? "" : "none";
+      if(dot){
+        const center=points.reduce((sum,p)=>sum.add(p),new THREE.Vector3()).multiplyScalar(1/points.length);
+        const [x,y]=project(center);dot.setAttribute("cx",x);dot.setAttribute("cy",y);
       }
+    }
+    for(const {line,text,dir} of this.orientationAxes){
+      const q=dir.clone().applyQuaternion(inverse),x=24+18*q.x,y=94-18*q.y;
+      line.setAttribute("x1",24);line.setAttribute("y1",94);line.setAttribute("x2",x);line.setAttribute("y2",y);
+      text.setAttribute("x",24+23*q.x);text.setAttribute("y",94-23*q.y);
+      text.style.display=Math.hypot(q.x,q.y)>0.3?"":"none";
     }
   }
 
