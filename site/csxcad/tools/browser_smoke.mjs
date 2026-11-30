@@ -437,6 +437,14 @@ try {
     for (const key of ["position","rotation","target"]) assert.ok(after[key].every((v,i)=>Math.abs(v-beforeProjection[key][i])<1e-8),key+" changed");
     assert.ok(Math.abs(after.scale-beforeProjection.scale)<1e-8,"projection scale changed");
   }
+  const assertNavigatorCorner=async p=>{
+    const rect=await p.locator("#viewNavigator").evaluate(el=>{
+      const n=el.getBoundingClientRect(),v=el.parentElement.getBoundingClientRect();
+      return {direct:el.parentElement.classList.contains("viewport-wrap"),top:n.top-v.top,right:v.right-n.right};
+    });
+    assert.ok(rect.direct&&rect.top>=0&&rect.top<=6&&rect.right>=0&&rect.right<=6,"Navigator not in canvas corner: "+JSON.stringify(rect));
+  };
+  await assertNavigatorCorner(page);
   const cube=page.locator("#orientationCube");
   assert.equal(await cube.locator("polygon").count(),26);
   assert.equal(await cube.locator("polygon[data-region=face]").count(),6);
@@ -863,6 +871,7 @@ try {
     // Compact chrome must clip its own text, never wrap or paint into neighbors.
     for (const width of [320,390]) {
       await mobilePage.setViewportSize({width,height:844});
+      await assertNavigatorCorner(mobilePage);
       const layout=await mobilePage.evaluate(()=>{
         const buttons=[...document.querySelectorAll(".view-presets > button,.toggles > button,.mobile-nav > button")];
         return buttons.map(b=>{

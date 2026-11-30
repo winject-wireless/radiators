@@ -1074,8 +1074,8 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 #meshSettings .mesh-shared-settings .refinement-head strong {flex:1;min-width:0;}
 
 /* Camera-aligned CAD navigator. Only its hit regions intercept the canvas. */
-.view-toolbar.top-left { padding-right:132px; }
-.view-toolbar > .view-navigator { position:absolute; top:0; right:0; width:128px; height:128px; pointer-events:none; }
+.view-toolbar.top-left { right:140px; }
+.viewport-wrap > .view-navigator { position:absolute; top:4px; right:4px; width:128px; height:128px; z-index:6; pointer-events:none; }
 .view-navigator[hidden] { display:none; }
 .orientation-cube { display:block; width:100%; height:100%; overflow:visible; pointer-events:none; touch-action:none; }
 .orientation-cube polygon { pointer-events:auto; cursor:pointer; fill:#c9d6e0; stroke:#c9d6e0; stroke-width:.8; stroke-linejoin:round; }
@@ -1099,7 +1099,7 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 .projection-icon [data-projection-icon="orthographic"],.projection-icon[data-projection="orthographic"] [data-projection-icon="perspective"] { display:none; }
 .projection-icon[data-projection="orthographic"] [data-projection-icon="orthographic"] { display:inline; }
 @media (max-width:760px), (max-height:520px) and (max-width:1000px) {
-  .view-toolbar.top-left { padding-right:0; }
-  .view-toolbar.top-left > .toggles { grid-column:1/-1; justify-self:start; max-width:100%; }
-  .view-toolbar > .view-navigator { top:100%; right:0; width:118px; height:118px; }
+  .view-toolbar.top-left { right:calc(110px + var(--safe-r)); grid-template-columns:minmax(0,1fr); }
+  .view-toolbar.top-left > .toggles { grid-column:1/-1; max-width:100%; }
+  .viewport-wrap > .view-navigator { top:4px; right:calc(4px + var(--safe-r)); width:102px; height:102px; }
 }
