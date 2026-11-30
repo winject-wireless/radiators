@@ -451,9 +451,23 @@ try {
   assert.equal(await cube.locator("polygon[data-region=edge]").count(),12);
   assert.equal(await cube.locator("polygon[data-region=corner]").count(),8);
   assert.equal(await cube.locator("[data-view-step]").count(),6);
+  // Focus feedback must follow the SVG region, never draw a rectangular UA ring.
+  const focusTarget=cube.locator('polygon[data-direction="0,-1,0"]');
+  await focusTarget.focus();
+  assert.equal(await focusTarget.evaluate(el=>getComputedStyle(el).outlineStyle),"none");
+  await focusTarget.evaluate(el=>el.blur());
+  // The corner geometry itself (not just its decorative dot) must be enlarged.
+  const cornerArea=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    const region=v.orientationFaces.find(r=>r.polygon.dataset.direction==="1,-1,1");
+    const p=region.points;
+    return p[1].clone().sub(p[0]).cross(p[2].clone().sub(p[0])).length()/2;
+  });
+  assert.ok(cornerArea>0.14,"Corner hit region is too small: "+cornerArea);
   for (const [direction,region] of [[[1,-1,1],"corner"],[[1,-1,0],"edge"],[[0,-1,0],"face"]]) {
     const cell=cube.locator(`polygon[data-direction="${direction.join(",")}"][data-region="${region}"]:visible`).first();
     await cell.click();
+    assert.equal(await cell.evaluate(el=>document.activeElement===el),false,"Pointer activation retained SVG focus");
     const pose=await cameraPose();
     const delta=pose.position.map((v,i)=>v-pose.target[i]);
     const norm=Math.hypot(...delta),expected=Math.hypot(...direction);
