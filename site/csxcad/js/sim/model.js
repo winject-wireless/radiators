@@ -2,7 +2,7 @@
 // up to fdtd.Run(), using the same CSXCAD / openEMS python semantics (install_geometry,
 // ports.LumpedPort, CreateNF2FFBox), so the XML matches what the Python simulator writes.
 // Input: a resolved, script-expanded schema v2 config (see editor expandResolved()).
-import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds } from "../geometry.js";
+import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds, worldPort } from "../geometry.js";
 import { setupMesh, boundaryInfo } from "./mesh.js";
 import { meshStatistics } from "./diagnostics.js";
 import { prepareDiagnostics, diagnosticXML } from "./wasm-diagnostics.js";
@@ -222,7 +222,7 @@ export function buildModel(config, {meshOnly=false}={}) {
   }
 
   // ports
-  const ports = config.ports ?? config.sources ?? [];
+  const ports = (config.ports ?? config.sources ?? []).map(worldPort);
   require(ports.length > 0, "At least one port is required");
   const active = ports.filter(p => p.excite ?? p.enabled ?? false);
   require(active.length === 1, "Exactly one port must be excited in each FDTD run");

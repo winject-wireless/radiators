@@ -2,7 +2,7 @@
 // antennas/simulate_v2.py enforces before it starts openEMS. Passing these
 // does not mean the model is electrically sound (feed, mesh convergence).
 
-import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate, coaxPortSpec, portBounds } from "./geometry.js";
+import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate, coaxPortSpec, portBounds, worldPort, worldRefinement } from "./geometry.js";
 import { installGeometry, lumpedAttributes, validateLumpedGeometry } from "./sim/model.js";
 import { setupMesh, objectMeshSeeds, objectMeshRegions, rodSections } from "./sim/mesh.js";
 
@@ -216,6 +216,11 @@ export function checkCase(cfg) {
   const warn = (where, msg, ref) => out.push({ level: "warn", where, msg, ref });
   const tryv = (fn, where, ref) => { try { return fn(); } catch (e) { err(where, e.message, ref); return null; } };
 
+  // Work in world coordinates without changing the editor's saved local model.
+  const portsKey=cfg.ports!=null?"ports":"sources";
+  const portsWorld=(cfg[portsKey]??[]).map((p,i)=>tryv(()=>worldPort(p),"port "+(p?.name??i+1),{kind:"port",index:i})??p);
+  const refinements=cfg.mesh?.refinements?.map((r,i)=>tryv(()=>worldRefinement(r),"mesh refinement "+(i+1),{kind:"refinement",index:i})??r);
+  cfg={...cfg,[portsKey]:portsWorld,...(refinements?{mesh:{...cfg.mesh,refinements}}:{})};
   if (cfg.schema_version !== 2) err("document", "schema_version must be 2");
   if (cfg.units !== "mm") err("document", "units must be \"mm\"");
   if (!cfg.name) err("document", "Simulation needs a nonempty name");

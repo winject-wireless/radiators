@@ -3,7 +3,7 @@
 // antennas/simulate_v2.py setup_mesh / v2_geometry.add_local_mesh, including the numpy
 // semantics they rely on, so the editor produces the same grid as the Python simulator.
 
-import { coaxPortSpec } from "../geometry.js";
+import { coaxPortSpec, worldRefinement } from "../geometry.js";
 
 // ---- numpy helpers -------------------------------------------------------
 const uniqueSorted = a => {
@@ -355,8 +355,9 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
       if (Math.max(...hi.map((v, i) => v - lo[i])) <= maxSpan) addRegion(lo,hi,step);
     }
   }
-  for (const r of m.refinements ?? []) {
-    if(r?.enabled===false)continue;
+  for (const local of m.refinements ?? []) {
+    if(local?.enabled===false)continue;
+    const r=worldRefinement(local);
     require(r.stop.every((v, i) => v > r.start[i]), "mesh refinement stop <= start");
     addRegion(r.start,r.stop,r.resolution_mm);
   }

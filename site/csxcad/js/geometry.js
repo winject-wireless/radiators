@@ -70,6 +70,43 @@ export function transformer(g) {
     m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + shift[2],
   ];
 }
+// Ports and refinement boxes must stay aligned to the Cartesian FDTD grid.
+// Use an exact signed permutation (no tiny sin/cos residual mesh planes).
+export function gridTransform(object, label="Object") {
+  const t=object.transform??{};
+  const rot=vec3(t.rotate_deg??[0,0,0],label+" rotation");
+  if(rot.some(v=>Math.abs(v/90-Math.round(v/90))>1e-9))
+    throw Error(label+" supports rotations in 90° steps only");
+  const m=rotationMatrix(rot.map(v=>Math.round(v/90)*90)).map(row=>row.map(v=>Math.round(v)||0));
+  const shift=vec3(t.translate??[0,0,0],label+" translation");
+  return {
+    fwd:p=>m.map((row,i)=>row.reduce((s,v,j)=>s+v*p[j],shift[i])),
+    inv:p=>[0,1,2].map(j=>m.reduce((s,row,i)=>s+row[j]*(p[i]-shift[i]),0)),
+    dir:p=>m.map(row=>row.reduce((s,v,j)=>s+v*p[j],0)),
+    axis:d=>{const k=["x","y","z"].indexOf(d);if(k<0)throw Error(label+" direction must be x/y/z");return "xyz"[m.findIndex(row=>row[k]!==0)];},
+    rotated:rot.some(v=>v!==0), shift
+  };
+}
+export function worldPort(p) {
+  if(!p?.transform)return p;
+  const xf=gridTransform(p,"Port"), {transform,...out}=p;
+  out.start=xf.fwd(vec3(p.start,"port.start"));
+  out.stop=xf.fwd(vec3(p.stop,"port.stop"));
+  for(const k of ["direction","propagation_direction","excitation_direction"])
+    if(p[k]!=null)out[k]=xf.axis(p[k]);
+  if((p.type==="lumped"||p.type==="lumped_port")&&p.direction==null&&p.excitation_direction==null)out.direction=xf.axis("z");
+  return out;
+}
+export function worldRefinement(r) {
+  if(!r?.transform||r.enabled===false)return r;
+  const a=vec3(r.start,"refinement.start"), b=vec3(r.stop,"refinement.stop");
+  if(a.some((v,i)=>b[i]<=v))throw Error("Refinement stop must exceed start in local coordinates");
+  const xf=gridTransform(r,"Refinement"), {transform,...out}=r;
+  const u=xf.fwd(a),v=xf.fwd(b);
+  out.start=u.map((x,i)=>Math.min(x,v[i]));out.stop=u.map((x,i)=>Math.max(x,v[i]));
+  return out;
+}
+
 const isRotated = g => (g.transform?.rotate_deg || [0, 0, 0]).some(v => v !== 0);
 
 export function helixPoints(g) {
