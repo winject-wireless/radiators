@@ -3136,7 +3136,7 @@ async function boot() {
   document.addEventListener("click", e => { if (!e.target.closest(".menu, .menu-wrap, .add-wrap")) closeMenus(); });
   const projectionToggle = $("projectionToggle");
   function syncProjection() {
-    const ortho = viewport.camera.isOrthographicCamera;
+    const ortho = !!viewport.camera.isOrthographicCamera;
     projectionToggle.setAttribute("aria-pressed", String(ortho));
     projectionToggle.querySelector(".control-label").textContent = ortho ? "Iso" : "Persp";
     projectionToggle.title = ortho ? "Switch to perspective projection" : "Switch to isometric (orthographic) projection";

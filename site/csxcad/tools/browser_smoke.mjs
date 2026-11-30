@@ -413,7 +413,7 @@ try {
     const distance = camera.position.distanceTo(controls.target);
     return {position:camera.position.toArray(),rotation:camera.quaternion.toArray(),
       target:controls.target.toArray(),scale:camera.projectionMatrix.elements[5]/(camera.isOrthographicCamera?1:distance),
-      ortho:camera.isOrthographicCamera,linked:controls.object===camera&&gizmo.camera===camera};
+      ortho:!!camera.isOrthographicCamera,linked:controls.object===camera&&gizmo.camera===camera};
   });
   await page.evaluate(() => {
     const v = window.__csxcad.viewport;
