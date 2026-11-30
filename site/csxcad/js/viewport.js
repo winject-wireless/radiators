@@ -990,6 +990,9 @@ export class Viewport {
     const activate = (el,label,fn) => {
       el.setAttribute("role","button"); el.setAttribute("aria-label",label);
       const title=make("title"); title.textContent=label; el.append(title);
+      // Pointer activation should not draw Chromium's rectangular SVG focus ring.
+      // Keep tabindex and the polygon-shaped focus indicator for keyboard users.
+      el.addEventListener("pointerdown",e=>e.preventDefault());
       el.addEventListener("click",fn);
       el.addEventListener("keydown",e=>{
         if(e.key==="Enter"||e.key===" "){e.preventDefault();fn();}
@@ -998,7 +1001,7 @@ export class Viewport {
     this.orientationFaces = [];
     const body=make("g",{class:"cube-body"}); svg.append(body);
     const names=[["Left","Right"],["Front","Back"],["Bottom","Top"]];
-    const bevel=0.73;
+    const bevel=0.56; // wider chamfers give corners a substantially larger hit area
     // A genuinely chamfered cube: one region per physical face, edge or corner.
     // The central panels, bevels and corners have independent hit targets.
     for (let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++){
@@ -1040,7 +1043,7 @@ export class Viewport {
         text=make("text",{"text-anchor":"middle","dominant-baseline":"central",class:"cube-face-label"});
         text.textContent=label;group.append(text);
       }else if(region==="corner"){
-        dot=make("ellipse",{class:"cube-corner-dot",rx:1.5,ry:1.5});group.append(dot);
+        dot=make("ellipse",{class:"cube-corner-dot",rx:2.3,ry:2.3});group.append(dot);
       }
       body.append(group);
       this.orientationFaces.push({normal,group,polygon,points,text,dot,horiz,vert});
