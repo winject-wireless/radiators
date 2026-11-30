@@ -793,6 +793,12 @@ try {
   await page.waitForFunction(()=>matchMedia("(max-width:760px)").matches);
   const toolbar=await page.locator(".view-toolbar.top-left").boundingBox();
   assert.ok(toolbar.height<150,"Mobile toolbar too tall: "+toolbar.height);
+  await assertNavigatorCorner(page);
+  const casePatternRow=await page.evaluate(()=>{
+    const a=document.querySelector("#caseWrap").getBoundingClientRect(),b=document.querySelector("#patternWrap").getBoundingClientRect();
+    return Math.abs(a.top-b.top)<1&&a.right<=b.left+1;
+  });
+  assert.ok(casePatternRow,"Case and pattern selectors should share a mobile toolbar row");
   const probe=await page.locator("#probeReadout").boundingBox();
   assert.ok(probe && probe.height<140,"Mobile probe too tall");
   // ResizeObserver and the on-demand renderer may settle on different frames.

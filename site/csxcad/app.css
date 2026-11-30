@@ -1099,7 +1099,9 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 .projection-icon [data-projection-icon="orthographic"],.projection-icon[data-projection="orthographic"] [data-projection-icon="perspective"] { display:none; }
 .projection-icon[data-projection="orthographic"] [data-projection-icon="orthographic"] { display:inline; }
 @media (max-width:760px), (max-height:520px) and (max-width:1000px) {
-  .view-toolbar.top-left { right:calc(110px + var(--safe-r)); grid-template-columns:minmax(0,1fr); }
+  .view-toolbar.top-left { right:calc(110px + var(--safe-r)); grid-template-columns:repeat(2,minmax(0,1fr)); }
   .view-toolbar.top-left > .toggles { grid-column:1/-1; max-width:100%; }
+  .view-toolbar.top-left > .case-select select { min-width:0; flex:1 1 0; }
+  .view-toolbar.top-left:has(#patternWrap[hidden]) > #caseWrap { grid-column:1/-1; }
   .viewport-wrap > .view-navigator { top:4px; right:calc(4px + var(--safe-r)); width:102px; height:102px; }
 }
