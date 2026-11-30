@@ -1108,3 +1108,7 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
   .view-toolbar.top-left:has(#patternWrap[hidden]) > #caseWrap { grid-column:1/-1; }
   .viewport-wrap > .view-navigator { top:4px; right:calc(4px + var(--safe-r)); width:102px; height:102px; }
 }
+
+/* Turn and phase inputs: numeric/expression field plus compact display-unit selector. */
+.angular-unit-control { display:grid; grid-template-columns:minmax(0,1fr) 68px; align-items:start; gap:4px; min-width:0; }
+.angular-unit-control > select { width:100%; min-width:0; }

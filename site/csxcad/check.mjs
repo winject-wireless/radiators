@@ -308,6 +308,24 @@ assert.throws(() => expandScripts({ materials: [], scripts: { t: { source: SCRIP
   assert.throws(() => normalizeSpec({ n: { type: "int", default: 1, more: "yes" } }), /more must be true or false/);
 }
 
+
+// Fractional turn and phase input: canonical turns and canonical degrees.
+assert.equal(parseUnitField("90 deg","T","T"),0.25);
+assert.equal(parseUnitField("0.25T","°","°"),90);
+assert.ok(Math.abs(parseUnitField("1 deg","T","T")-1/360)<1e-14);
+assert.equal(parseUnitField("90","T","°"),0.25);
+assert.equal(parseUnitField("-0.125 T","°","°"),-45);
+assert.equal(formatUnitField(0.25,"T","°"),"90");
+assert.equal(formatUnitField(90,"°","T"),"0.25");
+assert.ok(Math.abs(resolveTemplate(parseUnitField("{a} deg","T","T"),{a:90})-.25)<1e-12);
+{
+  const x=expandScripts({materials:[{name:"m",type:"pec"}],geometry:[{name:"match",script:"helix",args:{origin:[0,0,0],diameter:40,height:2,turns:0.25,phase:90,wire_diameter:2,material:"m"}}]},editorRun);
+  const pts=x.geometry[0].points;
+  assert.equal(pts.length,7);
+  assert.ok(Math.abs(pts[0][0])<1e-9&&Math.abs(pts[0][1]-20)<1e-9);
+  assert.ok(Math.abs(pts.at(-1)[0]+20)<1e-9&&Math.abs(pts.at(-1)[1])<1e-9&&Math.abs(pts.at(-1)[2]-2)<1e-9);
+}
+
 // Built-in helix script == the legacy helix shape's wire points
 {
   const hg = { origin: [1, 2, 3], axis: [0.3, -0.2, 1], diameter: 18, height: 30, turns: 5.25, wire_diameter: 1, phase_deg: 45, segments_per_turn: 20 };

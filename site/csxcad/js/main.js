@@ -506,9 +506,12 @@ function setPath(obj, path, value) {
 
 // ---------------------------------------------------------------- fields
 // A numeric/expression field bound to a document path.
-function numField(path, { optional = false, def, int = false, unit, placeholder, onLive, aria, prepare, step, write } = {}) {
+// Angular selectors are presentation-only; stored values stay canonical.
+const angularFieldUnits=new Map();
+function numField(path, { optional = false, def, int = false, unit, unitChoices, placeholder, onLive, aria, prepare, step, write } = {}) {
   const typed=unitGroup(unit);
-  const preferred=typed?displayUnit(unit,state.doc.workspace_units):unit;
+  const presentationKey=JSON.stringify([path,unit]);
+  let preferred=unitChoices ? (angularFieldUnits.get(presentationKey)||unitChoices[0]) : typed?displayUnit(unit,state.doc.workspace_units):unit;
   const display=v=>typed?formatUnitField(v,unit,preferred):valueToField(v);
   const displayNumber=v=>typed?displayedNumber(v,unit,preferred):v;
   const parse=text=>typed?parseUnitField(text,unit,preferred):fieldToValue(text);
@@ -576,6 +579,18 @@ function numField(path, { optional = false, def, int = false, unit, placeholder,
   if (onLive) input.addEventListener("input", () => onLive(input.value));
   fieldRefreshers.push(show);
   show();
+  if(unitChoices){
+    const selector=h("select",{"aria-label":(aria||path.join("."))+" unit"},
+      ...unitChoices.map(u=>h("option",{value:u,text:u==="°"?"deg":u})));
+    selector.value=preferred;
+    selector.addEventListener("change",()=>{
+      preferred=selector.value;
+      angularFieldUnits.set(presentationKey,preferred);
+      input.placeholder=placeholder??(optional&&def!==undefined?display(def):"");
+      show();
+    });
+    return h("div",{class:"angular-unit-control"},wrap,selector);
+  }
   return wrap;
 }
 const fmt = v => typeof v === "number" ? String(+v.toPrecision(8)) : JSON.stringify(v);
@@ -674,7 +689,7 @@ const row = (label, control, cls = "") => h("div", { class: "row " + cls }, h("l
 function fieldFor(def, path) {
   switch (def.type) {
     case "vec3": return vec3Field(path, { label: def.label, unit: def.unit });
-    case "num": return numField(path, { optional: def.optional, def: def.default, unit: def.unit, aria: def.label });
+    case "num": return numField(path, { optional: def.optional, def: def.default, unit: def.unit, unitChoices: def.unitChoices, aria: def.label });
     case "int": return numField(path, { optional: def.optional, def: def.default, int: true, aria: def.label });
     case "select": return selectField(path, def.options, { optional: def.optional, aria: def.label });
     case "material": {
@@ -1718,7 +1733,7 @@ function argControl(i, key, d) {
   switch (t.control) {
     case "vec3": return vec3Field(path, { label: d.label, unit:d.type==="point"?"mm":"", optional: true, defaults: d.default, step: d.step,
       prepare: doc => { if (!Array.isArray(getPath(doc, path))) setPath(doc, path, clone(d.default)); } });
-    case "num": return numField(path, { optional: true, def: d.default, unit: t.unit, aria: d.label, step: d.step });
+    case "num": return numField(path, { optional: true, def: d.default, unit: t.unit, unitChoices: t.unitChoices, aria: d.label, step: d.step });
     case "int": return numField(path, { optional: true, def: d.default, int: true, aria: d.label, step: d.step ?? 1 });
     case "material": return selectField(path, state.doc.materials.map(m => [m.name, `${m.name} (${m.type})`]),
       { optional: true, aria: d.label, emptyLabel: state.doc.materials[0] ? `First material (${state.doc.materials[0].name})` : "—" });
