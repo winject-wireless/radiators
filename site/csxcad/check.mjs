@@ -20,6 +20,32 @@ import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/
 import { buildModel } from "./js/sim/model.js";
 import { sampleDirection, angularValue, defaultProbe, planeSegments } from "./js/sim/radiation.js";
 
+// Camera clipping must enclose the visible mesh and preserve target scale.
+{
+  const {cameraDepthRange,cameraClipPlan}=await import("./js/camera-clip.js");
+  const min=[-250,-250,-200],max=[250,250,386];
+  const forward=[0,1,0],position=[0,-40,0];
+  const input={position,forward,min,max,distance:40,zoom:1,orthographic:false};
+  const p=cameraClipPlan(input);
+  assert.ok(p.shift>0&&p.near>0&&p.far>p.near);
+  assert.ok(Math.abs((40+p.shift)/p.zoom-40)<1e-10);
+  const moved=position.map((x,i)=>x-forward[i]*p.shift);
+  const [lo,hi]=cameraDepthRange(moved,forward,min,max);
+  assert.ok(p.near<lo&&p.far>hi);
+  const stable=cameraClipPlan({...input,position:moved,distance:40+p.shift,zoom:p.zoom});
+  assert.ok(Math.abs(stable.shift)<1e-9);
+  const ortho=cameraClipPlan({...input,zoom:0.02,orthographic:true});
+  assert.equal(ortho.zoom,0.02);
+  assert.ok(ortho.shift>0);
+  const normal=cameraClipPlan({...input,position:[0,-1000,0],distance:1000});
+  assert.equal(normal.shift,0);assert.equal(normal.zoom,1);
+  const diagonal=[1/Math.sqrt(3),1/Math.sqrt(3),1/Math.sqrt(3)];
+  const d=cameraClipPlan({...input,position:[0,0,0],forward:diagonal,distance:10});
+  const range=cameraDepthRange(diagonal.map(x=>-x*d.shift),diagonal,min,max);
+  assert.ok(d.near<range[0]&&d.far>range[1]);
+  console.log("Camera depth and target-scale regression: PASS");
+}
+
 // Coax bounds and mesh features match the native helper for every propagation axis.
 {
   const {coaxPortSpec,coaxCharacteristicOhm,portBounds}=await import("./js/geometry.js");
