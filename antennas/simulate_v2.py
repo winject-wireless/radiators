@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
-from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions
+from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -238,6 +238,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
             value=float(point[i])
             if domain_start[i]<value<domain_stop[i]:
                 mesh.AddLine(axis,value)
+    wire_planes=[[],[],[]]
     for preview in geometry_previews:
         if "start" in preview:
             add_point_planes(preview["start"])
@@ -246,10 +247,13 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
             add_point_planes(preview["center"])
         elif "points" in preview:
             points=preview["points"]
-            # Avoid adding every helix vertex: thousands of almost
-            # coincident lines would explode the grid.
-            add_point_planes(points[0])
-            add_point_planes(points[-1])
+            # Wire centerline endpoints are hints, not material interfaces.
+            # Defer until hard features and local spacing targets are known.
+            for point in (points[0],points[-1]):
+                for i in range(3):
+                    value=float(point[i])
+                    if domain_start[i]<value<domain_stop[i]:
+                        wire_planes[i].append(value)
     for port in port_definitions:
         add_point_planes(port["start"])
         add_point_planes(port["stop"])
@@ -299,7 +303,9 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
     boundary = cfg["domain"].get("boundary", ["PML_8"] * 6)
     bounds = geometry_bounds + source_bounds
     for i, axis in enumerate("xyz"):
-        seeds = sorted(set(mesh.GetLines(axis)))
+        axis_regions=[(lo[i],hi[i],step) for lo,hi,step in regions]+object_regions[i]
+        seeds = optional_wire_planes(mesh.GetLines(axis),wire_planes[i],axis_regions,resolution)
+        mesh.SetLines(axis,seeds)
         mesh.SmoothMeshLines(axis, resolution, growth)
         lines = mesh.GetLines(axis)
         added = False
@@ -328,7 +334,6 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
         if added:
             mesh.SetLines(axis, sorted(seeds))
             mesh.SmoothMeshLines(axis, resolution, growth)
-        axis_regions=[(lo[i],hi[i],step) for lo,hi,step in regions]+object_regions[i]
         if axis_regions:
             base_lines=list(mesh.GetLines(axis))
             def boundary_offset(bc):

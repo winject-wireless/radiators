@@ -294,6 +294,18 @@ export function objectMeshRegions(geometry,bounds,uniform=false){
   return axes;
 }
 
+// Match optional_wire_planes in antennas/mesh_refinement.py. Wire centerline
+// endpoints are optional hints; never move hard material or feed planes.
+export function optionalWirePlanes(hard,candidates,regions,resolution){
+  const kept=new Set(hard);
+  for(const value of uniqueSorted(candidates)){
+    let target=resolution;
+    for(const [lo,hi,step] of regions)if(lo<=value&&value<=hi)target=Math.min(target,step);
+    if([...kept].every(other=>Math.abs(value-other)>=target/2))kept.add(value);
+  }
+  return uniqueSorted([...kept]);
+}
+
 // geometryBounds / sourceBounds: [[lo, hi]]; previews: [{start, stop} | {center} | {points}]
 export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds, de) {
   const m = cfg.mesh;
@@ -325,10 +337,14 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
     for (let i = 0; i < 3; i++) for (const v of [lo[i], hi[i]]) if (ds[i] < v && v < de[i]) grid.add(i, v);
   }
   const addPointPlanes = p => { for (let i = 0; i < 3; i++) { const v = Number(p[i]); if (ds[i] < v && v < de[i]) grid.add(i, v); } };
+  const wirePlanes=[[],[],[]];
   for (const pv of previews) {
     if (pv.start) { addPointPlanes(pv.start); addPointPlanes(pv.stop); }
     else if (pv.center) addPointPlanes(pv.center);
-    else if (pv.points) { addPointPlanes(pv.points[0]); addPointPlanes(pv.points[pv.points.length - 1]); }
+    else if (pv.points) {
+      for(const p of [pv.points[0],pv.points[pv.points.length-1]])
+        for(let i=0;i<3;i++)if(ds[i]<p[i]&&p[i]<de[i])wirePlanes[i].push(Number(p[i]));
+    }
   }
   for (const p of ports) { addPointPlanes(p.start); addPointPlanes(p.stop); }
   const regions=[];
@@ -365,7 +381,9 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
   const boundary = cfg.domain.boundary ?? Array(6).fill("PML_8");
   const bounds = [...geometryBounds, ...sourceBounds];
   for (let i = 0; i < 3; i++) {
-    const seeds = [...grid.lines[i]];
+    const axisRegions=[...regions.map(([lo,hi,step])=>[lo[i],hi[i],step]),...objectRegions[i]];
+    const seeds=optionalWirePlanes(grid.lines[i],wirePlanes[i],axisRegions,resolution);
+    grid.set(i,seeds);
     const lines = SmoothMeshLines(seeds, resolution, growth);
     // Keep the default NF2FF faces strictly outside all geometry and ports.
     // Only subdivide a deficient outer margin, retaining existing feature planes.
@@ -391,7 +409,6 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
       parts.forEach((n, k) => seeds.push(...linspace(margin[k], margin[k + 1], n + 1).slice(1, -1)));
     }
     const baseLines=seeds.length===grid.lines[i].length?lines:SmoothMeshLines(seeds,resolution,growth);
-    const axisRegions=[...regions.map(([lo,hi,step])=>[lo[i],hi[i],step]),...objectRegions[i]];
     if(!axisRegions.length){grid.set(i,baseLines);continue;}
     // Retain enough outer grid planes for the NF2FF surface to remain clear
     // of geometry even if the coarse interior grid is rebuilt.
