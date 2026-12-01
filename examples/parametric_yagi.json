@@ -36,38 +36,10 @@
     "max_cell_mm": 8,
     "growth_ratio": 1.4,
     "max_cells": 5000000,
-    "refinements": [
-      {
-        "start": [
-          -10,
-          -55,
-          -32.5
-        ],
-        "stop": [
-          10,
-          35,
-          32.5
-        ],
-        "resolution_mm": 4
-      },
-      {
-        "start": [
-          -3,
-          -3,
-          -3
-        ],
-        "stop": [
-          3,
-          3,
-          3
-        ],
-        "resolution_mm": 0.5,
-        "enabled": true
-      }
-    ]
+    "refinements": []
   },
   "solver": {
-    "max_timesteps": 50000,
+    "max_timesteps": 200000,
     "end_criteria": 0.0001,
     "resources": {
       "cpus": 12,
@@ -112,6 +84,13 @@
             "$expr": "gap/2"
           }
         ]
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.25,
+          0.25,
+          0.25
+        ]
       }
     },
     {
@@ -140,6 +119,13 @@
           {
             "$expr": "-gap/2"
           }
+        ]
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.25,
+          0.25,
+          0.25
         ]
       }
     },
@@ -172,6 +158,13 @@
           },
           0
         ]
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.25,
+          0.25,
+          0.25
+        ]
       }
     },
     {
@@ -203,6 +196,13 @@
           },
           0
         ]
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.25,
+          0.25,
+          0.25
+        ]
       }
     }
   ],
@@ -215,14 +215,14 @@
         0,
         0,
         {
-          "$expr": "-gap/2-0.5"
+          "$expr": "-gap/2"
         }
       ],
       "stop": [
         0,
         0,
         {
-          "$expr": "gap/2+0.5"
+          "$expr": "gap/2"
         }
       ],
       "direction": "z",
