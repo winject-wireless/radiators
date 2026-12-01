@@ -718,7 +718,11 @@ const bundledHelix=JSON.parse(fs.readFileSync(path.join(repo,"examples/results/2
 const helixResolved=expandScripts(resolveCase(helixExample,parameterSets(helixExample)[0].parameters),editorRun);
 assert.ok(sameResolvedInput(helixResolved,bundledHelix.editor_resolved_config),"Bundled helix resolved input mismatch");
 const changedHelix=structuredClone(helixResolved);
-changedHelix.mesh.refinements[1].resolution_mm*=2;
+assert.deepEqual(helixResolved.geometry.find(g=>g.name==="helix/coil").mesh.resolution_xyz_mm,[0.5,0.5,0.5]);
+assert.deepEqual(helixResolved.geometry.find(g=>g.name==="matching_post").mesh.resolution_xyz_mm,[0.5,0.5,0.5]);
+assert.deepEqual(helixResolved.ports[0].start,[19.5,0,0]);
+assert.deepEqual(helixResolved.ports[0].stop,[19.5,0,5.5]);
+changedHelix.geometry.find(g=>g.name==="helix/coil").mesh.resolution_xyz_mm[0]*=2;
 assert.equal(sameResolvedInput(changedHelix,bundledHelix.editor_resolved_config),false,"Changed mesh must not match bundled result");
 assert.ok(sameResolvedInput({p:[19.5,-3.58e-15]},{p:[19.499999999999996,0]}));
 assert.equal(sameResolvedInput({p:[19.5,0]},{p:[19.50001,0]}),false);
