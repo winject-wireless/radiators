@@ -286,6 +286,9 @@ export const STARTER = {
       ],
       "radius": {
         "$param": "r"
+      },
+      "mesh": {
+        "cells_across_radius": 8
       }
     },
     {
@@ -308,6 +311,9 @@ export const STARTER = {
       ],
       "radius": {
         "$param": "r"
+      },
+      "mesh": {
+        "cells_across_radius": 8
       }
     }
   ],
