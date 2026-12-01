@@ -35,51 +35,12 @@
   "mesh": {
     "max_cell_mm": 6,
     "growth_ratio": 1.4,
-    "max_cells": 20000000,
-    "refinements": [
-      {
-        "start": [
-          {
-            "$expr": "-D*0.6"
-          },
-          {
-            "$expr": "-D*0.6"
-          },
-          0
-        ],
-        "stop": [
-          {
-            "$expr": "D*0.6"
-          },
-          {
-            "$expr": "D*0.6"
-          },
-          {
-            "$expr": "H+gap+3"
-          }
-        ],
-        "resolution_mm": 1,
-        "enabled": true
-      },
-      {
-        "start": [
-          11,
-          -8,
-          -5.1
-        ],
-        "stop": [
-          28,
-          8,
-          11.6
-        ],
-        "resolution_mm": 0.25,
-        "enabled": true
-      }
-    ]
+    "max_cells": 200000000,
+    "refinements": []
   },
   "solver": {
-    "max_timesteps": 50000,
-    "end_criteria": 0.000001,
+    "max_timesteps": 500000,
+    "end_criteria": 0.0001,
     "resources": {
       "cpus": 12,
       "memory_gib": 24
@@ -137,6 +98,15 @@
           0,
           -2
         ]
+      },
+      "mesh_overrides": {
+        "coil": {
+          "resolution_xyz_mm": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
       }
     },
     {
@@ -182,6 +152,13 @@
             "$param": "gap"
           }
         ]
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.5,
+          0.5,
+          0.5
+        ]
       }
     }
   ],
@@ -193,13 +170,13 @@
       "start": [
         19.5,
         0,
-        -0.1
+        0
       ],
       "stop": [
         19.5,
         0,
         {
-          "$expr": "gap+0.1"
+          "$param": "gap"
         }
       ],
       "direction": "z",
