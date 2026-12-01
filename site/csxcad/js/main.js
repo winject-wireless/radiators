@@ -1964,12 +1964,12 @@ function renderMeshSettings(){
   const geometry=doc.geometry||[];
   const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>g.enabled!==false);
   const meshMode=m=>m?.enabled===false?"off":m?.resolution_xyz_mm!=null?"xyz":m?.resolution_mm!=null?"absolute":m?.cells_across_radius!=null?"relative":"off";
-  const meshSummary=m=>meshMode(m)==="xyz"?(Array.isArray(m.resolution_xyz_mm)&&m.resolution_xyz_mm.length===3?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":"Invalid XYZ resolution"):meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm (legacy)":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r (legacy)":"Global / box";
+  const meshSummary=m=>meshMode(m)==="xyz"?(Array.isArray(m.resolution_xyz_mm)&&m.resolution_xyz_mm.length===3?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":"Invalid XYZ resolution"):meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r":"Global / box";
   const meshFields=(path,name,g)=>{
     const raw=getPath(doc,path),mode=meshMode(raw);
     const options=[["off","Global / box"],["xyz","XYZ bounding box"]];
-    if(mode==="relative")options.push(["relative","Legacy · cells/radius"]);
-    if(mode==="absolute")options.push(["absolute","Legacy · transverse mm"]);
+    if(mode==="relative")options.push(["relative","Cells / radius"]);
+    if(mode==="absolute")options.push(["absolute","Transverse resolution (mm)"]);
     const select=h("select",{"aria-label":name+" mesh mode"},...options.map(([v,label])=>h("option",{value:v,text:label})));
     select.value=mode;
     const number=v=>{try{return Number(resolveTemplate(v,state.derived.params));}catch{return NaN;}};
@@ -2016,7 +2016,7 @@ function renderMeshSettings(){
       fields.push(h("p",{class:"hint",text:"Blank axes inherit the global/box grid. Finest overlapping target wins."}));
     }else if(mode==="relative")fields.push(row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius",write:(d,v)=>write(d,"relative",v)})));
     else if(mode==="absolute")fields.push(row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution",write:(d,v)=>write(d,"absolute",v)})));
-    if(mode==="relative"||mode==="absolute")fields.push(h("p",{class:"hint",text:"Legacy rod override retained; choose XYZ bounding box to refine any axis."}));
+    if(mode==="relative"||mode==="absolute")fields.push(h("p",{class:"hint",text:"Transverse refinement applies to the rod cross-section; choose XYZ bounding box to refine any axis."}));
     return fields;
   };
   const childRows=(g,i)=>{
