@@ -1170,10 +1170,47 @@ try {
     assert.ok(render.every(r=>r.visible&&r.opaque&&r.front&&r.hit>0),"Closed metal shells must expose their near faces");
     assert.ok(render.every(r=>r.toon&&r.outline&&r.edges),"CAD solids must have cel shading and outlines");
     assert.ok(render.slice(0,2).every(r=>r.flatCap&&r.smoothWall),"Shell cap and wall normals must remain separate");
-    await mobilePage.evaluate(()=>{
-      const v=window.__csxcad.viewport;v.controls.target.set(0,0,1);v.camera.position.set(0,-.25,1);v.controls.update();v.markDirty();
+    // A close mobile dolly must not slice the shell/cap assembly. The depth
+    // planner backs the physical eye away and compensates with lens zoom;
+    // a tiny absolute near plane is neither required nor sufficient.
+    const closeView=await mobilePage.evaluate(async()=>{
+      const {cameraDepthRange}=await import("./js/camera-clip.js");
+      const v=window.__csxcad.viewport;
+      v.setProjection(false);
+      const damping=v.controls.enableDamping;
+      v.controls.enableDamping=false;
+      try{
+        v.controls.update();
+        v.controls.target.set(0,0,1);
+        v.camera.position.set(0,-.25,1);
+        v.camera.zoom=1;
+        v.camera.updateProjectionMatrix();
+        v.controls.update();
+        const initialScale=v.camera.projectionMatrix.elements[5]/v.camera.position.distanceTo(v.controls.target);
+        const initialPosition=v.camera.position.toArray();
+        v.markDirty();
+        // Observe the real render loop, not just the depth planner in isolation.
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const {camera}=v;
+        const bounds=v.bounds.clone();
+        if(v.domainBox&&(v.options.domain||v.meshView.children.length))bounds.union(v.domainBox);
+        for(const group of [v.meshView,v.pecView,v.radiation,v.sections,v.diagnosticObjects])
+          if(group.visible&&group.children.length)bounds.union(new bounds.constructor().setFromObject(group));
+        if(v.grid?.visible)bounds.union(new bounds.constructor().setFromObject(v.grid));
+        const forward=camera.getWorldDirection(camera.position.clone()).toArray();
+        const position=camera.position.toArray();
+        const [lo,hi]=cameraDepthRange(position,forward,bounds.min.toArray(),bounds.max.toArray());
+        return {initialScale,scale:camera.projectionMatrix.elements[5]/camera.position.distanceTo(v.controls.target),
+          initialPosition,position,forward,target:v.controls.target.toArray(),near:camera.near,far:camera.far,lo,hi};
+      }finally{v.controls.enableDamping=damping;}
     });
-    await mobilePage.waitForFunction(()=>window.__csxcad.viewport.camera.near<.001,{}, {timeout:5000});
+    assert.ok(closeView.near>0&&closeView.near<closeView.lo&&closeView.far>closeView.hi,
+      "Mobile close-up clips the scene: "+JSON.stringify(closeView));
+    assert.ok(Math.abs(closeView.scale/closeView.initialScale-1)<1e-8,"Mobile depth compensation changed zoom");
+    assert.deepEqual(closeView.target,[0,0,1],"Mobile depth compensation changed orbit target");
+    assert.ok(closeView.position[1]<closeView.initialPosition[1]&&Math.abs(closeView.position[0])<1e-8&&Math.abs(closeView.position[2]-1)<1e-8,
+      "Mobile close-up must back the eye away along the viewing axis");
+    console.log("Mobile close-up shell/cap frustum and compensated zoom: PASS");
   } finally {await phone.close();}
   // Deletion is scoped to one exact revision, survives reload, and does not
   // recreate a deleted active draft during automatic archive on navigation.
