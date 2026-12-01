@@ -1017,6 +1017,8 @@ export class Viewport {
     const camera = orthographic ? this.orthographic : this.perspective;
     if (camera === old) return;
     this._focus = null;
+    // Finish depth compensation on the source camera before matching its scale.
+    this._updateClipPlanes();
     const distance = Math.max(1e-9, old.position.distanceTo(this.controls.target));
     const halfHeight = old.isOrthographicCamera
       ? (old.top - old.bottom) / (2 * old.zoom)
@@ -1052,6 +1054,7 @@ export class Viewport {
     if (resetUp) this.camera.up.set(0,0,1);
     this.camera.position.copy(this.controls.target).addScaledVector(dir.normalize(), distance);
     this.controls.update();
+    this._updateClipPlanes();
     this.controls.enableDamping = damping;
     this._dirty = true;
     this.updateOrientationCube();
@@ -1074,6 +1077,7 @@ export class Viewport {
       dir.applyAxisAngle(axis, (action === "left" || action === "up" ? 1 : -1)*Math.PI/4);
       this.snapDirection(dir.toArray(), false);
     }
+    this._updateClipPlanes();
     this.controls.enableDamping = damping;
     this._dirty = true;
     this.updateOrientationCube();

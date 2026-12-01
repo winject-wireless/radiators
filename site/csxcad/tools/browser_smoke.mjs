@@ -460,27 +460,58 @@ try {
       target:controls.target.toArray(),scale:camera.projectionMatrix.elements[5]/(camera.isOrthographicCamera?1:distance),
       ortho:!!camera.isOrthographicCamera,linked:controls.object===camera&&gizmo.camera===camera};
   });
-  await page.evaluate(() => {
-    const v = window.__csxcad.viewport;
-    v.setProjection(false);
-    v.controls.target.addScalar(12);
-    v.camera.position.copy(v.controls.target).add({x:25,y:-17,z:13});
-    v.camera.zoom=1.7;
-    v.camera.updateProjectionMatrix();
-    v.controls.update();
-  });
-  const beforeProjection = await cameraPose();
+  // Test an ordinary view and a close dolly. Establish the actual rendered
+  // camera before recording the pose: depth compensation may move its physical
+  // eye while retaining the virtual eye's target-plane scale.
   const projection = page.locator("#projectionToggle");
-  for (const ortho of [true,false]) {
-    await projection.click();
-    const after = await cameraPose();
-    assert.equal(after.ortho,ortho);
-    assert.equal(await projection.getAttribute("aria-pressed"),String(ortho));
-    assert.equal(await projection.getAttribute("data-projection"),ortho?"orthographic":"perspective");
-    assert.ok(await projection.locator(`[data-projection-icon="${ortho?"orthographic":"perspective"}"]`).isVisible());
-    assert.ok(after.linked);
-    for (const key of ["position","rotation","target"]) assert.ok(after[key].every((v,i)=>Math.abs(v-beforeProjection[key][i])<1e-8),key+" changed");
-    assert.ok(Math.abs(after.scale-beforeProjection.scale)<1e-8,"projection scale changed");
+  let beforeProjection;
+  for (const close of [false,true]) {
+    const depth = await page.evaluate(close => {
+      const v = window.__csxcad.viewport;
+      v.setProjection(false);
+      const damping = v.controls.enableDamping;
+      v.controls.enableDamping = false;
+      v.controls.update();
+      const center = v.bounds.getCenter(v.controls.target.clone());
+      v.controls.target.copy(center).addScalar(12);
+      const factor = close ? 1 : Math.max(40,v.bounds.getSize(center).length());
+      v.camera.position.copy(v.controls.target).add({x:25*factor,y:-17*factor,z:13*factor});
+      v.camera.zoom=close?1.7:1;
+      v.camera.updateProjectionMatrix();
+      v.controls.update();
+      const initialScale=v.camera.projectionMatrix.elements[5]/v.camera.position.distanceTo(v.controls.target);
+      v._updateClipPlanes();
+      v.camera.updateMatrixWorld();
+      const finalScale=v.camera.projectionMatrix.elements[5]/v.camera.position.distanceTo(v.controls.target);
+      const forward=v.camera.getWorldDirection(center).toArray();
+      const bounds=v.bounds.clone();
+      if(v.domainBox&&(v.options.domain||v.meshView.children.length))bounds.union(v.domainBox);
+      for(const group of [v.meshView,v.pecView,v.radiation,v.sections,v.diagnosticObjects])
+        if(group.visible&&group.children.length)bounds.union(new bounds.constructor().setFromObject(group));
+      if(v.grid?.visible)bounds.union(new bounds.constructor().setFromObject(v.grid));
+      const position=v.camera.position.toArray(), min=bounds.min.toArray(), max=bounds.max.toArray();
+      let lo=0,hi=0;
+      for(let i=0;i<3;i++){
+        const a=(min[i]-position[i])*forward[i],b=(max[i]-position[i])*forward[i];
+        lo+=Math.min(a,b);hi+=Math.max(a,b);
+      }
+      v.controls.enableDamping=damping;
+      return {initialScale,finalScale,lo,hi,near:v.camera.near,far:v.camera.far};
+    },close);
+    assert.ok(Math.abs(depth.initialScale-depth.finalScale)<1e-8,"depth compensation changed scale");
+    assert.ok(depth.near>0&&depth.near<depth.lo&&depth.far>depth.hi,"camera clipping planes do not enclose the scene");
+    beforeProjection = await cameraPose();
+    for (const ortho of [true,false]) {
+      await projection.click();
+      const after = await cameraPose();
+      assert.equal(after.ortho,ortho);
+      assert.equal(await projection.getAttribute("aria-pressed"),String(ortho));
+      assert.equal(await projection.getAttribute("data-projection"),ortho?"orthographic":"perspective");
+      assert.ok(await projection.locator(`[data-projection-icon="${ortho?"orthographic":"perspective"}"]`).isVisible());
+      assert.ok(after.linked);
+      for (const key of ["position","rotation","target"]) assert.ok(after[key].every((v,i)=>Math.abs(v-beforeProjection[key][i])<1e-8),key+" changed");
+      assert.ok(Math.abs(after.scale-beforeProjection.scale)<1e-8,"projection scale changed");
+    }
   }
   const assertNavigatorCorner=async p=>{
     const rect=await p.locator("#viewNavigator").evaluate(el=>{
