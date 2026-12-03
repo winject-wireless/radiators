@@ -171,7 +171,7 @@ export const PATTERN_GRID = cfg => {
   return { theta, phi };
 };
 
-export function buildModel(config, {meshOnly=false}={}) {
+export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
   require(config.schema_version === 2, "simulate_v2 requires schema_version=2");
   require(config.units === "mm", "v2 supports millimetres only");
   const exc = config.excitation ?? {};
@@ -198,7 +198,9 @@ export function buildModel(config, {meshOnly=false}={}) {
     require(!mats.has(m.name), `Duplicate material ${m.name}`);
     mats.set(m.name, { def: m, prims: [] });
   }
+  const hidden=new Set(previewHidden);
   const geometry=(config.geometry??[]).filter(g=>g.enabled!==false);
+  const omitted=new Set((config.geometry??[]).filter((g,i)=>hidden.has(i)));
   require(geometry.length > 0, "At least one enabled geometry object required");
   const geometryBounds = [], previews = [];
   for (const g of geometry) {
@@ -216,7 +218,9 @@ export function buildModel(config, {meshOnly=false}={}) {
     const r = installGeometry(g);
     require(r.lo.every((v, i) => v >= ds[i]) && r.hi.every((v, i) => v <= de[i]),
       `Geometry ${g.name ?? g.shape} must fit inside domain including thickness`);
-    mats.get(g.material).prims.push(r.xml);
+    // Preview visibility removes only primitives from the debug XML. Keep all
+    // original bounds, mesh constraints, ports and diagnostics unchanged.
+    if(!omitted.has(g))mats.get(g.material).prims.push(r.xml);
     previews.push({ shape: g.shape ?? g.type, name: g.name, material: g.material, ...r.preview });
     geometryBounds.push([r.lo, r.hi]);
   }
