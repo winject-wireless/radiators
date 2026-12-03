@@ -1226,7 +1226,11 @@ const simContext = {
       const ex = expandResolved(resolveCase(state.doc, c.parameters));
       if (ex.pending) return { ...base, pending: true };
       if (ex.error) return { ...base, error: ex.error };
-      return { ...base, config: ex.cfg, geometryOwners: ex.owners };
+      // resolveCase drops disabled entries before expansion. Map back to
+      // the original tree indices (including disabled entries before a part).
+      const enabledOwners=state.doc.geometry.flatMap((g,i)=>
+        g?.enabled!==false&&(g?.enabled===undefined||resolveTemplate(g.enabled,c.parameters)!==false)?[i]:[]);
+      return { ...base, config: ex.cfg, geometryOwners: ex.owners.map(i=>enabledOwners[i]) };
     } catch (e) { return { ...base, error: e.message }; }
   },
   getCases() { return state.derived.cases.map(c=>this.getCase(c)); },
