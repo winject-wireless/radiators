@@ -442,6 +442,19 @@ try {
   assert.ok(nativePEC.edges>0&&nativePEC.solid&&nativePEC.pecOnly);
   assert.ok(nativePEC.span>10&&nativePEC.span<200,"PEC coordinates must align with mm CAD");
   assert.match(await page.locator("#pecReadout").textContent(),/[1-9][0-9,]* complete PEC cells/);
+  // The eye toggle is preview-only and must hide native volume as well.
+  const firstPart=original.geometry[0].name;
+  const beforeVisibility=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
+  await page.getByRole("button",{name:"Hide "+firstPart,exact:true}).click();
+  await page.waitForFunction(full=>{
+    const g=window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges")?.geometry;
+    const surface=window.__csxcad.viewport.pecView.getObjectByName("native-pec-volume");
+    return g&&g.index.count/2<full&&surface?.visible;
+  },nativePEC.edges,{timeout:120000});
+  assert.match(await page.locator("#pecReadout").textContent(),/visible objects/);
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),beforeVisibility);
+  await page.getByRole("button",{name:"Show "+firstPart,exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").geometry.index.count/2),nativePEC.edges,"cached full PEC restores immediately");
   await page.locator("#pecMode").selectOption("overlay");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
   await page.locator("#pecMode").selectOption("edges");
