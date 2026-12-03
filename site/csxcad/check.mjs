@@ -767,6 +767,22 @@ assert.equal(starter.solver.max_timesteps, 50000);
 assert.equal(starter.geometry.length, 2);
 assert.ok(buildModel(starter).patterns.includes(2450000000));
 {
+  const before=JSON.stringify(starter),full=buildModel(starter);
+  const masked=buildModel(starter,{previewHidden:[0]});
+  const grid=xml=>xml.match(/<RectilinearGrid[^>]*>[\s\S]*?<\/RectilinearGrid>/)?.[0];
+  assert.ok(grid(full.xml));
+  assert.equal(grid(masked.xml),grid(full.xml),"visibility must keep the full mesh");
+  assert.equal(masked.cells,full.cells);
+  assert.notEqual(masked.xml,full.xml);
+  const metal=xml=>xml.match(/<Metal\b[^>]*>[\s\S]*?<\/Metal>/)?.[0]??"";
+  assert.ok(metal(full.xml));
+  assert.notEqual(metal(masked.xml),metal(full.xml));
+  assert.equal(metal(buildModel(starter,{previewHidden:[0,1]}).xml),"");
+  assert.equal(JSON.stringify(starter),before,"visibility must not mutate simulation input");
+  assert.equal(buildModel(starter).xml,full.xml);
+}
+
+{
   const material = {name:"tuning",type:"lumped_rlc",direction:"z",topology:"series",inductance_h:10e-9,capacitance_f:1e-12,caps:false};
   const element = {name:"tuning",shape:"box",material:"tuning",start:[9,-1,8],stop:[11,1,10]};
   const cfg = {...starter,materials:[...starter.materials,material],geometry:[...starter.geometry,element]};
