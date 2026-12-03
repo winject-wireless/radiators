@@ -220,18 +220,19 @@ function expandInstance(g, materials, scripts) {
 }
 // A resolved case config with every script instance replaced by its primitives.
 function expandResolved(cfg) {
-  if (!cfg.scripts && !(cfg.geometry || []).some(isScriptInstance)) return { cfg };
-  const geometry = [];
+  if (!cfg.scripts && !(cfg.geometry || []).some(isScriptInstance)) return { cfg, owners: (cfg.geometry || []).map((_,i)=>i) };
+  const geometry = [], owners = [];
   for (const [i, g] of (cfg.geometry || []).entries()) {
-    if (!isScriptInstance(g)) { geometry.push(g); continue; }
+    if (!isScriptInstance(g)) { geometry.push(g); owners.push(i); continue; }
     const x = expandInstance(g, cfg.materials, cfg.scripts);
     if (x.pending) return { pending: true };
     if (x.error) return { error: x.error, where: g.name || g.script, ref: { kind: "geometry", index: i } };
     geometry.push(...x.objects);
+    for(const _ of x.objects)owners.push(i);
   }
   const out = { ...cfg, geometry };
   delete out.scripts;
-  return { cfg: out };
+  return { cfg: out, owners };
 }
 
 function setStatus(msg, error = false) {
@@ -1225,7 +1226,7 @@ const simContext = {
       const ex = expandResolved(resolveCase(state.doc, c.parameters));
       if (ex.pending) return { ...base, pending: true };
       if (ex.error) return { ...base, error: ex.error };
-      return { ...base, config: ex.cfg };
+      return { ...base, config: ex.cfg, geometryOwners: ex.owners };
     } catch (e) { return { ...base, error: e.message }; }
   },
   getCases() { return state.derived.cases.map(c=>this.getCase(c)); },
@@ -1248,11 +1249,21 @@ const simContext = {
   notify: (msg, error = false) => setStatus(msg, error),
   refresh: () => { renderSim(); syncResults(); },
   setDiagnosticFrame: arrows=>viewport?.setDiagnosticFrame(arrows),
-  setPECPreview(c,data){
-    const current=this.getCase();
-    if(current.id!==c.id||JSON.stringify(current.config)!==JSON.stringify(c.config))return;
-    pecPreview={id:c.id,key:JSON.stringify(c.config),data};
-    $("pecMode").value="pec";syncPECView();
+  setPECPreview(c,data,hidden=[],{automatic=false}={}){
+    const current=this.getCase(),key=JSON.stringify(c.config);
+    if(current.id!==c.id||JSON.stringify(current.config)!==key)return;
+    if(!pecPreview||pecPreview.id!==c.id||pecPreview.key!==key)
+      pecPreview={id:c.id,key,views:new Map(),lastAttempt:null};
+    const mask=JSON.stringify(hidden);
+    pecPreview.views.set(mask,data);
+    // Keep the full model and up to two recent filtered previews, not an
+    // unbounded collection of large native meshes.
+    for(const k of pecPreview.views.keys()){
+      if(pecPreview.views.size<=3)break;
+      if(k!=="[]"&&k!==mask)pecPreview.views.delete(k);
+    }
+    if(!automatic)$("pecMode").value="pec";
+    syncPECView();
   },
 };
 let displayedRun, displayedStale, displayedCase, displayedCaseStatus, activeProbe = null;
@@ -1286,18 +1297,36 @@ function updateProbe() {
   $("probeEfficiency").textContent = `Radiation η ${probeFmt(s.radiationEfficiency === null ? null : s.radiationEfficiency * 100,1)}% · Mismatch η ${probeFmt(s.mismatchEfficiency === null ? null : s.mismatchEfficiency * 100,1)}%`;
 }
 // Native PEC preview is independent of radiation and the mesh overlay.
+// The native dump has no object IDs. Regenerate on the original mesh with
+// hidden primitives omitted, never guess ownership from a CAD bounding box.
 let pecPreview=null, displayedPEC=null;
+function pecHidden(c){
+  return (c.geometryOwners??[]).flatMap((owner,i)=>
+    state.hidden.has(owner)&&c.config.geometry[i].enabled!==false?[i]:[]);
+}
 function syncPECView(){
   const c=simContext.getCase(), key=c.config?JSON.stringify(c.config):null;
   if(pecPreview&&(pecPreview.id!==c.id||pecPreview.key!==key)){
     pecPreview=null;$("pecMode").value="cad";
   }
-  $("pecGenerate").disabled=!c.config||!pecPreviewAvailable();
+  const hidden=pecHidden(c),mask=JSON.stringify(hidden),mode=pecPreview?$("pecMode").value:"cad";
+  const data=pecPreview?.views.get(mask)??null;
+  if(pecPreview&&data)pecPreview.lastAttempt=null;
+  const available=pecPreviewAvailable();
+  $("pecGenerate").disabled=!c.config||!available;
   $("pecMode").disabled=!pecPreview;
-  $("pecReadout").textContent=pecPreview?pecPreview.data.volume.cellCount.toLocaleString()+" complete PEC cells · "+pecPreview.data.lineCount.toLocaleString()+" native PEC edges · Basic engine":"No PEC preview · browser Basic engine";
-  if(!viewport)return;
-  if(displayedPEC!==pecPreview){viewport.setPECGeometry(pecPreview?.data??null);displayedPEC=pecPreview;}
-  viewport.setPECMode(pecPreview?$("pecMode").value:"cad");
+  $("pecReadout").textContent=data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · Basic engine"+(hidden.length?" · visible objects":""):
+    !pecPreview?"No PEC preview · browser Basic engine":
+    mode==="cad"?"PEC preview hidden":
+    available&&pecPreview.lastAttempt===mask?"PEC visibility update unavailable · Generate PEC to retry":"Updating PEC visibility…";
+  if(viewport){
+    if(displayedPEC!==data){viewport.setPECGeometry(data);displayedPEC=data;}
+    viewport.setPECMode(mode);
+  }
+  if(pecPreview&&mode!=="cad"&&!data&&available&&pecPreview.lastAttempt!==mask){
+    pecPreview.lastAttempt=mask;
+    void validateMesh(simContext,{download:false,previewHidden:hidden,automatic:true});
+  }
 }
 
 // Mesh preview is lazy and independent of the ground grid and radiation cuts.
@@ -3220,7 +3249,7 @@ async function boot() {
   for (const id of ["caseSelect", "resultCase"]) {
     $(id).addEventListener("change", e => changeCase(Number(e.target.value)));
   }
-  $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false}));
+  $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false,previewHidden:pecHidden(simContext.getCase())}));
   $("pecMode").addEventListener("change",syncPECView);
   $("meshToggle").addEventListener("click",()=>{
     const b=$("meshToggle");b.setAttribute("aria-pressed",String(b.getAttribute("aria-pressed")!=="true"));syncMeshView();
