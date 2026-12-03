@@ -649,7 +649,7 @@ function updateProgress() {
 // This uses the pinned solver's actual PEC operator dump, not a voxelization
 // of the geometry preview. SetupFDTD deliberately returns 1 for --no-simulation.
 export function pecPreviewAvailable(){return !sim.running&&!OpenEMS.unsupportedReason();}
-export async function validateMesh(ctx,{download=true}={}) {
+export async function validateMesh(ctx,{download=true,previewHidden=[],automatic=false}={}) {
   if(sim.running)return;
   const c=ctx.getCase();
   if(!c.config||OpenEMS.unsupportedReason())return;
@@ -659,7 +659,7 @@ export async function validateMesh(ctx,{download=true}={}) {
   ctx.refresh();
   const tick=setInterval(updateProgress,1000);
   try{
-    const model=buildModel(structuredClone(c.config));sim.model=model;
+    const model=buildModel(structuredClone(c.config),{previewHidden});sim.model=model;
     // Basic engine supports the original operator debug dump. Use the selected
     // number of threads within the device's concurrency and preloaded pool.
     const threads=Math.min(sim.threads,navigator.hardwareConcurrency||sim.threads);
@@ -683,7 +683,7 @@ export async function validateMesh(ctx,{download=true}={}) {
     const pec=await decodePEC(data);
     pec.volume=buildPECVolume(pec);
     if(sim.aborting)throw Error("Stopped");
-    ctx.setPECPreview?.(c,pec);
+    ctx.setPECPreview?.(c,pec,previewHidden,{automatic});
     const ratio=solver.max_timesteps/solver.excitation_timesteps;
     sim.summary="Mesh validated · "+(solver.timestep_s*1e15).toFixed(2)+" fs · excitation "+(solver.excitation_timesteps??"—")+" steps · "+pec.lineCount.toLocaleString()+" PEC edges"+(download?" · exported":"");
     if(Number.isFinite(ratio)&&ratio<3)sim.warning="Maximum timesteps below 3× excitation length.";
