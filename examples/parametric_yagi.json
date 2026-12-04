@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "name": "Parametric Yagi",
+  "name": "Yagi 2.45 GHz",
   "description": "Three-element parametric Yagi-Uda with a split driven element, reflector, director and current probes. Single simulation; edit parameters or add a sweep as needed.",
   "units": "mm",
   "parameters": {

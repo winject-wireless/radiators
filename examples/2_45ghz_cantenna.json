@@ -1,0 +1,247 @@
+{
+  "schema_version": 2,
+  "name": "Cantenna 2.45 GHz",
+  "description": "Air-filled circular PEC waveguide, open at +Z. TE11 single-mode starting design. D is inner diameter in mm; L_factor and S_factor multiply the guided wavelength; P_factor multiplies the free-space wavelength (total radial feed extension including ideal lumped gap). Adjust D and factors to tune. Wall, probe and feed gap are independently adjustable. Verify mesh and match before trusting results.",
+  "units": "mm",
+  "parameters": {
+    "f_GHz": 2.45,
+    "D": 82.6905147172,
+    "L_factor": 0.75,
+    "S_factor": 0.275,
+    "P_factor": 0.245,
+    "t": 1,
+    "r": 1,
+    "gap": 1
+  },
+  "domain": {
+    "start": [
+      {
+        "$expr": "-D/2-t-(299.792458/f_GHz)"
+      },
+      {
+        "$expr": "-D/2-t-(299.792458/f_GHz)"
+      },
+      {
+        "$expr": "-t-(299.792458/f_GHz)"
+      }
+    ],
+    "stop": [
+      {
+        "$expr": "D/2+t+(299.792458/f_GHz)"
+      },
+      {
+        "$expr": "D/2+t+(299.792458/f_GHz)"
+      },
+      {
+        "$expr": "L_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2))+(299.792458/f_GHz)"
+      }
+    ],
+    "boundary": [
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8"
+    ]
+  },
+  "mesh": {
+    "max_cell_mm": 6,
+    "growth_ratio": 1.4,
+    "max_cells": 200000000,
+    "refinements": [
+      {
+        "start": [
+          {
+            "$expr": "-D/2-t"
+          },
+          {
+            "$expr": "-2*r"
+          },
+          {
+            "$expr": "(S_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2)))-2*r"
+          }
+        ],
+        "stop": [
+          {
+            "$expr": "-D/2+gap+2*r"
+          },
+          {
+            "$expr": "2*r"
+          },
+          {
+            "$expr": "(S_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2)))+2*r"
+          }
+        ],
+        "resolution_mm": 0.25
+      }
+    ]
+  },
+  "solver": {
+    "max_timesteps": 500000,
+    "end_criteria": 0.0001,
+    "resources": {
+      "cpus": 2,
+      "memory_gib": 24
+    }
+  },
+  "excitation": {
+    "center_hz": {
+      "$expr": "f_GHz*1e9"
+    },
+    "bandwidth_hz": {
+      "$expr": "f_GHz*0.2*1e9"
+    }
+  },
+  "materials": [
+    {
+      "name": "metal",
+      "type": "pec"
+    }
+  ],
+  "geometry": [
+    {
+      "name": "can_wall",
+      "shape": "cylindrical_shell",
+      "material": "metal",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "stop": [
+        0,
+        0,
+        {
+          "$expr": "L_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2))"
+        }
+      ],
+      "radius": {
+        "$expr": "(D+t)/2"
+      },
+      "thickness": {
+        "$param": "t"
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.5,
+          0.5,
+          4
+        ]
+      }
+    },
+    {
+      "name": "backplate",
+      "shape": "cylinder",
+      "material": "metal",
+      "start": [
+        0,
+        0,
+        {
+          "$expr": "-t"
+        }
+      ],
+      "stop": [
+        0,
+        0,
+        0
+      ],
+      "radius": {
+        "$expr": "D/2+t"
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          2,
+          2,
+          0.5
+        ]
+      }
+    },
+    {
+      "name": "feed_probe",
+      "shape": "cylinder",
+      "material": "metal",
+      "start": [
+        {
+          "$expr": "-D/2+gap"
+        },
+        0,
+        {
+          "$expr": "S_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2))"
+        }
+      ],
+      "stop": [
+        {
+          "$expr": "-D/2+P_factor*(299.792458/f_GHz)"
+        },
+        0,
+        {
+          "$expr": "S_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2))"
+        }
+      ],
+      "radius": {
+        "$param": "r"
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.5,
+          0.125,
+          0.125
+        ]
+      }
+    }
+  ],
+  "ports": [
+    {
+      "id": 1,
+      "name": "feed",
+      "type": "lumped",
+      "start": [
+        {
+          "$expr": "-D/2"
+        },
+        0,
+        {
+          "$expr": "S_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2))"
+        }
+      ],
+      "stop": [
+        {
+          "$expr": "-D/2+gap"
+        },
+        0,
+        {
+          "$expr": "S_factor*((299.792458/f_GHz)/sqrt(1-(1.841183781*(299.792458/f_GHz)/(pi*D))**2))"
+        }
+      ],
+      "direction": "x",
+      "impedance_ohm": 50,
+      "excite": true
+    }
+  ],
+  "outputs": {
+    "s11": [
+      {
+        "start": {
+          "$expr": "f_GHz*0.85*1e9"
+        },
+        "step": 5000000,
+        "end": {
+          "$expr": "f_GHz*1.15*1e9"
+        }
+      }
+    ],
+    "radiation_frequencies_hz": [
+      {
+        "$expr": "f_GHz*1e9"
+      }
+    ],
+    "radiation_grid": {
+      "theta_step_deg": 5,
+      "phi_step_deg": 5
+    },
+    "include_realized_gain": true,
+    "include_polarization": true
+  },
+  "probes": []
+}
