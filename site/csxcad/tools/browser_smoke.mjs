@@ -214,7 +214,7 @@ try {
   await page.goto(new URL("?example=examples__parametric_yagi.json&debug=1", base).href);
   await page.waitForFunction(() => crossOriginIsolated && window.__csxcad?.viewport && document.querySelector("#sim .sim-controls"), { }, { timeout: 90000 });
   // Repair a thick imported current probe, then change its shared normal position.
-  assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.name),"Parametric Yagi");
+  assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.name),"Yagi 2.45 GHz");
   await page.waitForFunction(async()=>{
     const {resultFor}=await import("./js/sim/panel.js");
     const run=resultFor(window.__csxcad.state.derived.case.id);
@@ -294,11 +294,11 @@ try {
     await examplePage.waitForFunction(()=>window.__csxcad?.state.derived?.case);
     await examplePage.locator("#menuButton").click();
     await examplePage.locator('[data-action="examples"]').click();
-    await examplePage.locator("#dialog .example-list button").filter({hasText:"2.45 GHz Helical"}).click();
+    await examplePage.locator("#dialog .example-list button").filter({hasText:"Helical 2.45 GHz"}).click();
     await examplePage.waitForFunction(async()=>{
       const {resultFor}=await import("./js/sim/panel.js");
       const s=window.__csxcad?.state;
-      return s?.doc.name==="2.45 GHz Helical" && s.dock==="results" && resultFor(s.derived.case.id)?.result?.s11?.frequency_hz?.length===401;
+      return s?.doc.name==="Helical 2.45 GHz" && s.dock==="results" && resultFor(s.derived.case.id)?.result?.s11?.frequency_hz?.length===401;
     },{}, {timeout:30000});
     await examplePage.locator("#resultCharts").getByText("Best S11",{exact:true}).waitFor({state:"visible",timeout:30000});
     console.log("Bundled helix picker loads results even without IndexedDB: PASS");
@@ -1073,7 +1073,7 @@ try {
     await mobilePage.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event("resize"));});
     await mobilePage.waitForFunction(()=>Math.abs(document.body.getBoundingClientRect().height-innerHeight)<=1);
     await mobilePage.locator("#panelJson .sheet-close").click();
-    // Check the bundled Yagi and helix layout, then use
+    // Check the three bundled examples, then use
     // temporary test-only rows to keep regression coverage of long lists.
     await mobilePage.locator("#menuButton").click();
     await mobilePage.locator('[data-action="examples"]').click();
@@ -1090,9 +1090,10 @@ try {
         contained:rects.every(r=>r.contained),
         separated:rects.every((r,i)=>i===0||r.top>=rects[i-1].bottom+2)};
     });
-    assert.equal(layout.count,2,"The Yagi and helical examples should be bundled");
-    assert.match(await picker.innerText(),/2\.45 GHz Helical/);
-    assert.match(await picker.innerText(),/Parametric Yagi/);
+    assert.equal(layout.count,3,"The cantenna, Yagi and helical examples should be bundled");
+    assert.match(await picker.innerText(),/Helical 2\.45 GHz/);
+    assert.match(await picker.innerText(),/Yagi 2\.45 GHz/);
+    assert.match(await picker.innerText(),/Cantenna 2\.45 GHz/);
     assert.match(await picker.innerText(),/simulation included/);
     assert.ok(layout.contained,"Example text escapes its row");
     assert.ok(layout.separated,"Example rows overlap");

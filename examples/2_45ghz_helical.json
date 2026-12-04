@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "name": "2.45 GHz Helical",
+  "name": "Helical 2.45 GHz",
   "description": "Eight-turn axial-mode helical antenna with a cylindrical capacitive matching post, using the optimized Case 4 geometry for a 50-ohm feed. Single simulation; edit parameters or add a sweep as needed.",
   "units": "mm",
   "parameters": {
