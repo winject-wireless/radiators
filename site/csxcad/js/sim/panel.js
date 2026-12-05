@@ -54,6 +54,21 @@ const hc = () => Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16));
 // loaded. Field dumps keep a second team (one thread per 1024 face nodes), plus
 // a writer. The CPU engine also starts temporary gather/energy threads while
 // the engine and dump teams are still alive.
+// A suspended page loses its GPU device (Android Chrome does this when the
+// screen turns off), so keep the screen on while a browser simulation runs.
+// The lock is released by the browser when the page is hidden; take it again
+// when the page returns, and give it up when the run ends.
+function keepAwake() {
+  let lock = null, done = false;
+  const take = async () => {
+    if (done || document.visibilityState !== "visible" || !navigator.wakeLock) return;
+    try { lock = await navigator.wakeLock.request("screen"); } catch { /* denied or unsupported */ }
+  };
+  document.addEventListener("visibilitychange", take);
+  take();
+  return () => { done = true; document.removeEventListener("visibilitychange", take); lock?.release().catch(() => {}); };
+}
+
 function workerPoolSize(model, engine, requested) {
   const threads = Math.min(requested, navigator.hardwareConcurrency || requested);
   const [a, b] = model.counts.map(n => n + 1).sort((x, y) => y - x);
@@ -753,6 +768,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const endpoint=sim.remoteUrl,token=sim.remoteToken;
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,cacheWarning:null,summary:"",log:[],progress:null,model:null,active:new Map(),
     batch:{total:queue.length,finished:0,remoteIds:new Set()},stage:"preparing",startedAt:Date.now()});
+  const releaseAwake=remote?()=>{}:keepAwake();
   let completed=0, failed=0, stopped=0, partial=0, notStarted=0;
   const publish=()=>{ctx.onBadge(simStatus());ctx.refresh();};
   publish();
@@ -938,7 +954,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     ctx.notify(sim.error,true);
   }
   finally {
-    clearTimeout(sim.stopTimer);clearInterval(tick);
+    clearTimeout(sim.stopTimer);clearInterval(tick);releaseAwake();
     for(const c of queue)if(states.get(c.id)?.status==="queued")states.set(c.id,{...states.get(c.id),status:"cancelled"});
     const cancelled=queue.length-completed-failed-stopped-partial-notStarted;
     sim.summary=`${completed}/${queue.length} completed${partial?" · "+partial+" partial":""}${failed?" · "+failed+" failed":""}${stopped?" · "+stopped+" stopped":""}${cancelled?" · "+cancelled+" cancelled":""}${notStarted?" · "+notStarted+" not started":""}`;
