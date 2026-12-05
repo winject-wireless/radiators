@@ -36,6 +36,7 @@ em++ $CXXFLAGS -std=c++17 \
   echo "CSXCAD  $CSXCAD_COMMIT"
   echo "fparser $FPARSER_COMMIT"
   echo "boost   1.86.0, hdf5 1.14.6, tinyxml 2.6.2, zlib 1.3.1"
+  echo "browser WebGPU field update bridge v1"
   echo "emcc    $(emcc --version | head -1)"
 } > "$DIST/BUILD-INFO.txt"
 ls -la "$DIST"

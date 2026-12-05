@@ -119,11 +119,14 @@ export class OpenEMS {
   // is ~1.7x faster than 'basic'. An --engine in args wins.
   // Resolves {exitCode, seconds}; while it runs, no other call is served.
   async run(xmlPath, { args = [], engine = 'basic', onLog, onProgress } = {}) {
+    const webgpu = engine === 'webgpu';
+    if (webgpu && args.some(a => a.startsWith('--engine'))) throw new OpenEMSError("Conflicting WebGPU engine selection");
+    if (webgpu) engine = 'basic';
     if (engine && !args.some((a) => a.startsWith('--engine'))) args = [`--engine=${engine}`, ...args];
     this.abortView && Atomics.store(this.abortView, this.abortIndex, 0);
     this.runListeners = { onLog, onProgress };
     try {
-      return await this.call('run', { xmlPath, args });
+      return await this.call('run', { xmlPath, args, webgpu });
     } finally {
       this.runListeners = null;
     }

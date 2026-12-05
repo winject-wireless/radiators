@@ -37,11 +37,27 @@ The simulation runs on the module's main thread inside the worker, which
 blocks. So every thread comes from the pthread pool created at startup
 (`Module.pthreadPoolSize`, default `hardwareConcurrency + 2`).
 
+## Browser WebGPU engine
+
+Select **Run in browser → Engine → WebGPU (experimental)**. The WASM basic
+engine provides the assembled operator, port measurements, stopping criterion
+and field dumps. A dedicated worker runs the voltage and current updates in
+WGSL. For ordinary lumped-port models it also runs UPML and Gaussian excitation,
+retaining fields and flux on the GPU between processing intervals. Other
+openEMS extensions use the same GPU field kernels with their existing WASM
+hooks each half-step. The solver log identifies the path used.
+
+Each case requests its own WebGPU device. A device or allocation failure ends
+that case with an error. The CPU engine remains the default. The browser test
+compares the shipped 2.45 GHz dipole against CPU WASM at the same stopping
+criterion, including the time-domain port traces and complex S11.
+
 ## Tests
 
 ```bash
 node test/smoke.mjs                      # tiny cavity, in CI
 node test/compare.mjs <ref> test/dipole_v2.json
+node test/browser.mjs webgpu             # Chromium software WebGPU, dipole parity
 node test/browser.mjs headers|sw         # headless Chromium, the demo page
 ```
 

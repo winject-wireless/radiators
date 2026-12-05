@@ -108,7 +108,7 @@ def fetch_codemirror():
 
 # openEMS compiled to WebAssembly (site/openems, built by wasm/openems): copied into the
 # editor so it is self-contained (Pages, PWA and the Android wrapper).
-OPENEMS_FILES = ("openems.js", "openems-core.js", "openems-post.js", "openems-worker.js",
+OPENEMS_FILES = ("openems.js", "openems-core.js", "openems-post.js", "openems-worker.js", "webgpu-worker.js",
                  "openems.mjs", "openems.wasm", "BUILD-INFO.txt")
 
 
