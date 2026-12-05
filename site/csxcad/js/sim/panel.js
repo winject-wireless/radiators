@@ -391,7 +391,8 @@ export function renderRunPanel(box, ctx) {
   const remote=sim.runner==="remote",cpu=cpuSettings();
   sim.threads=cpu.perJob;
   const engine = h("select", { "aria-label": "openEMS engine", disabled: sim.running },
-    h("option", { value: "cpu", text: "CPU (experimental)" }), h("option", { value: "basic", text: "Basic" }));
+    h("option", { value: "cpu", text: "CPU (experimental)" }), h("option", { value: "basic", text: "Basic" }),
+    h("option", { value: "webgpu", text: "WebGPU (experimental)", disabled: !navigator.gpu }));
   engine.value = sim.engine;
   engine.addEventListener("change", () => { sim.engine = engine.value; });
   const pool=h("input",{type:"number",min:1,max:cpu.cap,value:cpu.pool,"aria-label":"CPU pool",disabled:sim.running});

@@ -95,6 +95,7 @@ jobs:
             sleep 1
           done
           node site/csxcad/tools/browser_smoke.mjs http://localhost:8080/
+          node wasm/openems/test/browser.mjs webgpu
       - name: Assemble Pages editor
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |

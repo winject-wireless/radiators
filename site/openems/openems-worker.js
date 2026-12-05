@@ -44,14 +44,56 @@ const ops = {
   exists({ path }) { return core.exists(path); },
   remove({ path }) { core.remove(path); },
   list({ path }) { return core.list(path); },
-  run({ xmlPath, args }) {
+  async run({ xmlPath, args, webgpu }) {
     parser = new ProgressParser();
     try { parser.endCriteria = endCriteriaFromXml(core.readFile(xmlPath, 'utf8')); } catch (e) { /* no estimate */ }
     const t0 = performance.now();
+    let gpu, port, failure, steps = 0;
     try {
+      if (webgpu) {
+        if (!self.navigator.gpu) throw Error("WebGPU is unavailable in this browser. Select CPU to run this model.");
+        gpu = new Worker(new URL('./webgpu-worker.js', import.meta.url), {type:'module', name:'openEMS WebGPU'});
+        const reply = new SharedArrayBuffer(1024);
+        const channel = new MessageChannel();
+        port = channel.port1;
+        await new Promise((resolve,reject)=>{
+          port.onmessage = resolve;
+          gpu.onerror = e => reject(Error(e.message || "Cannot start the WebGPU worker"));
+          gpu.postMessage({port:channel.port2, memory:core.module.wasmMemory, reply},[channel.port2]);
+        });
+        const flag = new Int32Array(reply,0,1);
+        globalThis.openEMSGrid = {pml:[], source:[]};
+        globalThis.openEMSFieldStep = args => {
+          if (!steps) onLine("stdout")(args.grid ? "WebGPU resident FDTD, UPML and excitation." : "WebGPU FDTD with WASM extension hooks.");
+          Atomics.store(flag,0,0);
+          port.postMessage(args);
+          // Long intervals can contain many batches. The GPU worker sends a
+          // heartbeat per completed batch, and a final status after readback.
+          let state;
+          while ((state=Atomics.load(flag,0)) <= 0 && state !== -1) {
+            if (Atomics.wait(flag,0,state,60000) === 'timed-out') {
+              failure = 'WebGPU worker stopped responding';
+              return 0;
+            }
+          }
+          if (Atomics.load(flag,0) !== 1) {
+            const message = new Uint8Array(reply,4);
+            failure = new TextDecoder().decode(message.slice(0,message.indexOf(0)));
+            return 0;
+          }
+          steps++;
+          return 1;
+        };
+      }
       const exitCode = core.run(xmlPath, args || []);
+      if (failure) throw Error(failure);
+      if (webgpu && !steps && exitCode === 0) throw Error("The loaded openEMS build did not execute WebGPU field updates");
       return { exitCode, seconds: (performance.now() - t0) / 1000 };
     } finally {
+      port?.close();
+      gpu?.terminate();
+      delete globalThis.openEMSFieldStep;
+      delete globalThis.openEMSGrid;
       parser = null;
     }
   },

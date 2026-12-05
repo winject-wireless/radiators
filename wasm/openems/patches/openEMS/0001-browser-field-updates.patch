@@ -1,0 +1,152 @@
+diff --git a/FDTD/engine.cpp b/FDTD/engine.cpp
+index 6db12e8..28ed678 100644
+--- a/FDTD/engine.cpp
++++ b/FDTD/engine.cpp
+@@ -18,6 +18,34 @@
+ #include <stdexcept>
+ 
+ #include <chrono>
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#include "extensions/operator_ext_excitation.h"
++#include "extensions/operator_ext_upml.h"
++#include "extensions/operator_ext_lumpedRLC.h"
++#include "excitation.h"
++
++EM_JS(void, browser_gpu_pml, (unsigned* origin, unsigned* dims, float* a, float* b, float* c,
++    float* d, float* e, float* f), {
++    const xyz = ptr => Array.from(HEAPU32.subarray(ptr/4, ptr/4 + 3));
++    globalThis.openEMSGrid.pml.push({origin:xyz(origin), dims:xyz(dims), coeff:[[a,b,c],[d,e,f]]});
++});
++EM_JS(void, browser_gpu_source, (unsigned half, unsigned count, unsigned* x, unsigned* y, unsigned* z,
++    unsigned short* dir, float* amp, float* signal, unsigned length), {
++    globalThis.openEMSGrid.source[half] = {count,x,y,z,dir,amp,signal,length};
++});
++EM_JS(int, browser_gpu_batch, (unsigned nx, unsigned ny, unsigned nz, unsigned ts, unsigned steps,
++    float* volt, float* curr, float* vv, float* vi, float* ii, float* iv), {
++    return globalThis.openEMSFieldStep({nx,ny,nz,volt,curr,ts,steps,vv,vi,ii,iv,grid:globalThis.openEMSGrid}, HEAPU8.buffer);
++});
++
++// The worker installs this bridge only for an explicitly selected WebGPU run.
++EM_JS(int, browser_gpu_enabled, (), { return typeof globalThis.openEMSFieldStep === 'function'; });
++EM_JS(int, browser_gpu_step, (unsigned currents, unsigned nx, unsigned ny, unsigned nz,
++    float* volt, float* curr, float* selfCoeff, float* curlCoeff), {
++    return globalThis.openEMSFieldStep({currents, nx, ny, nz, volt, curr, selfCoeff, curlCoeff}, HEAPU8.buffer);
++});
++#endif
+ 
+ #include "engine.h"
+ #include "extensions/engine_extension.h"
+@@ -364,6 +392,70 @@ void Engine::Apply2Current()
+ 
+ bool Engine::IterateTS(unsigned int iterTS)
+ {
++	#ifdef __EMSCRIPTEN__
++	if (browser_gpu_enabled())
++	{
++		if (m_type != BASIC || GetSubGridEngine())
++			throw std::runtime_error("WebGPU requires a single basic openEMS grid");
++		const Coeffs_Basic& c = Op->GetCoeffsAs<Coeffs_Basic>();
++		// These operators can run for a whole processing interval on the device.
++		// Other extensions retain their host hooks around each GPU half-step.
++		bool resident = true;
++		for (auto* ext : m_Eng_exts)
++		{
++			auto* op = ext->GetOperatorExtension();
++			if (auto* p = dynamic_cast<Operator_Ext_UPML*>(op))
++			{
++				if (numTS == 0) browser_gpu_pml(p->m_StartPos, p->m_numLines,
++				    p->vv.data(), p->vvfo.data(), p->vvfn.data(), p->ii.data(), p->iifo.data(), p->iifn.data());
++			}
++			else if (auto* e = dynamic_cast<Operator_Ext_Excitation*>(op))
++			{
++				if (e->m_Exc->GetSignalPeriod() > 0) resident = false;
++				for (size_t i=0; resident && i<e->Volt_Count; ++i) resident = e->Volt_delay[i]==0;
++				for (size_t i=0; resident && i<e->Curr_Count; ++i) resident = e->Curr_delay[i]==0;
++				if (resident && numTS==0)
++				{
++					browser_gpu_source(0,e->Volt_Count,e->Volt_index[0],e->Volt_index[1],e->Volt_index[2],
++					    e->Volt_dir,e->Volt_amp,e->m_Exc->GetVoltageSignal(),e->m_Exc->GetLength());
++					browser_gpu_source(1,e->Curr_Count,e->Curr_index[0],e->Curr_index[1],e->Curr_index[2],
++					    e->Curr_dir,e->Curr_amp,e->m_Exc->GetCurrentSignal(),e->m_Exc->GetLength());
++				}
++			}
++			else if (auto* r = dynamic_cast<Operator_Ext_LumpedRLC*>(op))
++				resident = resident && r->RLC_count==0;
++			else
++				resident = false;
++		}
++		if (resident)
++		{
++			if (!browser_gpu_batch(numLines[0],numLines[1],numLines[2],numTS,iterTS,
++			    volt_ptr->data(),curr_ptr->data(),c.vv->data(),c.vi->data(),c.ii->data(),c.iv->data()))
++				throw std::runtime_error("WebGPU timestep batch failed");
++			numTS += iterTS;
++			return true;
++		}
++		if (numTS == 0)
++			for (auto* ext : m_Eng_exts)
++				ext->SetNumberOfThreads(1);
++		for (unsigned i=0; i<iterTS; ++i, ++numTS)
++		{
++			for (int half=0; half<2; ++half)
++			{
++				for (auto it=m_Eng_exts.rbegin(); it!=m_Eng_exts.rend(); ++it)
++					if (half) (*it)->DoPreCurrentUpdates(0); else (*it)->DoPreVoltageUpdates(0);
++				if (!browser_gpu_step(half, numLines[0], numLines[1], numLines[2],
++				    volt_ptr->data(), curr_ptr->data(), (half ? c.ii : c.vv)->data(), (half ? c.iv : c.vi)->data()))
++					throw std::runtime_error("WebGPU field update failed");
++				for (auto* ext : m_Eng_exts)
++					if (half) ext->DoPostCurrentUpdates(0); else ext->DoPostVoltageUpdates(0);
++				for (auto* ext : m_Eng_exts)
++					if (half) ext->Apply2Current(0); else ext->Apply2Voltages(0);
++			}
++		}
++		return true;
++	}
++#endif
+ 	if (m_ThreadPool==NULL)
+ 		m_ThreadPool = new Engine_ThreadPool(this, m_numThreads);
+ 	m_ThreadPool->IterateTS(iterTS);
+diff --git a/FDTD/extensions/operator_ext_excitation.h b/FDTD/extensions/operator_ext_excitation.h
+index 940d689..ef12d26 100644
+--- a/FDTD/extensions/operator_ext_excitation.h
++++ b/FDTD/extensions/operator_ext_excitation.h
+@@ -26,6 +26,9 @@ class Excitation;
+ class Operator_Ext_Excitation : public Operator_Extension
+ {
+ 	friend class Engine_Ext_Excitation;
++#ifdef __EMSCRIPTEN__
++	friend class Engine; // browser backend reads the assembled operator
++#endif
+ 	friend class Engine_Ext_Mur_ABC;
+ 	friend class CellModel;   // the excited voltages
+ 	friend class Operator;
+diff --git a/FDTD/extensions/operator_ext_lumpedRLC.h b/FDTD/extensions/operator_ext_lumpedRLC.h
+index f8d7630..e9f84f9 100644
+--- a/FDTD/extensions/operator_ext_lumpedRLC.h
++++ b/FDTD/extensions/operator_ext_lumpedRLC.h
+@@ -32,6 +32,9 @@
+ class Operator_Ext_LumpedRLC : public Operator_Extension
+ {
+ 	friend class Engine_Ext_LumpedRLC;
++#ifdef __EMSCRIPTEN__
++	friend class Engine; // browser backend reads the assembled operator
++#endif
+ 	friend class CellModel;   // its edges in fused dispersive materials
+ 	friend class GPU_Ext_LumpedRLC;
+ public:
+diff --git a/FDTD/extensions/operator_ext_upml.h b/FDTD/extensions/operator_ext_upml.h
+index 5598169..750e007 100644
+--- a/FDTD/extensions/operator_ext_upml.h
++++ b/FDTD/extensions/operator_ext_upml.h
+@@ -34,6 +34,9 @@ class FunctionParser;
+ class Operator_Ext_UPML : public Operator_Extension
+ {
+ 	friend class Engine_Ext_UPML;
++#ifdef __EMSCRIPTEN__
++	friend class Engine; // browser backend reads the assembled operator
++#endif
+ 	friend class CellModel;   // fuses the cells into the engine update
+ public:
+ 	virtual ~Operator_Ext_UPML();

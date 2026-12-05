@@ -74,7 +74,7 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
     name: config?.name ?? "",
     description: config?.description ?? "",
     generated_at_utc: new Date().toISOString(),
-    generator: "csxcad-editor (openEMS wasm)",
+    generator: engine === "webgpu" ? "csxcad-editor (openEMS WebGPU)" : "csxcad-editor (openEMS wasm)",
     input_config: config,
     geometry_preview: model.previews,
     mesh_cells: model.counts,
