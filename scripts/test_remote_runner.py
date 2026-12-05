@@ -292,6 +292,29 @@ class RemoteTests(unittest.TestCase):
                         if all("finished_at" in j for j in runner.jobs.values()): break
                     time.sleep(.01)
 
+    def test_immediate_jobs_need_a_free_gpu_slot(self):
+        runner=self.gpu_runner(devices=1)
+        gate=threading.Event()
+        def fake(j,cpus):
+            with runner.lock: j["state"]="running"
+            gate.wait(3)
+            with runner.lock: j.update(state="done",seconds=.01)
+        cfg=copy.deepcopy(CONFIG)
+        cfg["solver"]["resources"]["cpus"]=1
+        with patch.object(runner,"execute",side_effect=fake):
+            try:
+                runner.submit({"id":"1"*32,"config":copy.deepcopy(cfg),"require_capacity":True})
+                with self.assertRaisesRegex(RuntimeError,"GPU capacity unavailable"):
+                    runner.submit({"id":"2"*32,"config":copy.deepcopy(cfg),"require_capacity":True})
+                runner.submit({"id":"3"*32,"config":copy.deepcopy(cfg)})  # queues for the device
+                self.assertEqual(runner.jobs["3"*32]["state"],"queued")
+            finally:
+                gate.set()
+                for _ in range(300):
+                    with runner.lock:
+                        if all("finished_at" in j for j in runner.jobs.values()): break
+                    time.sleep(.01)
+
     def test_cpu_engine_has_no_devices(self):
         self.assertEqual(self.runner.gpu_devices,[])
         self.assertEqual(self.runner.gpu_status(),[])
