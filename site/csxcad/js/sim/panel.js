@@ -369,7 +369,14 @@ export async function restoreResults(ctx) {
   if(changed)ctx.refresh();
 }
 
-const canStartCase = id => (sim.runner!=="remote" || (sim.remoteHealth?.free_cpu??0)>=cpuSettings().perJob) && (!sim.running || (!sim.aborting && !!sim.batch?.canAdd?.(id)));
+// GPU runners report their devices: each job takes one free device slot as well as its CPUs.
+const remoteGPUs = info => Array.isArray(info?.devices) ? info.devices.filter(d=>d?.kind==="gpu") : [];
+const remoteJobsAvailable = (info, perJob) => {
+  if(!info)return 0;
+  const cpu=Math.floor(info.free_cpu/perJob),gpus=remoteGPUs(info);
+  return gpus.length?Math.min(cpu,gpus.reduce((n,d)=>n+(Number.isInteger(d.free_slots)?Math.max(0,d.free_slots):0),0)):cpu;
+};
+const canStartCase = id => (sim.runner!=="remote" || remoteJobsAvailable(sim.remoteHealth,cpuSettings().perJob)>=1) && (!sim.running || (!sim.aborting && !!sim.batch?.canAdd?.(id)));
 const fraction = () => sim.batch ? (sim.batch.finished + [...sim.active.values()].reduce((n,j)=>n+(j.progress?.fraction??0),0)) / sim.batch.total : sim.progress?.fraction ?? 0;
 const cpuSettings=()=>{
   const remote=sim.runner==="remote",cap=remote?(sim.remoteHealth?.ncpu??Number.MAX_SAFE_INTEGER):Math.min(navigator.hardwareConcurrency||4,64);
@@ -412,7 +419,10 @@ export function renderRunPanel(box, ctx) {
     if(remote){
       threads.max=info?info.ncpu:Number.MAX_SAFE_INTEGER;
       if(document.activeElement!==threads)threads.value=current.perJob;
-      parallel.textContent=info?"ncpu: "+info.ncpu+" · free CPU: "+info.free_cpu+" · "+Math.floor(info.free_cpu/current.perJob)+" job(s) available":"CPU capacity unavailable";
+      const gpus=remoteGPUs(info),slots=gpus.reduce((n,d)=>n+(Number.isInteger(d.slots)?d.slots:0),0),
+        free=gpus.reduce((n,d)=>n+(Number.isInteger(d.free_slots)?Math.max(0,d.free_slots):0),0),
+        gpu=gpus.length?"GPU: "+gpus.map(d=>d.name||"device "+d.index).join(", ")+" · "+free+"/"+slots+" GPU slot(s) free · ":"";
+      parallel.textContent=info?gpu+"ncpu: "+info.ncpu+" · free CPU: "+info.free_cpu+" · "+remoteJobsAvailable(info,current.perJob)+" job(s) available":"CPU capacity unavailable";
     }else parallel.textContent=Math.min(cases.length,Math.floor(current.pool/current.perJob))+" concurrent case(s) maximum";
   }
   showCapacity();
@@ -449,7 +459,7 @@ export function renderRunPanel(box, ctx) {
         !Number.isInteger(info.ncpu)||info.ncpu<1||!Number.isInteger(info.free_cpu)||info.free_cpu<0||info.free_cpu>info.ncpu)
         throw Error("Update remote runner for CPU capacity reporting");
       if(endpoint!==sim.remoteUrl||credential!==sim.remoteToken||!connection.isConnected)return;
-      sim.remoteHealth=info;connection.textContent="Connected · Detached jobs";
+      sim.remoteHealth=info;connection.textContent=remoteGPUs(info).length?"Connected · Detached jobs · GPU engine":"Connected · Detached jobs";
       if(recover)await recoverRemote(ctx,client);
     }catch(e){
       if(endpoint!==sim.remoteUrl||credential!==sim.remoteToken||!connection.isConnected)return;
@@ -889,7 +899,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       if(sim.aborting){await Promise.allSettled(queue.map(c=>client.cancelJob(c.remoteId)));throw Error("Stopped");}
       for(const c of queue)track(runCase(c));
       const submitting=new Set();
-      sim.batch.canAdd=id=>!recovery&&!sim.aborting&&runs===runCases&&(sim.remoteHealth?.free_cpu??0)>=cpu.perJob&&!sim.active.has(id)&&!submitting.has(id);
+      sim.batch.canAdd=id=>!recovery&&!sim.aborting&&runs===runCases&&remoteJobsAvailable(sim.remoteHealth,cpu.perJob)>=1&&!sim.active.has(id)&&!submitting.has(id);
       sim.batch.add=c=>{
         if(!sim.batch.canAdd(c.id))return;
         ctx.archiveProject?.();
@@ -1076,7 +1086,7 @@ export function renderResults(box, ctx, run, caseId, stale) {
       kpi("−10 dB band", s.band ? `${fmt((s.band[1] - s.band[0]) / 1e6, 0)} MHz` : "none", s.band ? `${ghz(s.band[0])} – ${ghz(s.band[1])}` : ""),
       s.zin ? kpi("Zin", `${fmt(s.zin[0], 1)} ${s.zin[1] < 0 ? "−" : "+"} j${fmt(Math.abs(s.zin[1]), 1)} Ω`, `at ${ghz(s.zin[2])}`) : null,
       ...s.patterns.map(p => kpi(`Dmax ${ghz(p.f)}`, `${fmt(p.dmax)} dBi`, `efficiency ${p.eta === null ? "—" : fmt(p.eta * 100, 1) + "%"}${p.gain !== null ? ` · gain ${fmt(p.gain)} dBi` : ""}`)),
-      kpi("Mesh / time", `${(r.mesh_total_cells / 1e6).toFixed(2)} M cells`, `${fmt(r.seconds, 0)} s · ${r.generator==="remote native openEMS"?"remote":"browser"}`)),
+      kpi("Mesh / time", `${(r.mesh_total_cells / 1e6).toFixed(2)} M cells`, `${fmt(r.seconds, 0)} s · ${r.generator==="remote native openEMS (GPU)"?"remote GPU":r.generator==="remote native openEMS"?"remote":"browser"}`)),
     h("div",{class:"result-section-head"},h("h3",{text:"Frequency response"})),
     h("div", { class: "sim-charts" },
       chartCard("S11 (dB)", lineChart({ series: [{ x: f, y: r.s11.logmag_db }], xLabel: "GHz", yLabel: "dB", hlines: [{ y: -10, label: "−10 dB" }], yMax: 0, xFmt: v => String(+v.toFixed(3)) })),

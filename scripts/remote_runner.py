@@ -237,6 +237,10 @@ class Runner:
                 used = sum(j["cpus"] for j in self.jobs.values() if j["state"] in ("starting", "running"))
                 if used + sum(p[2] for p in new) > self.args.max_cpus:
                     raise RuntimeError("CPU capacity unavailable; try again when a case finishes")
+                if self.gpu_devices:
+                    on_gpu = sum(j.get("gpu") is not None for j in self.jobs.values() if j["state"] in ("starting", "running"))
+                    if on_gpu + len(new) > len(self.gpu_devices) * self.gpu_slots:
+                        raise RuntimeError("GPU capacity unavailable; try again when a case finishes")
             created = []
             try:
                 for ident, cfg, cpus, case_key, case_id, immediate in new:
