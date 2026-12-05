@@ -46,6 +46,36 @@ The default cap is up to 16 logical CPUs, scaled down for smaller hosts.
 The remote editor exposes only ncpu_per_job. Authenticated health reports ncpu (server max_cpus) and free_cpu (unallocated CPU slots, including startup reservations); the editor polls these values. The browser runner retains its local pool control. The access token survives refresh in tab-scoped session storage, scoped to the runner URL, and is not exported in projects. Docker has no per-job RAM or swap cap. Existing max_memory_gib settings are ignored, and solver.resources.memory_gib remains native CI metadata. The runner has no independent mesh cell ceiling: the submitted project's `mesh.max_cells` remains the native solver budget, and health reports `max_cells: null`. Existing runner `max_cells` settings and `--max-cells` flags are ignored. Host RAM exhaustion can terminate openEMS or affect other workloads.
 Do not commit or share the token. The token gives access to all jobs.
 
+## GPU engine
+
+openEMS has a GPU engine (`--engine=gpu`: CUDA through nvcc, AMD ROCm/HIP, and
+Metal on macOS). The runner selects it with two settings in the private
+`config.json` (or `./run-remote.sh --engine gpu --executor local`):
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `engine` | `cpu` (default), `gpu`, `gpu-reference` | `gpu-reference` runs the GPU engine's host path with a CPU backend, to test a setup without a GPU |
+| `executor` | `docker` (default), `local` | `local` runs `antennas/simulate_v2.py` with the openEMS installation of the runner's own Python environment: required for Metal and ROCm, and for hosts without Docker |
+| `gpu_devices` | `0` = detect with `nvidia-smi` | number of GPUs jobs can use |
+| `gpu_slots` | `1` | concurrent jobs per GPU |
+
+Each job is pinned to one device for its whole run and waits in the queue while
+every device is full. One job per GPU is the default: FDTD time-stepping is
+memory-bandwidth bound, so two jobs on one GPU only time-slice it. Host CPU
+threads (`cpus`) are still reserved per job for meshing and the NF2FF far field.
+The device list, with free slots (and NVIDIA memory), is in `GET /v1/health`
+under `devices`; `GET /v1/jobs` shows each job's `gpu`. openEMS checks that the
+mesh fits the device before it starts and the job fails with its message if not.
+
+With `executor: docker` and `engine: gpu` the container gets
+`--gpus device=N` (NVIDIA container toolkit), so the solver image must be built
+with a CUDA compiler. The default image is not. The local executor has no
+container sandbox: run it only on a trusted host. Test without a GPU:
+
+```bash
+./run-remote.sh --engine gpu-reference --executor local
+```
+
 ## Connect from another machine or Android
 
 Default bind is loopback. A browser loading the HTTPS hosted editor cannot
