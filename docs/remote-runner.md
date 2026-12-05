@@ -55,7 +55,7 @@ Metal on macOS). The runner selects it with two settings in the private
 | Setting | Values | Meaning |
 |---|---|---|
 | `engine` | `cpu` (default), `gpu`, `gpu-reference` | `gpu-reference` runs the GPU engine's host path with a CPU backend, to test a setup without a GPU |
-| `executor` | `docker` (default), `local` | `local` runs `antennas/simulate_v2.py` with the openEMS installation of the runner's own Python environment: required for Metal and ROCm, and for hosts without Docker |
+| `executor` | `docker` (default), `local` | `local` runs `antennas/simulate_v2.py` with the openEMS installation of the runner's own Python environment: required by the GPU engines |
 | `gpu_devices` | `0` = detect with `nvidia-smi` | number of GPUs jobs can use |
 | `gpu_slots` | `1` | concurrent jobs per GPU |
 
@@ -67,14 +67,49 @@ The device list, with free slots (and NVIDIA memory), is in `GET /v1/health`
 under `devices`; `GET /v1/jobs` shows each job's `gpu`. openEMS checks that the
 mesh fits the device before it starts and the job fails with its message if not.
 
-With `executor: docker` and `engine: gpu` the container gets
-`--gpus device=N` (NVIDIA container toolkit), so the solver image must be built
-with a CUDA compiler. The default image is not. The local executor has no
-container sandbox: run it only on a trusted host. Test without a GPU:
+The GPU engines run without Docker, on an openEMS build of the host (below):
+the GPU is reached through the host's own driver, with no container toolkit.
+The local executor has no container sandbox: run it only on a trusted host.
+Test without a GPU:
 
 ```bash
 ./run-remote.sh --engine gpu-reference --executor local
 ```
+
+### Local NVIDIA build (no Docker)
+
+The local executor runs openEMS from the Python environment that starts the
+runner. To build openEMS with its CUDA backend into `~/opt/openEMS` (Ubuntu
+24.04, CUDA toolkit installed, CMake 3.24 or newer):
+
+```bash
+sudo apt-get install -y build-essential libhdf5-dev libtinyxml-dev libboost-all-dev libvtk9-dev
+# HIP headers for NVIDIA (no ROCm install): unpack hip-dev and hip-runtime-nvidia
+# from https://repo.radeon.com/rocm/apt/7.2.4 (pool/main/h/) into ~/opt/hip
+git clone --recursive https://github.com/thliebig/openEMS-Project.git && cd openEMS-Project
+P=~/opt/openEMS
+for m in fparser CSXCAD openEMS; do
+  extra=(); [ $m = openEMS ] && extra=(-DENABLE_HIP=ON -DOPENEMS_HIP_AS_CUDA=ON -DROCM_PATH=$HOME/opt/hip)
+  cmake -S $m -B $m/build -DCMAKE_INSTALL_PREFIX=$P -DFPARSER_ROOT_DIR=$P -DCSXCAD_ROOT_DIR=$P "${extra[@]}"
+  cmake --build $m/build -j && cmake --install $m/build
+done
+python3 -m venv $P/venv && . $P/venv/bin/activate
+pip install numpy cython h5py matplotlib setuptools setuptools-scm
+CSXCAD_INSTALL_PATH=$P OPENEMS_INSTALL_PATH=$P pip install --no-build-isolation ./CSXCAD/python ./openEMS/python
+```
+
+The openEMS configure step must report `HIP GPU backend enabled as CUDA
+sources`; it builds for the GPU of the build machine. Then start the runner from
+that environment:
+
+```bash
+. ~/opt/openEMS/venv/bin/activate && ./run-remote.sh --engine gpu --executor local
+```
+
+On WSL 2 the Windows NVIDIA driver provides the GPU; `nvidia-smi` is found in
+`/usr/lib/wsl/lib` when it is not on PATH. On an RTX 4070 the shipped dipole
+fixture refined to 3.8 M cells runs at about 8300 MCells/s on the GPU against
+2300 MCells/s on the 16-thread CPU engine, with complex S11 equal to 3e-8.
 
 ## Connect from another machine or Android
 
