@@ -1,6 +1,6 @@
 """Offline API tests: no Docker, network access outside loopback or openEMS required."""
 import copy
-from http.server import ThreadingHTTPServer
+import http.client
 import json
 from pathlib import Path
 import subprocess
@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 
 from launch_remote_runner import load_config, server_command
-from remote_runner import Handler, Runner, validate
+from remote_runner import Handler, RadiatorsHTTPServer, Runner, validate
 
 TOKEN = "a" * 32
 ORIGIN = "https://editor.example"
@@ -362,6 +362,25 @@ class RemoteTests(unittest.TestCase):
                     cleanup.assert_called()
                     self.assertEqual(j["error"],"Runner wall-clock timeout" if expected=="failed" else None)
 
+    def test_handler_survives_broken_write(self):
+        server = RadiatorsHTTPServer(("127.0.0.1", 0), Handler)
+        server.runner = self.runner
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = "http://127.0.0.1:" + str(server.server_port)
+        req = Request(base + "/v1/health",
+                      headers={"Authorization": "Bearer " + TOKEN, "Origin": ORIGIN}, method="GET")
+        with patch.object(Handler, "_safe_reply", side_effect=BrokenPipeError):
+            with self.assertRaises(http.client.RemoteDisconnected):
+                urlopen(req, timeout=3)
+        alive = Request(base + "/v1/health",
+                        headers={"Authorization": "Bearer " + TOKEN, "Origin": ORIGIN}, method="GET")
+        with urlopen(alive, timeout=3) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(json.load(r)["api_version"], 1)
+
     def test_api(self):
         def fake(j, cpus):
             path=j["path"]/"out"
@@ -370,7 +389,7 @@ class RemoteTests(unittest.TestCase):
             (path/"pattern_2450000000Hz.json").write_text(json.dumps({"radiation_valid":True}))
             with self.runner.lock:
                 j.update(state="done", seconds=.01)
-        http=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        http=RadiatorsHTTPServer(("127.0.0.1",0),Handler)
         http.runner=self.runner
         thread=threading.Thread(target=http.serve_forever,daemon=True)
         thread.start()
