@@ -5,6 +5,7 @@ Run on loopback behind HTTPS (see README). Docker is required; the server never
 executes submitted scripts, mounts the repository read-only, and isolates jobs.
 """
 import argparse
+import faulthandler
 import hmac
 import json
 import math
@@ -437,15 +438,28 @@ class Runner:
             if j["state"] != "done":
                 raise RuntimeError("Job has no completed result")
             path = j["path"] / "out"
-            result = json.loads((path / "result.json").read_text())
-            for p in result.get("patterns", []):
-                filename = p.get("file", "")
-                if not PATTERN.fullmatch(filename):
-                    raise ValueError("Invalid pattern filename")
-                p["record"] = json.loads((path / filename).read_text())
-            result.update(generator="remote native openEMS" + ("" if self.engine == "cpu" else " (GPU)"), seconds=j["seconds"])
-            result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
-            return result
+            seconds = j["seconds"]
+        result = json.loads((path / "result.json").read_text())
+        for p in result.get("patterns", []):
+            filename = p.get("file", "")
+            if not PATTERN.fullmatch(filename):
+                raise ValueError("Invalid pattern filename")
+            p["record"] = json.loads((path / filename).read_text())
+        result.update(generator="remote native openEMS" + ("" if self.engine == "cpu" else " (GPU)"), seconds=seconds)
+        result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
+        return result
+
+
+_CONN_RESET = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class RadiatorsHTTPServer(ThreadingHTTPServer):
+    """Threaded HTTP server with bounded request threads and safer accept errors."""
+    daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        print(f"Runner HTTP error from {client_address[0]}:{client_address[1]}", flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -454,6 +468,21 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(30)
+
+    def handle(self):
+        try:
+            super().handle()
+        except _CONN_RESET:
+            pass
+        except Exception:
+            self.log_error("Unhandled request error", exc_info=True)
+            try:
+                self._safe_reply(500, {"error": "Internal runner error"})
+            except Exception:
+                pass
+
+    def log_message(self, fmt, *args):
+        print("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(), fmt % args), flush=True)
 
     def response_headers(self, code, size):
         self.send_response(code)
@@ -470,10 +499,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(size))
         self.end_headers()
 
-    def reply(self, code, payload):
+    def _safe_reply(self, code, payload):
         data = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
         self.response_headers(code, len(data))
         self.wfile.write(data)
+
+    def reply(self, code, payload):
+        try:
+            self._safe_reply(code, payload)
+        except _CONN_RESET:
+            pass
 
     def origin_ok(self):
         origin = self.headers.get("Origin")
@@ -569,6 +604,7 @@ def main():
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--tls-cert", type=Path)
     p.add_argument("--tls-key", type=Path)
+    p.add_argument("--allow-insecure-http", action="store_true", help="Plain HTTP on non-loopback (dev/LAN only)")
     p.add_argument("--origin", action="append", default=[], help="Allowed editor origin; repeat as needed")
     p.add_argument("--image", default="radiators-openems:ci")
     p.add_argument("--engine", choices=ENGINES, default="cpu",
@@ -591,8 +627,8 @@ def main():
         p.error("Set RADIATORS_RUNNER_TOKEN (at least 24 chars), --origin, positive --retain and nonnegative --timeout")
     if bool(args.tls_cert) != bool(args.tls_key):
         p.error("TLS requires both --tls-cert and --tls-key")
-    if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost"):
-        p.error("Plain HTTP may only bind loopback; use TLS or an HTTPS reverse proxy")
+    if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost") and not args.allow_insecure_http:
+        p.error("Plain HTTP may only bind loopback; use TLS, an HTTPS reverse proxy, or --allow-insecure-http")
     if not (1 <= args.port <= 65535 and args.max_cpus >= 1 and args.max_timesteps >= 1):
         p.error("Invalid runner resource limits or port")
     tls = None
@@ -615,7 +651,8 @@ def main():
         runner = Runner(args, docker, work)
         with runner.lock:
             runner.dispatch_locked()
-        with ThreadingHTTPServer((args.bind, args.port), Handler) as http:
+        faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
+        with RadiatorsHTTPServer((args.bind, args.port), Handler) as http:
             http.runner = runner
             if tls:
                 http.socket = tls.wrap_socket(http.socket, server_side=True)

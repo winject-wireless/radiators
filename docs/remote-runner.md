@@ -133,7 +133,13 @@ proxy and DNS/certificate setup are not installed automatically.
 Option B: if you already have a certificate and private key trusted by
 the client, set bind to 0.0.0.0 and tls_cert / tls_key to their absolute
 paths in config.json, then restart. Connect to the HTTPS hostname and
-configured port. Plain HTTP cannot bind to non-loopback addresses.
+configured port.
+
+Option C (trusted LAN / local dev only): set bind to 0.0.0.0 and
+`allow_insecure_http` to true in config.json, then restart. The runner
+listens in plain HTTP on all interfaces; use only on a network you trust.
+The hosted HTTPS editor still cannot call an HTTP LAN endpoint (mixed
+content); serve the editor over HTTP on the same LAN or use HTTPS above.
 
 Set origins to the exact origin of your editor (scheme + host + port,
 not the path); the hosted editor uses https://winject-wireless.github.io.
@@ -169,6 +175,9 @@ journalctl --user -u radiators-runner -f
 For startup before login, enable lingering for the service user if supported
 and appropriate. Stop the service before git pull; restart afterwards.
 A Ctrl+C or SIGTERM requests cancellation of active containers; queued jobs remain on disk for the next runner start.
+Send SIGUSR1 to dump Python thread stacks to stderr (for example
+`kill -USR1 $(pgrep -f remote_runner.py)` while following journal output); this
+does not stop the service.
 
 ## Limits and verification
 
