@@ -300,7 +300,9 @@ class RemoteTests(unittest.TestCase):
         path=Path(self.temp.name)/"job"
         path.mkdir(exist_ok=True)
         j={"id":ID,"path":path,"gpu":1}
-        cmd,options=self.gpu_runner(executor="local").command(j,3,"n")
+        with patch.dict("os.environ",{"RADIATORS_RUNNER_TOKEN":TOKEN}):
+            cmd,options=self.gpu_runner(executor="local").command(j,3,"n")
+        self.assertNotIn("RADIATORS_RUNNER_TOKEN",options["env"])
         self.assertEqual(cmd[1].split("/")[-2:],["antennas","simulate_v2.py"])
         self.assertEqual(options["env"]["OPENEMS_ENGINE"],"gpu")
         self.assertEqual(options["env"]["RADIATORS_OPENEMS_GPU_DEVICE"],"1")

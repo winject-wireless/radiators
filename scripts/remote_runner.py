@@ -332,13 +332,14 @@ class Runner:
         env = {"RADIATORS_OPENEMS_THREADS": str(cpus), "OPENEMS_ENGINE": self.engine,
                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
         if self.executor == "local":
-            # No container: needed for Metal and ROCm, and for hosts without Docker.
-            # The solver is the openEMS installation the runner itself runs under.
+            # No container, as the GPU engines need: the solver is the openEMS
+            # installation the runner itself runs under. It does not get the token.
             if device is not None:
                 env["RADIATORS_OPENEMS_GPU_DEVICE"] = str(device)
             cmd = [sys.executable, str(ROOT / "antennas/simulate_v2.py"), str(path / "config.json"),
                    "--output", str(path / "out")]
-            return cmd, dict(env=dict(os.environ, **env), cwd=ROOT, start_new_session=True)
+            host = {k: v for k, v in os.environ.items() if k != "RADIATORS_RUNNER_TOKEN"}
+            return cmd, dict(env=dict(host, **env), cwd=ROOT, start_new_session=True)
         cmd = self.docker + ["run", "--rm", "--name", name, "--network=none",
               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
               "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--pids-limit=512",
