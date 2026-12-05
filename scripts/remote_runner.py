@@ -42,8 +42,10 @@ def detect_gpus():
     Best effort: an empty list means none were found or the tool is missing
     (AMD and Apple GPUs report no memory here; use --gpu-devices to count them).
     """
+    # WSL puts nvidia-smi next to its driver libraries, often outside PATH.
+    smi = shutil.which("nvidia-smi") or shutil.which("nvidia-smi", path="/usr/lib/wsl/lib") or "nvidia-smi"
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total,memory.free",
+        out = subprocess.run([smi, "--query-gpu=index,name,memory.total,memory.free",
                               "--format=csv,noheader,nounits"], capture_output=True, text=True,
                              timeout=5, check=True).stdout
     except (OSError, subprocess.SubprocessError):
@@ -341,10 +343,6 @@ class Runner:
               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
               "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--pids-limit=512",
               "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp"]
-        if self.engine == "gpu":
-            # NVIDIA container toolkit: the container sees only its device, as index 0.
-            cmd += ["--gpus", f"device={device}"]
-            env["RADIATORS_OPENEMS_GPU_DEVICE"] = "0"
         for key, value in env.items():
             cmd += ["--env", f"{key}={value}"]
         cmd += [f"--cpus={cpus}", "-v", f"{ROOT}:/work:ro", "-v", f"{path}:/job:rw", "--workdir", "/work",
@@ -601,10 +599,8 @@ def main():
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(args.tls_cert, args.tls_key)
-    if args.engine == "gpu" and args.executor == "docker" and not args.gpu_devices and not detect_gpus():
-        p.error("No NVIDIA GPU found for Docker; use --gpu-devices N, or --executor local for AMD/Apple GPUs")
-    if args.engine == "gpu-reference" and args.executor == "docker":
-        p.error("gpu-reference needs a solver build with the GPU engine; use --executor local")
+    if args.engine != "cpu" and args.executor == "docker":
+        p.error("The GPU engines run on the host's openEMS build; use --executor local")
     if args.gpu_devices < 0 or args.gpu_slots < 1:
         p.error("Invalid GPU settings")
     docker = None

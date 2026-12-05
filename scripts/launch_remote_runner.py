@@ -82,6 +82,9 @@ def server_command(cfg):
 def ensure_image(cfg, rebuild=False):
     if cfg.get("executor", "docker") != "docker":
         print("Local executor: using the openEMS installation of this Python environment", flush=True)
+        if subprocess.run([sys.executable, "-c", "import openEMS, CSXCAD, numpy"]).returncode:
+            raise RuntimeError(sys.executable + " cannot import openEMS: activate the Python environment "
+                               "of your openEMS build before starting the runner")
         return
     docker = docker_command()
     image = cfg["image"]
@@ -110,6 +113,8 @@ def main():
         for key in ("engine", "executor"):
             if getattr(args, key):
                 cfg[key] = getattr(args, key)
+        if cfg.get("engine", "cpu") != "cpu" and cfg.get("executor", "docker") == "docker":
+            raise ValueError("The GPU engines run on the host's openEMS build: set executor to local")
         if args.print_token:
             print(cfg["token"])
             return
