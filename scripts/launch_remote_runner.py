@@ -76,6 +76,8 @@ def server_command(cfg):
     for key in ("tls_cert", "tls_key"):
         if cfg.get(key):
             cmd += ["--" + key.replace("_", "-"), str(Path(cfg[key]).expanduser().resolve())]
+    if cfg.get("keep_field_data"):
+        cmd += ["--keep-field-data"]
     if cfg.get("allow_insecure_http"):
         cmd += ["--allow-insecure-http"]
     return cmd
