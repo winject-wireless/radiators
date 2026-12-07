@@ -5,7 +5,7 @@ const CACHE = "csxcad-CACHE_VERSION";
 // BUILD-INFO.txt is here because the result cache keys every stored result by
 // the openEMS build, and that must work offline too.
 const SHELL = [
-  "./", "./index.html", "./help.html", "./app.css", "./manifest.webmanifest", "./icon.svg",
+  "./", "./index.html", "./help.html", "./app.css", "./manifest.webmanifest", "./icon.png", "./wordmark.png", "./app-icon-192.png", "./app-icon-512.png",
   "./js/main.js", "./js/current-plane.js", "./js/params.js", "./js/schema.js", "./js/geometry.js",
   "./js/checks.js", "./js/viewport.js", "./js/camera-clip.js", "./js/platform.js", "./js/scriptcore.js", "./js/script-worker.js", "./js/code-editor.js",
   "./vendor/codemirror/lib/codemirror.js", "./vendor/codemirror/lib/codemirror.css", "./vendor/codemirror/mode/javascript/javascript.js",
