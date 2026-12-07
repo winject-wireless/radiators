@@ -476,9 +476,10 @@ export function renderRunPanel(box, ctx) {
     runner.value=registry.assignedRunner(currentSlug,c.id);
     runner.addEventListener("change",()=>{registry.assign(currentSlug,c.id,runner.value);updateProgress();});
     const startBtn=h("button",{type:"button",class:"sim-case-start small","aria-label":"Start "+c.id,disabled:!c.config,onclick:()=>start(ctx,false,c.id)},"Start");
-    const row=h("div",{class:"sim-case-row","data-case-id":c.id},h("div",{class:"sim-case-top"},h("strong",{class:"sim-case-name",text:label,title:c.id}),runner,state,percent,startBtn),track,detail);
+    const stopBtn=h("button",{type:"button",class:"sim-case-stop small danger","aria-label":"Stop "+c.id,hidden:true,onclick:()=>sim.batch?.stopCase?.(c.id)},"Stop");
+    const row=h("div",{class:"sim-case-row","data-case-id":c.id},h("div",{class:"sim-case-top"},h("strong",{class:"sim-case-name",text:label,title:c.id}),runner,state,percent,startBtn,stopBtn),track,detail);
     caseList.append(row);
-    return {id:c.id,key:c.config?JSON.stringify(c.config):null,row,state,percent,fill,track,detail,startBtn,runner,available:!!c.config};
+    return {id:c.id,key:c.config?JSON.stringify(c.config):null,row,state,percent,fill,track,detail,startBtn,stopBtn,runner,available:!!c.config};
   });
   ui = { box, bar, stats, runBtn, abortBtn, warningBox, caseRows, countRefs, counts, caseList, allBtn, allAvailable:!pending&&cases.some(x=>x.config), caseId:c.id };
 
@@ -588,6 +589,12 @@ function updateProgress() {
     ref.track.setAttribute("aria-valuenow",String(v.progress));
     ref.detail.textContent=v.detail;
     ref.startBtn.disabled=!ref.available||!canStartCase(ref.id);
+    const stoppable=sim.batch?.caseStopState?.(ref.id,ref.key);
+    ref.stopBtn.hidden=!stoppable;
+    ref.stopBtn.disabled=stoppable!=="ready"||sim.aborting;
+    ref.stopBtn.textContent=stoppable==="requested"?"Stopping…":"Stop";
+    ref.startBtn.hidden=!!stoppable;
+    if(stoppable==="requested")ref.state.textContent="Stopping…";
     const wanted=registry.assignedRunner(currentSlug,ref.id);
     if(ref.runner.value!==wanted&&document.activeElement!==ref.runner)ref.runner.value=wanted;
     ref.runner.disabled=v.status==="running"||v.status==="queued";
@@ -736,6 +743,42 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     sim.error=message;ctx.notify(message,true);
     sim.batch.finished++;publish();
   };
+  // Cancellation is scoped to the current case attempt, not to the runner or sweep.
+  const latest=cid=>queue.findLast(c=>c.id===cid);
+  const finishQueued=c=>{
+    if(c.cancelledBeforeStart)return;
+    c.cancelledBeforeStart=true;
+    states.set(c.id,{status:"stopped",key:c.config?JSON.stringify(c.config):null});
+    stopped++;sim.batch.finished++;publish();
+  };
+  const stopJob=job=>{
+    if(job.remote){
+      job.remote.abort().catch(e=>{job.warning="Remote cancellation not confirmed: "+e.message;updateProgress();});
+    }else if(job.ems){
+      const ems=job.ems;
+      if(job.stage==="FDTD"){ems.abort();job.stopTimer=setTimeout(()=>ems.terminate(),1000);}
+      else ems.terminate();
+    }
+  };
+  sim.batch.caseStopState=(cid,key)=>{
+    const c=latest(cid), state=states.get(cid), job=sim.active.get(cid);
+    if(runs!==runCases||!c||!state||state.key!==key||!["queued","running"].includes(state.status)||job?.stage==="saving result")return null;
+    return c.stopRequested?"requested":"ready";
+  };
+  sim.batch.stopCase=cid=>{
+    const c=latest(cid), state=states.get(cid);
+    if(sim.aborting||!c||sim.batch.caseStopState(cid,state?.key)!=="ready")return;
+    c.stopRequested=true;
+    const job=sim.active.get(cid);
+    if(job)stopJob(job);
+    else if(!sim.batch.starting.has(cid)&&!c.recovered){
+      const index=pending.findIndex(i=>i.c===c);
+      if(index>=0)pending.splice(index,1);
+      finishQueued(c);
+    }
+    // Cases being submitted (or recovered) are cancelled by ID once attached.
+    updateProgress();
+  };
   const runCase=async (c,R)=>{
       const key=c.config ? JSON.stringify(c.config) : null;
       const remote=R.rec.kind==="remote";
@@ -752,12 +795,12 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
           try{const cached=await cacheGet(key);if(cached?.result&&hasValidS11(cached.result))retained={...cached,key,cached:true};}catch{}
           if(retained)runCases.set(c.id,retained);
         }
-        if(sim.aborting)throw Error("Stopped");
+        if(sim.aborting||(!remote&&c.stopRequested))throw Error("Stopped");
         let result;
         if(remote){
           job.remote=new RemoteRunner(R.rec.url,R.token);
           job.stage="connecting to remote job";updateProgress();
-          result=await job.remote.attach(c.remoteId,{onStatus:status=>{
+          const attachment=job.remote.attach(c.remoteId,{onStatus:status=>{
             // "unreachable" is a client-side network report, not a job state:
             // keep the last solver log and progress, and say what is happening.
             if(status.state==="unreachable"){
@@ -772,6 +815,8 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
             for(const line of job.log){const progress=parser.line(line);if(progress)job.progress=progress;}
             ctx.onBadge(simStatus());updateProgress();
           }});
+          if(c.stopRequested)stopJob(job);
+          result=await attachment;
           if(!hasValidS11(result))throw Error("Remote solver returned no valid S11");
         }else{
         const model=buildModel(c.config);
@@ -779,7 +824,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         job.stage="starting openEMS";
         job.ems=new OpenEMS({threads:workerPoolSize(model,R.rec.engine,R.rec.perJob)});
         await job.ems.initialize();
-        if (sim.aborting) throw Error("Stopped");
+        if (sim.aborting||c.stopRequested) throw Error("Stopped");
         result=await runSimulation(job.ems,model,{
           config:c.config,engine:R.rec.engine,threads:R.rec.perJob,
           onLog:line=>{job.log.push(line);if(job.log.length>2000)job.log.splice(0,500);},
@@ -795,7 +840,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         });
         }
         if(remote&&c.config.probes?.some(p=>p.enabled!==false)&&!Array.isArray(result.diagnostic_probes))throw Error("Runner did not return diagnostic data; update the native runner checkout");
-        result.aborted=!!(result.aborted||(!remote&&sim.aborting));
+        result.aborted=!!(result.aborted||(!remote&&(sim.aborting||c.stopRequested)));
         const firstValid=result.patterns.findIndex(p=>p.record.radiation_valid);
         const run={...partialRun,result,key,remoteJobId:c.remoteId,runnerName:R.rec.name,log:job.log.slice(-2000),frequency:partialRun?.frequency>=0?partialRun.frequency:firstValid};
         const keepPrevious=!!retained&&(result.aborted||result.postprocessing_incomplete);
@@ -810,23 +855,25 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         const s=summarize(result,c.config.excitation.center_hz);
         ctx.notify(`${c.id}: ${result.aborted?"Stopped":result.postprocessing_incomplete?"Partial result":"Done"} · S11 ${fmt(s.bestDb,1)} dB at ${ghz(s.bestHz)} · ${R.rec.name}`);
       } catch(e) {
-        if(c.immediate&&/(CPU|GPU) capacity unavailable/.test(e.message)){
+        const stopping=sim.aborting||(!remote&&c.stopRequested);
+        if(c.immediate&&!stopping&&/(CPU|GPU) capacity unavailable/.test(e.message)){
           const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);
           job.notStarted=true;notStarted++;sim.error=e.message;ctx.notify(sim.error,true);
         } else if(e.jobState==="cancelled"){
           if(retained)runCases.set(c.id,retained);
-          states.set(c.id,{status:sim.aborting?"stopped":"cancelled",key,error:e.message});
-          if(sim.aborting)stopped++;
+          const requested=sim.aborting||c.stopRequested;
+          states.set(c.id,{status:requested?"stopped":"cancelled",key,error:e.message});
+          if(requested)stopped++;
         } else if(retained){
           runCases.set(c.id,retained);
-          states.set(c.id,{status:sim.aborting?"stopped":"failed",key,error:e.message});
-          if(sim.aborting)stopped++;else {failed++;sim.error=c.id+": "+e.message;ctx.notify(sim.error,true);}
+          states.set(c.id,{status:stopping?"stopped":"failed",key,error:e.message});
+          if(stopping)stopped++;else {failed++;sim.error=c.id+": "+e.message;ctx.notify(sim.error,true);}
         } else if(partialRun){
-          const result={...partialRun.result,postprocessing_pending:false,postprocessing_incomplete:true,aborted:sim.aborting,solver_warnings:[...(partialRun.result.solver_warnings??[]),"Post-processing interrupted: "+e.message]};
+          const result={...partialRun.result,postprocessing_pending:false,postprocessing_incomplete:true,aborted:stopping,solver_warnings:[...(partialRun.result.solver_warnings??[]),"Post-processing interrupted: "+e.message]};
           runCases.set(c.id,{...partialRun,result});
-          states.set(c.id,{status:sim.aborting?"stopped":"partial",key,error:e.message});
-          if(sim.aborting)stopped++;else {partial++;sim.error=c.id+": "+e.message;ctx.notify(sim.error,true);}
-        } else if(sim.aborting){states.set(c.id,{status:"stopped",key});stopped++;}
+          states.set(c.id,{status:stopping?"stopped":"partial",key,error:e.message});
+          if(stopping)stopped++;else {partial++;sim.error=c.id+": "+e.message;ctx.notify(sim.error,true);}
+        } else if(stopping){states.set(c.id,{status:"stopped",key});stopped++;}
         else {states.set(c.id,{status:"failed",key,error:e.message});sim.error=c.id+": "+e.message;failed++;ctx.notify(sim.error,true);}
       } finally {
         clearTimeout(job.stopTimer);
@@ -874,6 +921,15 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
           for(const i of items){
             release(i);
             if(sim.aborting){continue;}
+            if(i.c.stopRequested){
+              // A rejected submission may be ambiguous (the server accepted it but the response was lost).
+              // Never silently reschedule a case the user stopped, or claim cancellation without confirmation.
+              if(/Submission unconfirmed/.test(e.message)&&i.c.remoteId){
+                try{await new RemoteRunner(R.rec.url,R.token).cancelJob(i.c.remoteId);finishQueued(i.c);}
+                catch(cancelError){abandon(i.c,"Cancellation unconfirmed: "+cancelError.message);}
+              }else finishQueued(i.c);
+              continue;
+            }
             if(!capacity&&i.runnerId===AUTO&&!i.c.immediate){i.c.remoteId=undefined;pending.push(i);}
             else abandon(i.c,capacity?e.message:R.rec.name+": "+e.message);
           }
@@ -908,13 +964,14 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     }
   };
   try {
+    updateProgress();
     // Fresh capacity for every remote before deciding where cases go.
     await Promise.all(registry.list.filter(r=>r.kind==="remote"&&r.enabled!==false).map(r=>refreshHealth(r.id,{maxAge:5000})));
     for(const r of registry.list){
       const st=runnerState(r);
       rt.set(r.id,{rec:structuredClone(r),token:registry.token(r.id).trim(),ready:st.ready,slots:st.slots,note:st.note,gpu:r.kind==="remote"&&isGpuRunner(registry.info(r.id))});
     }
-    for(const c of queue)pending.push({id:c.id,runnerId:c.runnerId,c});
+    for(const c of queue)if(!c.cancelledBeforeStart)pending.push({id:c.id,runnerId:c.runnerId,c});
     if(sim.aborting)throw Error("Stopped");
     if(recovery){
       // Reattachment: these jobs already run on their servers, so no slot limit.

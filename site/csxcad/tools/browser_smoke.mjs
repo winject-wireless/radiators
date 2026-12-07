@@ -224,7 +224,8 @@ try {
     {
       const fakeResult={schema_version:2,name:"fake",s11:{frequency_hz:[2.4e9,2.5e9],real:[0,0],imag:[0,0],logmag_db:[-5,-12],phase_deg:[0,0],vswr:[2,1.5]},
         impedance:{frequency_hz:[2.4e9,2.5e9],real_ohm:[50,50],imag_ohm:[0,0]},patterns:[],mesh_total_cells:1000,seconds:1,generator:"remote native openEMS",diagnostics:{},solver_warnings:[],input_config:{excitation:{center_hz:2.45e9},solver:{}}};
-      const submitted={a:[],b:[]},cpusSent={a:[],b:[]},batchSizes={a:[],b:[]};let bRejects=false,bGpu=false;
+      const submitted={a:[],b:[]},cpusSent={a:[],b:[]},batchSizes={a:[],b:[]};let bRejects=false,bGpu=false,holdJobs=false;
+      const stoppedJobs=new Set(),jobCases=new Map();
       for(const key of ["a","b"]){
         await blockedPage.route(`**/runner-${key}/v1/**`,async route=>{
           const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
@@ -236,12 +237,14 @@ try {
           if(method==="POST"&&path.endsWith("/batches")){
             if(key==="b"&&bRejects)return route.fulfill({status:400,json:{error:"rejected"}});
             const jobs=req.postDataJSON().jobs;submitted[key].push(...jobs.map(j=>j.case_id));
+            for(const j of jobs)jobCases.set(j.id,j.case_id);
             cpusSent[key].push(...jobs.map(j=>j.config.solver?.resources?.cpus));batchSizes[key].push(jobs.length);
             return route.fulfill({json:{ids:jobs.map(j=>j.id)}});
           }
           if(path.endsWith("/result"))return route.fulfill({json:fakeResult});
-          if(method==="DELETE")return route.fulfill({json:{}});
-          return route.fulfill({json:{state:"done",log:""}});
+          const jobId=path.split("/").at(-1);
+          if(method==="DELETE"){stoppedJobs.add(jobId);return route.fulfill({json:{}});}
+          return route.fulfill({json:{state:stoppedJobs.has(jobId)?"cancelled":holdJobs?"running":"done",log:""}});
         });
       }
       // Replace the earlier test runner with two fresh ones.
@@ -279,6 +282,32 @@ try {
       await finished();
       assert.equal(submitted.a.length,2,"auto cases spread equally: "+JSON.stringify(submitted));
       assert.equal(submitted.b.length,2);
+      // Stop a local queued case and an executing remote case without stopping the sweep.
+      submitted.a.length=submitted.b.length=0;
+      await blockedPage.locator('[data-dock="runners"]').click();
+      for(const card of await cards.all()){
+        const cpu=card.getByRole("spinbutton",{name:"ncpu_per_job"});
+        await cpu.fill("8");await cpu.press("Tab");
+      }
+      await blockedPage.locator('[data-dock="sim"]').click();
+      holdJobs=true;
+      await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
+      await rows.nth(0).getByText("Running",{exact:true}).waitFor();
+      await rows.nth(2).getByText("Queued",{exact:true}).waitFor();
+      await rows.nth(2).getByRole("button",{name:"Stop "+ids[2],exact:true}).click();
+      await rows.nth(2).getByText("Stopped",{exact:true}).waitFor();
+      await rows.nth(0).getByRole("button",{name:"Stop "+ids[0],exact:true}).click();
+      await rows.nth(0).getByText("Stopped",{exact:true}).waitFor();
+      holdJobs=false;
+      await blockedPage.getByText("2/4 completed · 2 stopped",{exact:true}).first().waitFor();
+      assert.deepEqual([...stoppedJobs].map(id=>jobCases.get(id)),[ids[0]],"only the selected remote job was cancelled");
+      assert.ok(![...submitted.a,...submitted.b].includes(ids[2]),"locally cancelled case never submitted");
+      await blockedPage.locator('[data-dock="runners"]').click();
+      for(const card of await cards.all()){
+        const cpu=card.getByRole("spinbutton",{name:"ncpu_per_job"});
+        await cpu.fill("2");await cpu.press("Tab");
+      }
+      await blockedPage.locator('[data-dock="sim"]').click();
       // Pin the first case to Runner B and run everything again.
       submitted.a.length=submitted.b.length=0;
       const select=rows.nth(0).locator("select.sim-case-runner");
