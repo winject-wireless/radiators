@@ -220,6 +220,85 @@ class RemoteTests(unittest.TestCase):
         self.assertIn("OPENEMS_ENGINE=cpu",cmd)
         self.assertFalse(any(a.startswith(("--memory","--memory-swap")) for a in cmd))
 
+    def gpu_runner(self, devices=2, slots=1, engine="gpu", executor="local"):
+        args=SimpleNamespace(**{**vars(self.args),"engine":engine,"executor":executor,
+                                "gpu_devices":devices,"gpu_slots":slots,"image":"x"})
+        return Runner(args,[],Path(tempfile.mkdtemp(dir=self.temp.name)))
+
+    def test_gpu_jobs_get_one_device_each_and_wait_for_a_free_one(self):
+        runner=self.gpu_runner(devices=2)
+        gate=threading.Event()
+        def fake(j,cpus):
+            with runner.lock: j["state"]="running"
+            gate.wait(3)
+            with runner.lock: j.update(state="done",seconds=.01)
+        def wait_for(predicate):
+            for _ in range(200):
+                if predicate(): return
+                time.sleep(.01)
+            self.fail("scheduler did not reach expected state")
+        cfg=copy.deepcopy(CONFIG)
+        cfg["solver"]["resources"]["cpus"]=1
+        with patch.object(runner,"execute",side_effect=fake):
+            try:
+                for ident in ("1"*32,"2"*32,"3"*32):
+                    runner.submit({"id":ident,"config":copy.deepcopy(cfg)})
+                wait_for(lambda:sum(j["state"]=="running" for j in runner.jobs.values())==2)
+                running={j["gpu"] for j in runner.jobs.values() if j["state"]=="running"}
+                self.assertEqual(running,{0,1})
+                self.assertEqual(runner.jobs["3"*32]["state"],"queued")
+                self.assertIsNone(runner.jobs["3"*32].get("gpu"))
+                self.assertEqual([d["free_slots"] for d in runner.gpu_status()],[0,0])
+                gate.set()
+                wait_for(lambda:all(j["state"]=="done" for j in runner.jobs.values()))
+                self.assertEqual([d["free_slots"] for d in runner.gpu_status()],[1,1])
+            finally: gate.set()
+
+    def test_gpu_slots_allow_sharing_a_device(self):
+        runner=self.gpu_runner(devices=1,slots=2)
+        gate=threading.Event()
+        def fake(j,cpus):
+            with runner.lock: j["state"]="running"
+            gate.wait(3)
+            with runner.lock: j.update(state="done",seconds=.01)
+        cfg=copy.deepcopy(CONFIG)
+        cfg["solver"]["resources"]["cpus"]=1
+        with patch.object(runner,"execute",side_effect=fake):
+            try:
+                for ident in ("1"*32,"2"*32,"3"*32):
+                    runner.submit({"id":ident,"config":copy.deepcopy(cfg)})
+                for _ in range(200):
+                    if sum(j["state"]=="running" for j in runner.jobs.values())==2: break
+                    time.sleep(.01)
+                self.assertEqual(sum(j["state"]=="running" for j in runner.jobs.values()),2)
+                self.assertEqual(runner.gpu_status()[0]["free_slots"],0)
+            finally: gate.set()
+
+    def test_cpu_engine_has_no_devices(self):
+        self.assertEqual(self.runner.gpu_devices,[])
+        self.assertEqual(self.runner.gpu_status(),[])
+
+    def test_commands_select_engine_and_device(self):
+        path=Path(self.temp.name)/"job"
+        path.mkdir(exist_ok=True)
+        j={"id":ID,"path":path,"gpu":1}
+        cmd,options=self.gpu_runner(executor="local").command(j,3,"n")
+        self.assertEqual(cmd[1].split("/")[-2:],["antennas","simulate_v2.py"])
+        self.assertEqual(options["env"]["OPENEMS_ENGINE"],"gpu")
+        self.assertEqual(options["env"]["RADIATORS_OPENEMS_GPU_DEVICE"],"1")
+        self.assertEqual(options["env"]["RADIATORS_OPENEMS_THREADS"],"3")
+        self.assertTrue(options["start_new_session"])
+        docker=self.gpu_runner(executor="docker")
+        docker.docker=["docker"]
+        cmd,options=docker.command(j,3,"n")
+        self.assertEqual(cmd[cmd.index("--gpus")+1],"device=1")
+        self.assertIn("OPENEMS_ENGINE=gpu",cmd)
+        self.assertIn("RADIATORS_OPENEMS_GPU_DEVICE=0",cmd)  # the container sees one device
+        self.assertIn("--network=none",cmd)
+        self.assertEqual(options,{})
+        reference=self.gpu_runner(engine="gpu-reference")
+        self.assertEqual([d["index"] for d in reference.gpu_devices],[0])
+
     def test_timeout_config_preserves_explicit_limit(self):
         path=Path(self.temp.name)/"config.json"
         cfg=load_config(path)

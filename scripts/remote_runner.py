@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import sys
 import ssl
 import subprocess
 import fcntl
@@ -29,9 +30,31 @@ MAX_BODY = 2 * 1024**2
 MAX_BATCH_BODY = 32 * 1024**2
 MAX_JOBS = 256
 MAX_ACTIVE = 64
+ENGINES = ('cpu', 'gpu', 'gpu-reference')
 TERMINAL = {"done", "failed", "cancelled"}
 SHAPES = {"box", "cylinder", "cylindrical_shell", "sphere", "spherical_shell",
           "wire", "polyhedron", "helix", "hemisphere", "hemispherical_shell"}
+
+
+def detect_gpus():
+    """NVIDIA devices as reported by nvidia-smi: [{index, name, memory_total_mib, memory_free_mib}].
+
+    Best effort: an empty list means none were found or the tool is missing
+    (AMD and Apple GPUs report no memory here; use --gpu-devices to count them).
+    """
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total,memory.free",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                             timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    gpus = []
+    for line in out.splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) == 4 and parts[0].isdigit():
+            gpus.append({"index": int(parts[0]), "name": parts[1],
+                         "memory_total_mib": int(float(parts[2])), "memory_free_mib": int(float(parts[3]))})
+    return gpus
 
 
 def checked_number(x, lo, hi, label, integer=False):
@@ -71,16 +94,57 @@ def validate(payload, args):
 class Runner:
     def __init__(self, args, docker, work):
         self.args, self.docker, self.work = args, docker, work
+        self.engine = getattr(args, "engine", "cpu")
+        self.executor = getattr(args, "executor", "docker")
+        self.gpu_slots = max(1, getattr(args, "gpu_slots", 1))
+        self.gpu_devices = self.discover_gpus()
         self.lock = threading.Lock()
         self.jobs = {}
         self.closing = False
         self.work.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.restore()
 
+    def discover_gpus(self):
+        """Devices jobs can be assigned to: [] for the CPU engine."""
+        if self.engine == "cpu":
+            return []
+        if self.engine == "gpu-reference":
+            return [{"index": 0, "name": "openEMS reference backend (CPU)"}]
+        found = detect_gpus()
+        count = getattr(self.args, "gpu_devices", 0) or len(found) or 1
+        by_index = {g["index"]: g for g in found}
+        return [by_index.get(i, {"index": i, "name": None}) for i in range(count)]
+
+    def gpu_status(self):
+        """Per-device slots and (when nvidia-smi knows them) memory, for /v1/health."""
+        with self.lock:
+            busy = {}
+            for j in self.jobs.values():
+                if j["state"] in ("starting", "running") and j.get("gpu") is not None:
+                    busy[j["gpu"]] = busy.get(j["gpu"], 0) + 1
+        live = {g["index"]: g for g in detect_gpus()} if self.engine == "gpu" else {}
+        out = []
+        for d in self.gpu_devices:
+            d = {**d, **live.get(d["index"], {})}
+            out.append({"kind": "gpu", "index": d["index"], "name": d.get("name"),
+                        "backend": "reference" if self.engine == "gpu-reference" else "auto",
+                        "memory_total_mib": d.get("memory_total_mib"), "memory_free_mib": d.get("memory_free_mib"),
+                        "slots": self.gpu_slots, "free_slots": max(0, self.gpu_slots - busy.get(d["index"], 0))})
+        return out
+
+    def free_gpu_locked(self, active):
+        """The least loaded device with a free slot, or None. Caller holds the lock."""
+        load = {d["index"]: 0 for d in self.gpu_devices}
+        for a in active:
+            if a.get("gpu") in load:
+                load[a["gpu"]] += 1
+        free = [i for i, n in load.items() if n < self.gpu_slots]
+        return min(free, key=lambda i: (load[i], i)) if free else None
+
     def persist(self, j):
         # A rename makes each job's metadata visible atomically.
         data = {k: j.get(k) for k in ("id", "state", "error", "cpus", "name",
-                "created_at", "seconds", "batch_id", "pool", "case_key", "case_id")}
+                "created_at", "seconds", "batch_id", "pool", "case_key", "case_id", "gpu")}
         target = j["path"] / "state.json"
         tmp = target.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, allow_nan=False))
@@ -94,6 +158,7 @@ class Runner:
                 continue
             data = json.loads((path / "state.json").read_text())
             ident, cpus = path.name, data["cpus"]
+            data["gpu"] = data.get("gpu")
             if data["id"] != ident or type(cpus) is not int or cpus < 1 or data["state"] not in TERMINAL | {"queued", "starting", "running"}:
                 raise ValueError("Invalid stored job " + ident)
             j = dict(data, path=path, cancel=threading.Event(), created=time.monotonic(),
@@ -101,7 +166,8 @@ class Runner:
             if j.get("seconds") is None:
                 j.pop("seconds", None)
             if j["state"] in ("starting", "running"):
-                self.remove_container("radiators-remote-" + ident)
+                if self.executor == "docker":
+                    self.remove_container("radiators-remote-" + ident)
                 j.update(state="failed", seconds=0, error="Runner restarted during simulation; rerun this case")
                 self.persist(j)
             if j["state"] == "queued":
@@ -205,6 +271,13 @@ class Runner:
             batch_used = sum(a["cpus"] for a in active if a.get("batch_id") == j.get("batch_id"))
             if j["cpus"] > free_cpu or (j.get("pool") is not None and batch_used + j["cpus"] > j["pool"]):
                 continue
+            if self.gpu_devices:
+                # One slot per device by default: FDTD is memory-bandwidth bound,
+                # so concurrent jobs on one GPU only time-slice it.
+                device = self.free_gpu_locked(active)
+                if device is None:
+                    continue
+                j["gpu"] = device
             free_cpu -= j["cpus"]
             j["state"] = "starting"
             self.persist(j)
@@ -246,22 +319,64 @@ class Runner:
         with self.lock:
             now = time.monotonic()
             return [{**{k: j.get(k) for k in ("id", "state", "name", "cpus", "case_key", "case_id",
-                     "batch_id", "created_at", "error")},
+                     "batch_id", "created_at", "error", "gpu")},
                      "last_contact_seconds": round(now-j["last_contact"]),
                      "cancel_requested": j["cancel"].is_set()}
                     for j in self.jobs.values()]
 
-    def execute(self, j, cpus):
-        name = "radiators-remote-" + j["id"]
-        path = j["path"]
+    def command(self, j, cpus, name):
+        """The solver command, its environment and Popen options for job j."""
+        path, device = j["path"], j.get("gpu")
+        env = {"RADIATORS_OPENEMS_THREADS": str(cpus), "OPENEMS_ENGINE": self.engine,
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
+        if self.executor == "local":
+            # No container: needed for Metal and ROCm, and for hosts without Docker.
+            # The solver is the openEMS installation the runner itself runs under.
+            if device is not None:
+                env["RADIATORS_OPENEMS_GPU_DEVICE"] = str(device)
+            cmd = [sys.executable, str(ROOT / "antennas/simulate_v2.py"), str(path / "config.json"),
+                   "--output", str(path / "out")]
+            return cmd, dict(env=dict(os.environ, **env), cwd=ROOT, start_new_session=True)
         cmd = self.docker + ["run", "--rm", "--name", name, "--network=none",
               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
               "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--pids-limit=512",
-              "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp",
-              "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
-              "--env", f"RADIATORS_OPENEMS_THREADS={cpus}", "--env", "OPENEMS_ENGINE=cpu", f"--cpus={cpus}",
-              "-v", f"{ROOT}:/work:ro", "-v", f"{path}:/job:rw", "--workdir", "/work",
-              self.args.image, "python", "antennas/simulate_v2.py", "/job/config.json", "--output", "/job/out"]
+              "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp"]
+        if self.engine == "gpu":
+            # NVIDIA container toolkit: the container sees only its device, as index 0.
+            cmd += ["--gpus", f"device={device}"]
+            env["RADIATORS_OPENEMS_GPU_DEVICE"] = "0"
+        for key, value in env.items():
+            cmd += ["--env", f"{key}={value}"]
+        cmd += [f"--cpus={cpus}", "-v", f"{ROOT}:/work:ro", "-v", f"{path}:/job:rw", "--workdir", "/work",
+                self.args.image, "python", "antennas/simulate_v2.py", "/job/config.json", "--output", "/job/out"]
+        return cmd, {}
+
+    def stop(self, name, proc):
+        """Terminate a running solver and everything it started."""
+        if self.executor == "docker":
+            self.remove_container(name)
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if self.executor == "local":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            proc.kill()
+            proc.wait()
+        if self.executor == "docker":
+            self.remove_container(name)
+
+    def execute(self, j, cpus):
+        name = "radiators-remote-" + j["id"]
+        path = j["path"]
+        cmd, options = self.command(j, cpus, name)
         proc = None
         state, error = "failed", "Job did not complete"
         try:
@@ -271,20 +386,14 @@ class Runner:
                     return
                 j["state"] = "running"
             with (path / "runner.log").open("wb") as log:
-                proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+                proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **options)
                 timeout = self.args.timeout
                 deadline = time.monotonic() + timeout if timeout > 0 else None
                 while proc.poll() is None:
                     if j["cancel"].is_set() or (deadline is not None and time.monotonic() >= deadline):
                         state = "cancelled" if j["cancel"].is_set() else "failed"
                         error = None if state == "cancelled" else "Runner wall-clock timeout"
-                        self.remove_container(name)
-                        try:
-                            proc.wait(timeout=10)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                            proc.wait()
-                        self.remove_container(name)
+                        self.stop(name, proc)
                         return
                     time.sleep(.25)
             if j["cancel"].is_set():
@@ -297,9 +406,7 @@ class Runner:
             error = str(exc)
         finally:
             if proc is not None and proc.poll() is None:
-                self.remove_container(name)
-                proc.kill()
-                proc.wait()
+                self.stop(name, proc)
             with self.lock:
                 j.update(state=state, error=j.get("error") if state=="cancelled" else error, seconds=time.monotonic()-j["created"])
 
@@ -315,6 +422,7 @@ class Runner:
             if j["state"] not in TERMINAL and not j["cancel"].is_set():
                 j["last_contact"] = time.monotonic()
             out = {k: j[k] for k in ("id", "state", "error")}
+            out["gpu"] = j.get("gpu")
             out["seconds"] = j.get("seconds", time.monotonic()-j["created"])
         log = j["path"] / "runner.log"
         try:
@@ -336,7 +444,7 @@ class Runner:
                 if not PATTERN.fullmatch(filename):
                     raise ValueError("Invalid pattern filename")
                 p["record"] = json.loads((path / filename).read_text())
-            result.update(generator="remote native openEMS", seconds=j["seconds"])
+            result.update(generator="remote native openEMS" + ("" if self.engine == "cpu" else " (GPU)"), seconds=j["seconds"])
             result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
             return result
 
@@ -402,7 +510,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             if method == "GET" and path == "/v1/health":
-                return self.reply(200, {"api_version": 1, "engine": "native openEMS",
+                return self.reply(200, {"api_version": 1,
+                    "engine": "native openEMS" + ("" if runner.engine == "cpu" else " (GPU)"),
+                    "engine_type": runner.engine, "devices": runner.gpu_status(),
                     **runner.cpu_capacity(), "max_cpus": runner.args.max_cpus, "ncpu_pool": runner.args.max_cpus, "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
@@ -462,6 +572,12 @@ def main():
     p.add_argument("--tls-key", type=Path)
     p.add_argument("--origin", action="append", default=[], help="Allowed editor origin; repeat as needed")
     p.add_argument("--image", default="radiators-openems:ci")
+    p.add_argument("--engine", choices=ENGINES, default="cpu",
+                   help="openEMS engine: cpu, gpu (CUDA/HIP/Metal build) or gpu-reference (GPU code path on the CPU)")
+    p.add_argument("--executor", choices=("docker", "local"), default="docker",
+                   help="docker: sandboxed container; local: run the solver of the installation the runner uses")
+    p.add_argument("--gpu-devices", type=int, default=0, help="GPU count (0 = detect with nvidia-smi)")
+    p.add_argument("--gpu-slots", type=int, default=1, help="Concurrent jobs per GPU")
     p.add_argument("--max-cpus", type=int, default=min(os.cpu_count() or 2, 16))
     p.add_argument("--max-memory-gib", type=float, help=argparse.SUPPRESS)  # legacy CLI; ignored
     p.add_argument("--max-cells", type=int, help=argparse.SUPPRESS)  # legacy CLI; ignored
@@ -485,8 +601,16 @@ def main():
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(args.tls_cert, args.tls_key)
-    docker = docker_command()
-    subprocess.run(docker+["image", "inspect", args.image], check=True, stdout=subprocess.DEVNULL)
+    if args.engine == "gpu" and args.executor == "docker" and not args.gpu_devices and not detect_gpus():
+        p.error("No NVIDIA GPU found for Docker; use --gpu-devices N, or --executor local for AMD/Apple GPUs")
+    if args.engine == "gpu-reference" and args.executor == "docker":
+        p.error("gpu-reference needs a solver build with the GPU engine; use --executor local")
+    if args.gpu_devices < 0 or args.gpu_slots < 1:
+        p.error("Invalid GPU settings")
+    docker = None
+    if args.executor == "docker":
+        docker = docker_command()
+        subprocess.run(docker+["image", "inspect", args.image], check=True, stdout=subprocess.DEVNULL)
     work = args.work_dir.expanduser().resolve()
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (work / ".lock").open("a") as lock:
