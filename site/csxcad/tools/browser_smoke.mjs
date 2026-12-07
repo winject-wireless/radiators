@@ -662,6 +662,21 @@ try {
   await page.locator("#meshToggle").click();
   assert.equal(await page.evaluate(()=>window.__csxcad.viewport.meshView.children.length),0);
   console.log("Mesh canvas preview: PASS");
+  // Budget errors must flag Checks even before the mesh viewer is opened.
+  const overBudget=structuredClone(original);
+  overBudget.mesh={...overBudget.mesh,grid_mode:"uniform",uniform_step_mm:1,max_cells:5000};
+  await openConfig(overBudget);
+  await page.waitForFunction(()=>window.__csxcad.state.doc.mesh.max_cells===5000&&window.__csxcad.state.doc.mesh.grid_mode==="uniform");
+  const budgetError=await page.evaluate(()=>window.__csxcad.state.derived.checks.list.find(c=>c.level==="error"&&c.where==="mesh"&&/exceeds cell budget/.test(c.msg))?.msg);
+  assert.ok(budgetError,"Mesh cell budget must be a blocking check");
+  assert.equal(await page.locator("#checkBadge").getAttribute("data-status"),"error");
+  assert.equal(await page.locator("#checkBadgeMobile").getAttribute("data-status"),"error");
+  await page.locator("#meshToggle").click();
+  assert.equal(await page.locator("#meshReadout").textContent(),budgetError);
+  await page.locator("#meshToggle").click();
+  await openConfig(original);
+  await page.waitForFunction(()=>window.__csxcad.state.doc.mesh.grid_mode!=="uniform"&&!window.__csxcad.state.derived.checks.list.some(c=>c.level==="error"&&/cell budget/.test(c.msg)));
+  console.log("Mesh budget check shield: PASS");
   // Exercise the real WASM PEC dump, its decoder and indexed viewport geometry.
   await page.locator("#meshToggle").click();
   await page.locator("#pecGenerate").click();

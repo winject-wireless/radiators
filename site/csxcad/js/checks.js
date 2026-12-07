@@ -359,18 +359,25 @@ export function checkCase(cfg) {
   }
 
   const ports = cfg.ports ?? cfg.sources ?? [];
-  // Lazily build exactly the same feature grid as the browser solver. Avoid
-  // paying for mesh construction unless a wire, rod or curved contact needs it.
+  // Build the same grid as the browser solver once per case. Reuse it for
+  // contact and resolution checks, and validate it even without wires or rods.
   let attemptedGrid=false,feedGrid=null;
   const getFeedGrid=()=>{
     if(attemptedGrid)return feedGrid;
     attemptedGrid=true;
     try{
-      if(!mesh||!ds||!de)return null;
-      const g=(geometry||[]).filter(x=>x.enabled!==false).map(installGeometry);
+      if(!mesh||!ds||!de||!de.every((v,i)=>v>ds[i]))return null;
+      const activeGeometry=(geometry||[]).filter(x=>x.enabled!==false);
+      const g=activeGeometry.map(installGeometry);
+      const previews=g.map((x,i)=>({shape:activeGeometry[i].shape??activeGeometry[i].type,name:activeGeometry[i].name,material:activeGeometry[i].material,...x.preview}));
       const bounds=ports.map(portBounds);
-      feedGrid=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,g.map(x=>x.preview),ports,ds,de).grid;
-    }catch{/* malformed inputs are covered by existing checks */}
+      feedGrid=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,previews,ports,ds,de).grid;
+    }catch(e){
+      // A cell-budget failure is blocking, not merely an unavailable advisory.
+      // Avoid redundant malformed-input errors when another check has caught them.
+      const msg=e?.message??String(e);
+      if(/cell budget/i.test(msg)||!out.some(item=>item.level==="error"))err("mesh",msg);
+    }
     return feedGrid;
   };
 
@@ -575,6 +582,9 @@ export function checkCase(cfg) {
       }
     }
   }
+  // Cases with only planar/box geometry may not have needed a grid above.
+  // Check the budget without requiring the mesh preview to be enabled.
+  if(!out.some(item=>item.level==="error"))getFeedGrid();
   const res = cfg.solver?.resources;
   if (res && (!(res.cpus > 0) || !(res.memory_gib > 0))) warn("solver", "solver.resources needs positive cpus and memory_gib");
   return out;
