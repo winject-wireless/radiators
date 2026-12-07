@@ -1,7 +1,7 @@
 // Runners tab: the list of places simulations can run. Each card edits one
 // runner of the registry (runners.js); the Simulation tab only picks among them.
 import { RemoteRunner } from "./remote.js";
-import { remoteGPUs, remoteJobsAvailable } from "./runners.js";
+import { remoteGPUs, isGpuRunner, remoteJobsAvailable } from "./runners.js";
 import { registerServiceWorker, isolationUnavailableReason } from "../platform.js";
 
 const ENGINES = [["cpu", "CPU (experimental)"], ["basic", "Basic"], ["webgpu", "WebGPU (experimental)"]];
@@ -103,6 +103,7 @@ export function renderRunnersPanel(box, ctx, d) {
       const next = registry.update(r.id, { perJob: perJob.value });
       perJob.value = next.perJob; update(); ctx.refresh();
     });
+    const perJobField = field("ncpu_per_job", perJob);
     let timer;
     const soon = () => { clearTimeout(timer); timer = setTimeout(async () => { await d.refreshHealth(r.id); update(); ctx.refresh(); }, 500); };
     url.addEventListener("input", () => {
@@ -144,7 +145,7 @@ export function renderRunnersPanel(box, ctx, d) {
           } }, "Download raw result") : null;
           serverJobs.append(h("div", { class: "sim-case-row" },
             h("div", { class: "sim-case-top" }, h("strong", { class: "sim-case-name", text: job.name || job.id.slice(0, 8) }), h("span", { text: job.state }), download, cancel),
-            h("div", { class: "hint", text: job.id.slice(0, 8) + " · " + job.cpus + " CPUs · last poll " + job.last_contact_seconds + " s ago" })));
+            h("div", { class: "hint", text: job.id.slice(0, 8) + " · " + (Number.isInteger(job.gpu) ? "GPU " + job.gpu : job.cpus + " CPUs") + " · last poll " + job.last_contact_seconds + " s ago" })));
         }
       } catch (e) { serverJobs.replaceChildren(h("p", { class: "note warn", text: e.message + " — update runner if job listing is unsupported." })); }
     };
@@ -153,7 +154,7 @@ export function renderRunnersPanel(box, ctx, d) {
     manage.addEventListener("toggle", () => { if (manage.open) void refreshJobs(); });
     const el = h("div", { class: "runner-card", "data-runner-id": r.id, "data-kind": "remote" },
       h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Remote" }), nameInput(r), status, removeButton(r)),
-      h("div", { class: "runner-fields" }, field("Runner URL", url), field("Access token", token), field("ncpu_per_job", perJob), priorityInput(r)),
+      h("div", { class: "runner-fields" }, field("Runner URL", url), field("Access token", token), perJobField, priorityInput(r)),
       h("div", { class: "sim-remote-actions" }, test, connection, capacity),
       h("p", { class: "hint", text: "Remote jobs continue when this page closes. Token survives refresh in this tab; test the connection to recover matching jobs. No per-job RAM cap." }),
       manage);
@@ -163,11 +164,15 @@ export function renderRunnersPanel(box, ctx, d) {
       status.textContent = st.ready ? "Ready" : "Unavailable";
       status.dataset.state = st.ready ? "ok" : "bad";
       const gpus = info ? remoteGPUs(info) : [];
+      // A GPU runner schedules on GPU slots only; the CPU count per job does not apply.
+      perJobField.hidden = isGpuRunner(info);
       const gpuSlots = gpus.reduce((n, d) => n + (Number.isInteger(d.slots) ? d.slots : 0), 0);
       const gpuFree = gpus.reduce((n, d) => n + (Number.isInteger(d.free_slots) ? Math.max(0, d.free_slots) : 0), 0);
       const gpuLabel = gpus.length ? "GPU: " + gpus.map(d => d.name || "device " + d.index).join(", ") + " · " + gpuFree + "/" + gpuSlots + " GPU slot(s) free · " : "";
       connection.textContent = info ? (gpus.length ? "Connected · Detached jobs · GPU engine" : "Connected · Detached jobs") : st.note;
-      capacity.textContent = info ? gpuLabel + "ncpu: " + info.ncpu + " · free CPU: " + info.free_cpu + " · " + remoteJobsAvailable(info, rec.perJob) + " job(s) available" : "CPU capacity unavailable";
+      capacity.textContent = !info ? "Capacity unavailable"
+        : gpus.length ? gpuLabel.replace(/ · $/, "")
+        : "ncpu: " + info.ncpu + " · free CPU: " + info.free_cpu + " · " + remoteJobsAvailable(info, rec.perJob) + " job(s) available";
       if (info && !st.ready) connection.textContent = st.note;
       test.disabled = d.running();
     }
