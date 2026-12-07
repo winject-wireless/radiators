@@ -321,8 +321,9 @@ try {
       await rows.nth(1).getByRole("button",{name:"Start "+ids[1],exact:true}).click();
       await rows.nth(1).getByText("Running",{exact:true}).waitFor();
       const enqueue=rows.nth(2).getByRole("button",{name:"Start "+ids[2],exact:true});
-      assert.equal(await enqueue.textContent(),"Enqueue");
-      assert.equal(await enqueue.isEnabled(),true,"busy runners still accept cases");
+      assert.equal(await rows.nth(2).getAttribute("data-status"),"done");
+      assert.equal(await enqueue.textContent(),"Rerun","completed cases keep Rerun even when runners are busy");
+      assert.equal(await enqueue.isEnabled(),true,"busy runners still accept explicit reruns");
       await enqueue.click();
       await rows.nth(3).getByRole("button",{name:"Start "+ids[3],exact:true}).click();
       await rows.nth(2).getByText("Enqueued",{exact:true}).waitFor();

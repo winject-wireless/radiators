@@ -600,14 +600,16 @@ function updateProgress() {
     if(ref.runner.value!==wanted&&document.activeElement!==ref.runner)ref.runner.value=wanted;
     ref.runner.disabled=v.status==="running"||v.status==="queued";
     const hasFree=eligibleRunners(ref.id).some(r=>liveFree(r,sim.batch?.inflight.get(r.id)??0)>0);
-    ref.startBtn.textContent=!ref.startBtn.disabled&&!hasFree?"Enqueue":v.status==="done"||v.status==="partial"?"Rerun":"Start";
-    ref.startBtn.title=ref.startBtn.disabled?"Case unavailable, already submitted, or no enabled compatible runner":"Start or enqueue this case until runner capacity is available";
+    const rerun=v.status==="done"||v.status==="partial";
+    ref.startBtn.textContent=rerun?"Rerun":!ref.startBtn.disabled&&!hasFree?"Enqueue":"Start";
+    ref.startBtn.title=ref.startBtn.disabled?"Case unavailable, already submitted, or no enabled compatible runner":rerun?"Rerun this case (enqueue if runners are busy)":"Start or enqueue this case until runner capacity is available";
   }
   for(const k of Object.keys(counts))ui.countRefs[k].textContent=counts[k];
   const selectedRow=ui.caseRows.find(r=>r.id===ui.caseId);
   ui.runBtn.disabled=!selectedRow?.available||!canStartCase(ui.caseId);
   const selectedFree=eligibleRunners(ui.caseId).some(r=>liveFree(r,sim.batch?.inflight.get(r.id)??0)>0);
-  ui.runBtn.textContent=!ui.runBtn.disabled&&!selectedFree?"Enqueue":ui.caseRows.length>1?"Run case":"Run";
+  const selectedStatus=selectedRow?caseView(selectedRow.id,selectedRow.key).status:"idle";
+  ui.runBtn.textContent=selectedStatus==="done"||selectedStatus==="partial"?"Rerun":!ui.runBtn.disabled&&!selectedFree?"Enqueue":ui.caseRows.length>1?"Run case":"Run";
   const runnerStates=registry.list.map(r=>runnerState(r));
   if(ui.allBtn)ui.allBtn.disabled=sim.running||!ui.allAvailable||!runnerStates.some(s=>s.ready);
   const slots=runnerStates.reduce((n,s)=>n+(s.ready?s.slots:0),0);
