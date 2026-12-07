@@ -58,7 +58,7 @@ their explicit timeout: to remove the old one-hour limit, set `"timeout": 0`
 in the private configuration and restart the runner after active jobs finish.
 Manual cancellation and the solver's own stopping criteria still apply.
 The default cap is up to 16 logical CPUs, scaled down for smaller hosts.
-The remote editor exposes only ncpu_per_job. Authenticated health reports ncpu (server max_cpus) and free_cpu (unallocated CPU slots, including startup reservations); the editor polls these values. The browser runner retains its local pool control. The access token survives refresh in tab-scoped session storage, scoped to the runner URL, and is not exported in projects. Docker has no per-job RAM or swap cap. Existing max_memory_gib settings are ignored, and solver.resources.memory_gib remains native CI metadata. The runner has no independent mesh cell ceiling: the submitted project's `mesh.max_cells` remains the native solver budget, and health reports `max_cells: null`. Existing runner `max_cells` settings and `--max-cells` flags are ignored. Host RAM exhaustion can terminate openEMS or affect other workloads.
+The remote editor exposes only ncpu_per_job (not for a GPU runner: see [GPU engine](#gpu-engine)). Authenticated health reports ncpu (server max_cpus) and free_cpu (unallocated CPU slots, including startup reservations); the editor polls these values. The browser runner retains its local pool control. The access token survives refresh in tab-scoped session storage, scoped to the runner URL, and is not exported in projects. Docker has no per-job RAM or swap cap. Existing max_memory_gib settings are ignored, and solver.resources.memory_gib remains native CI metadata. The runner has no independent mesh cell ceiling: the submitted project's `mesh.max_cells` remains the native solver budget, and health reports `max_cells: null`. Existing runner `max_cells` settings and `--max-cells` flags are ignored. Host RAM exhaustion can terminate openEMS or affect other workloads.
 Do not commit or share the token. The token gives access to all jobs.
 
 ## GPU engine
@@ -76,10 +76,17 @@ Metal on macOS). The runner selects it with two settings in the private
 
 Each job is pinned to one device for its whole run and waits in the queue while
 every device is full. One job per GPU is the default: FDTD time-stepping is
-memory-bandwidth bound, so two jobs on one GPU only time-slice it. Host CPU
-threads (`cpus`) are still reserved per job for meshing and the NF2FF far field.
+memory-bandwidth bound, so two jobs on one GPU only time-slice it. A GPU
+runner has no CPU allocation: jobs are scheduled on GPU slots only, `max_cpus`
+and a job's `cpus` do not apply, no CPU limit is set on the solver (openEMS
+chooses its own host threads for meshing and the NF2FF far field) and
+`/v1/health` reports `slots` / `free_slots` instead of `ncpu` / `free_cpu`.
 The device list, with free slots (and NVIDIA memory), is in `GET /v1/health`
-under `devices`; `GET /v1/jobs` shows each job's `gpu`. openEMS checks that the
+under `devices`; `GET /v1/jobs` shows each job's `gpu`. In the editor a GPU
+runner's card shows its GPU slots and has no `ncpu_per_job`. Because openEMS
+is not limited to a number of host threads, several jobs at once (`gpu_slots` above 1, or several
+GPUs) can use every host core while meshing; do not share the host with a busy
+CPU runner unless you accept that. openEMS checks that the
 mesh fits the device before it starts and the job fails with its message if not.
 
 With `executor: docker` and `engine: gpu` the container gets

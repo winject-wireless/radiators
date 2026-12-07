@@ -177,14 +177,19 @@ try {
     {
       const fakeResult={schema_version:2,name:"fake",s11:{frequency_hz:[2.4e9,2.5e9],real:[0,0],imag:[0,0],logmag_db:[-5,-12],phase_deg:[0,0],vswr:[2,1.5]},
         impedance:{frequency_hz:[2.4e9,2.5e9],real_ohm:[50,50],imag_ohm:[0,0]},patterns:[],mesh_total_cells:1000,seconds:1,generator:"remote native openEMS",diagnostics:{},solver_warnings:[],input_config:{excitation:{center_hz:2.45e9},solver:{}}};
-      const submitted={a:[],b:[]};let bRejects=false;
+      const submitted={a:[],b:[]},cpusSent={a:[],b:[]},batchSizes={a:[],b:[]};let bRejects=false,bGpu=false;
       for(const key of ["a","b"]){
         await blockedPage.route(`**/runner-${key}/v1/**`,async route=>{
           const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
-          if(path.endsWith("/health"))return route.fulfill({json:{api_version:1,ncpu:8,free_cpu:8,max_cpus:8,memory_limit:false,max_memory_gib:null,detached_jobs:true,batch_submission:true}});
+          if(path.endsWith("/health")){
+            // A GPU runner has no CPU budget: it reports GPU slots and no ncpu / free_cpu.
+            if(key==="b"&&bGpu)return route.fulfill({json:{api_version:1,engine_type:"gpu",slots:2,free_slots:2,devices:[{kind:"gpu",index:0,name:"Mock GPU",slots:2,free_slots:2}],detached_jobs:true,batch_submission:true}});
+            return route.fulfill({json:{api_version:1,ncpu:8,free_cpu:8,max_cpus:8,memory_limit:false,max_memory_gib:null,detached_jobs:true,batch_submission:true}});
+          }
           if(method==="POST"&&path.endsWith("/batches")){
             if(key==="b"&&bRejects)return route.fulfill({status:400,json:{error:"rejected"}});
             const jobs=req.postDataJSON().jobs;submitted[key].push(...jobs.map(j=>j.case_id));
+            cpusSent[key].push(...jobs.map(j=>j.config.solver?.resources?.cpus));batchSizes[key].push(jobs.length);
             return route.fulfill({json:{ids:jobs.map(j=>j.id)}});
           }
           if(path.endsWith("/result"))return route.fulfill({json:fakeResult});
@@ -260,7 +265,24 @@ try {
       await finished();
       assert.deepEqual(submitted.a.sort(),[...ids].sort(),"rejected work is rerouted: "+JSON.stringify(submitted));
       assert.equal(submitted.b.length,0);
-      console.log("Several runners: equal spread, pinned cases, failover, persisted assignment: PASS");
+      assert.ok(cpusSent.a.every(n=>n===2),"a CPU runner is sent ncpu_per_job: "+cpusSent.a);
+      // A GPU runner: GPU slots only, so no ncpu_per_job field and no CPU count sent.
+      submitted.a.length=submitted.b.length=cpusSent.a.length=cpusSent.b.length=batchSizes.a.length=batchSizes.b.length=0;bRejects=false;bGpu=true;
+      await blockedPage.locator('[data-dock="runners"]').click();
+      const gpuCard=blockedPage.locator('.runner-card[data-kind="remote"]').first();
+      assert.equal(await gpuCard.getByLabel("Runner name").inputValue(),"Runner B");
+      await gpuCard.getByRole("button",{name:"Test connection"}).click();
+      await gpuCard.getByText(/Mock GPU · 2\/2 GPU slot\(s\) free/).waitFor();
+      assert.equal(await gpuCard.getByRole("spinbutton",{name:"ncpu_per_job"}).isVisible(),false,"a GPU runner has no CPU allocation");
+      assert.equal(await blockedPage.locator('.runner-card[data-kind="remote"]').nth(1).getByRole("spinbutton",{name:"ncpu_per_job"}).isVisible(),true,"a CPU runner keeps it");
+      await blockedPage.locator('[data-dock="sim"]').click();
+      await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
+      await finished();
+      assert.equal(submitted.b.length,2,"the higher-priority GPU runner takes its 2 GPU slots: "+JSON.stringify(submitted));
+      assert.equal(submitted.a.length,2,"and the rest spills over to the CPU runner");
+      assert.ok(cpusSent.b.every(n=>n===undefined),"no CPU count is sent to a GPU runner: "+cpusSent.b);
+      assert.ok(Math.max(...batchSizes.b)<=2,"at most the GPU slots are submitted at once: "+batchSizes.b);
+      console.log("Several runners: equal spread, pinned cases, failover, persisted assignment, GPU runner: PASS");
     }
   // Geometry scripts are code from a document: the worker must not be able to
   // reach stored data or the network, including through the prototype chain or

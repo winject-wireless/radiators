@@ -335,6 +335,40 @@ class RemoteTests(unittest.TestCase):
                         if all("finished_at" in j for j in runner.jobs.values()): break
                     time.sleep(.01)
 
+    def test_gpu_runner_has_no_cpu_allocation(self):
+        runner=self.gpu_runner(devices=2)
+        cfg=copy.deepcopy(CONFIG)
+        cfg["solver"]["resources"]["cpus"]=64   # far above max_cpus: ignored on a GPU runner
+        with patch.object(runner,"execute"):
+            runner.submit({"id":"1"*32,"config":cfg},)
+            self.assertEqual(runner.jobs["1"*32]["cpus"],0)
+        cap=runner.capacity()
+        self.assertEqual(cap,{"slots":2,"free_slots":2-sum(j.get("gpu") is not None and j["state"] in ("starting","running") for j in runner.jobs.values())})
+        self.assertNotIn("ncpu",cap)
+        self.assertNotIn("free_cpu",cap)
+        # A CPU pool is meaningless here and a large one must not be rejected.
+        with patch.object(runner,"execute"):
+            runner.submit_many([{"id":"2"*32,"config":copy.deepcopy(CONFIG)}],pool=999)
+        self.assertEqual(self.runner.capacity()["ncpu"],4)  # the CPU engine still reports CPUs
+
+    def test_gpu_runner_still_validates_a_supplied_cpu_count(self):
+        runner=self.gpu_runner(devices=1)
+        cfg=copy.deepcopy(CONFIG)
+        cfg["solver"]["resources"]["cpus"]="abc"
+        with self.assertRaisesRegex(ValueError,"Invalid CPU count"):
+            runner.submit({"id":"1"*32,"config":cfg})
+
+    def test_cpu_runner_fails_a_stored_job_from_a_gpu_runner(self):
+        gpu=self.gpu_runner(devices=1)
+        with patch.object(gpu,"dispatch_locked"):
+            gpu.submit({"id":"1"*32,"config":copy.deepcopy(CONFIG)})
+        self.assertEqual(gpu.jobs["1"*32]["state"],"queued")
+        args=SimpleNamespace(**{**vars(self.args),"engine":"cpu","executor":"docker"})
+        cpu=Runner(args,[],gpu.work)
+        job=cpu.jobs["1"*32]
+        self.assertEqual(job["state"],"failed")
+        self.assertIn("GPU runner",job["error"])
+
     def test_cpu_engine_has_no_devices(self):
         self.assertEqual(self.runner.gpu_devices,[])
         self.assertEqual(self.runner.gpu_status(),[])
@@ -349,7 +383,7 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(cmd[1].split("/")[-2:],["antennas","simulate_v2.py"])
         self.assertEqual(options["env"]["OPENEMS_ENGINE"],"gpu")
         self.assertEqual(options["env"]["RADIATORS_OPENEMS_GPU_DEVICE"],"1")
-        self.assertEqual(options["env"]["RADIATORS_OPENEMS_THREADS"],"3")
+        self.assertNotIn("RADIATORS_OPENEMS_THREADS",options["env"],"a GPU job has no CPU allocation")
         self.assertTrue(options["start_new_session"])
         docker=self.gpu_runner(executor="docker")
         docker.docker=["docker"]
@@ -358,6 +392,10 @@ class RemoteTests(unittest.TestCase):
         self.assertIn("OPENEMS_ENGINE=gpu",cmd)
         self.assertIn("RADIATORS_OPENEMS_GPU_DEVICE=0",cmd)  # the container sees one device
         self.assertIn("--network=none",cmd)
+        self.assertFalse(any(a.startswith("--cpus") or "RADIATORS_OPENEMS_THREADS" in a for a in cmd))
+        self.runner.args.image="x"; self.runner.docker=["docker"]
+        cpu_cmd,_=self.runner.command({"id":ID,"path":path},3,"n")
+        self.assertIn("--cpus=3",cpu_cmd)  # the CPU engine still limits CPUs
         self.assertEqual(options,{})
         reference=self.gpu_runner(engine="gpu-reference")
         self.assertEqual([d["index"] for d in reference.gpu_devices],[0])

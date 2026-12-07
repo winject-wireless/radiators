@@ -1233,7 +1233,7 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
 
 // Runner registry, per-case assignment and the multi-runner scheduler.
 {
-  const { RunnerRegistry, dispatch, unschedulable, runnerSlots, AUTO, BROWSER_ID } = await import("./js/sim/runners.js");
+  const { RunnerRegistry, dispatch, unschedulable, runnerSlots, validateHealth, remoteJobsAvailable, isGpuRunner, AUTO, BROWSER_ID } = await import("./js/sim/runners.js");
   const mem = (init = {}) => { const m = new Map(Object.entries(init).map(([k, v]) => [k, JSON.stringify(v)]));
     return { get: k => (m.has(k) ? JSON.parse(m.get(k)) : null), set: (k, v) => { m.set(k, JSON.stringify(v)); return true; }, remove: k => m.delete(k) }; };
   const memSession = (init = {}) => { const m = new Map(Object.entries(init));
@@ -1254,6 +1254,18 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   assert.deepEqual(reg.list.map(r => r.kind), ["browser", "remote"], "a browser user is not moved to a stale remote URL");
   assert.equal(runnerSlots(remote, null), 0, "an unreachable remote has no slots");
   assert.equal(runnerSlots(remote, { ncpu: 16 }), 4);
+  // A GPU runner schedules on GPU slots only: no ncpu, no free_cpu, ncpu_per_job does not apply.
+  const gpuHealth = { api_version: 1, detached_jobs: true, batch_submission: true, engine_type: "gpu", slots: 3, free_slots: 1,
+    devices: [{ kind: "gpu", index: 0, slots: 2, free_slots: 1 }, { kind: "gpu", index: 1, slots: 1, free_slots: 0 }] };
+  assert.equal(validateHealth(gpuHealth), gpuHealth);
+  assert.ok(isGpuRunner(gpuHealth));
+  for (const perJob of [1, 8, 64]) {
+    assert.equal(runnerSlots({ kind: "remote", perJob }, gpuHealth), 3, "ncpu_per_job does not change GPU slots");
+    assert.equal(remoteJobsAvailable(gpuHealth, perJob), 1);
+  }
+  assert.throws(() => validateHealth({ ...gpuHealth, devices: [{ kind: "gpu", index: 0, slots: 1, free_slots: 2 }] }), /GPU capacity/);
+  assert.throws(() => validateHealth({ api_version: 1, detached_jobs: true, batch_submission: true, devices: [] }), /CPU capacity/, "a CPU runner still needs ncpu / free_cpu");
+  assert.equal(remoteJobsAvailable({ ncpu: 16, free_cpu: 6, devices: [] }, 2), 3);
   // Persistence: the list survives a reload, tokens stay in the tab session only.
   const local = mem(), session = memSession();
   reg = new RunnerRegistry({ local, session, hw: 4 });

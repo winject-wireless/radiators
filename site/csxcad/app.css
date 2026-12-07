@@ -927,6 +927,7 @@ dialog .example-list > button { padding:7px 9px; gap:3px; }
 .runner-status[data-state="ok"] {color:var(--ok);}
 .runner-status[data-state="bad"] {color:var(--warn);}
 .runner-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;}
+.runner-field[hidden] {display:none;}
 .runner-field {display:grid;gap:4px;font-size:var(--ui-small);color:var(--muted);min-width:0;}
 .sim-case-runner {max-width:130px;min-width:0;font-size:var(--ui-small);}
 .sim-runner-summary {align-self:center;}
