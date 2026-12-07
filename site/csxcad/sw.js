@@ -37,11 +37,18 @@ self.addEventListener("install", e => {
     const keys = await caches.keys();
     const stale = keys.filter(k => k.startsWith("csxcad-") && k !== CACHE).slice(0, -1);
     await Promise.all(stale.map(k => caches.delete(k)));
+    // A different script URL is a legacy-worker migration, not an ordinary
+    // content-hashed update of sw.js. Activate it from inside the worker:
+    // Chromium can leave the new worker waiting if the legacy-controlled,
+    // non-isolated document cannot deliver its skip-waiting message.
+    // First installation activates naturally; same-script updates still
+    // require the user's reload consent.
+    const activeScript = self.registration.active?.scriptURL;
+    if (activeScript && activeScript !== self.location.href) await self.skipWaiting();
   }));
 });
-// No skipWaiting: an open session keeps the worker and the cache of the build
-// it started with, so it can never mix old and new modules. The page offers a
-// reload instead and sends "skip-waiting" when the user accepts.
+// No automatic skipWaiting for ordinary same-script updates: an open session
+// keeps its original worker and cache until the user accepts a reload.
 self.addEventListener("message", e => {
   if (e.data?.type === "skip-waiting") e.waitUntil(self.skipWaiting());
 });
