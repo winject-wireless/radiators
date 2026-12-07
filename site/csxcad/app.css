@@ -102,6 +102,7 @@ textarea { font-family: var(--mono); font-size: 13px; line-height: 1.5; }
   text-decoration: none; color: var(--text); white-space: nowrap;
 }
 .brand-logo { display: block; width: 30px; height: 30px; flex: 0 0 30px; object-fit: contain; }
+.brand-text { width: 78px; height: 14px; background: currentColor; mask: url("./wordmark.png") center / contain no-repeat; }
 .brand::after { content: "CSXCAD"; color: var(--muted); font-weight: 600; margin-left: -2px; }
 .docname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding-left: 6px; margin-left: 4px; border-left: 1px solid var(--line-2); }
 .docname input { flex: 1; min-width: 60px; max-width: 420px; font-weight: 600; background: transparent; border-color: transparent; }
@@ -539,7 +540,7 @@ dialog h2 { margin: 0 0 12px; font-size: 17.5px; font-weight: 650; }
   body[data-sheet="model"] #panelModel, body[data-sheet="inspect"] #panelInspect,
   body[data-sheet="params"] #panelParams, body[data-sheet="checks"] #panelChecks,
   body[data-sheet="json"] #panelJson, body[data-sheet="scripts"] #panelScripts,
-  body[data-sheet="mesh"] #panelMesh, body[data-sheet="results"] #panelResults, body[data-sheet="sim"] #panelSim { transform: none; visibility: visible; }
+  body[data-sheet="mesh"] #panelMesh, body[data-sheet="results"] #panelResults, body[data-sheet="sim"] #panelSim, body[data-sheet="runners"] #panelRunners { transform: none; visibility: visible; }
   body:not([data-sheet=""]) .view-toolbar.bottom-right, body:not([data-sheet=""]) .selection-chip { display: none; }
   .panel-head { position: relative; padding: 18px 10px 6px 18px; cursor: grab; touch-action: none; }
   .panel-head::before { content: ""; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line-2); }
@@ -916,6 +917,20 @@ dialog .example-list > button { padding:7px 9px; gap:3px; }
 /* Compact sweep dashboard: status and progress stay attached to each case. */
 .sim-remote-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0;padding:9px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);}
 .sim-remote-settings label {display:grid;gap:4px;font-size:var(--ui-small);color:var(--muted);min-width:0;}
+.runners {margin:0!important;padding:6px 8px!important;}
+.runner-list {display:grid;gap:8px;margin-top:8px;}
+.runner-card {display:grid;gap:7px;min-width:0;padding:9px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);}
+.runner-head {display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;}
+.runner-head .runner-name {flex:1 1 140px;min-width:0;font-weight:600;}
+.runner-kind {padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:var(--ui-small);color:var(--muted);}
+.runner-status {font-size:var(--ui-small);color:var(--muted);}
+.runner-status[data-state="ok"] {color:var(--ok);}
+.runner-status[data-state="bad"] {color:var(--warn);}
+.runner-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;}
+.runner-field {display:grid;gap:4px;font-size:var(--ui-small);color:var(--muted);min-width:0;}
+.sim-case-runner {max-width:130px;min-width:0;font-size:var(--ui-small);}
+.sim-runner-summary {align-self:center;}
+
 .sim-remote-settings label input {width:100%;color:var(--text);}
 .sim-remote-settings .hint,.sim-remote-actions {grid-column:1/-1;margin:0;}
 .sim-remote-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
@@ -1074,7 +1089,8 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 #meshSettings .mesh-shared-settings .refinement-head strong {flex:1;min-width:0;}
 
 /* Camera-aligned CAD navigator. Only its hit regions intercept the canvas. */
-.view-toolbar.top-left { right:140px; }
+/* Expanded mesh controls must not stretch neighboring overlay groups. */
+.view-toolbar.top-left { right:140px; align-items:flex-start; }
 .viewport-wrap > .view-navigator { position:absolute; top:4px; right:4px; width:128px; height:128px; z-index:6; pointer-events:none; }
 .view-navigator[hidden] { display:none; }
 .orientation-cube { display:block; width:100%; height:100%; overflow:visible; pointer-events:none; touch-action:none; }

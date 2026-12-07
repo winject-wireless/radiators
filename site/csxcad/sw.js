@@ -5,13 +5,13 @@ const CACHE = "csxcad-CACHE_VERSION";
 // BUILD-INFO.txt is here because the result cache keys every stored result by
 // the openEMS build, and that must work offline too.
 const SHELL = [
-  "./", "./index.html", "./help.html", "./app.css", "./manifest.webmanifest", "./icon.svg",
+  "./", "./index.html", "./help.html", "./app.css", "./manifest.webmanifest", "./icon.png", "./wordmark.png", "./app-icon-192.png", "./app-icon-512.png",
   "./js/main.js", "./js/current-plane.js", "./js/params.js", "./js/schema.js", "./js/geometry.js",
   "./js/checks.js", "./js/viewport.js", "./js/camera-clip.js", "./js/platform.js", "./js/scriptcore.js", "./js/script-worker.js", "./js/code-editor.js",
   "./vendor/codemirror/lib/codemirror.js", "./vendor/codemirror/lib/codemirror.css", "./vendor/codemirror/mode/javascript/javascript.js",
   "./vendor/codemirror/addon/hint/show-hint.js", "./vendor/codemirror/addon/hint/show-hint.css", "./vendor/codemirror/addon/edit/closebrackets.js",
   "./vendor/codemirror/addon/edit/matchbrackets.js", "./vendor/codemirror/addon/comment/comment.js", "./vendor/codemirror/addon/selection/active-line.js",
-  "./js/sim/wasm-diagnostics.js", "./js/sim/probe-playback.js", "./js/sim/remote.js", "./js/sim/diagnostics.js", "./js/sim/radiation.js", "./js/sim/mesh.js", "./js/sim/mesh-view.js", "./js/sim/pec-view.js", "./js/sim/model.js", "./js/sim/port-audit.js", "./js/sim/run.js", "./js/sim/plot.js", "./js/sim/panel.js", "./js/sim/zip.js",
+  "./js/sim/wasm-diagnostics.js", "./js/sim/probe-playback.js", "./js/sim/remote.js", "./js/sim/runners.js", "./js/sim/runners-panel.js", "./js/sim/diagnostics.js", "./js/sim/radiation.js", "./js/sim/mesh.js", "./js/sim/mesh-view.js", "./js/sim/pec-view.js", "./js/sim/model.js", "./js/sim/port-audit.js", "./js/sim/run.js", "./js/sim/plot.js", "./js/sim/panel.js", "./js/sim/zip.js",
   "./vendor/openems/openems.js", "./vendor/openems/openems-core.js", "./vendor/openems/openems-post.js",
   "./vendor/openems/webgpu-worker.js", "./vendor/openems/openems-worker.js", "./vendor/openems/openems.mjs", "./vendor/openems/openems.wasm",
   "./vendor/openems/BUILD-INFO.txt",
@@ -42,7 +42,9 @@ self.addEventListener("install", e => {
 // No skipWaiting: an open session keeps the worker and the cache of the build
 // it started with, so it can never mix old and new modules. The page offers a
 // reload instead and sends "skip-waiting" when the user accepts.
-self.addEventListener("message", e => { if (e.data?.type === "skip-waiting") self.skipWaiting(); });
+self.addEventListener("message", e => {
+  if (e.data?.type === "skip-waiting") e.waitUntil(self.skipWaiting());
+});
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("csxcad-") && k !== CACHE)
     .map(k => caches.delete(k)))).then(() => self.clients.claim()));

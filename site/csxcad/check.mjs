@@ -1230,3 +1230,93 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   assert.deepEqual(expanded.map(g=>g.mesh.resolution_xyz_mm),[[1,1,.5],[null,null,.25]]);
   console.log("XYZ object bounding-box mesh and native/browser region parity: PASS");
 }
+
+// Runner registry, per-case assignment and the multi-runner scheduler.
+{
+  const { RunnerRegistry, dispatch, unschedulable, runnerSlots, AUTO, BROWSER_ID } = await import("./js/sim/runners.js");
+  const mem = (init = {}) => { const m = new Map(Object.entries(init).map(([k, v]) => [k, JSON.stringify(v)]));
+    return { get: k => (m.has(k) ? JSON.parse(m.get(k)) : null), set: (k, v) => { m.set(k, JSON.stringify(v)); return true; }, remove: k => m.delete(k) }; };
+  const memSession = (init = {}) => { const m = new Map(Object.entries(init));
+    return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  // Fresh profile: just the browser runner.
+  let reg = new RunnerRegistry({ local: mem(), session: memSession(), hw: 8 });
+  assert.deepEqual(reg.list.map(r => [r.id, r.kind, r.pool, r.perJob]), [[BROWSER_ID, "browser", 8, 2]]);
+  assert.equal(runnerSlots(reg.browser()), 4);
+  // Migration of the single-runner settings, including the tab token.
+  reg = new RunnerRegistry({
+    local: mem({ "radiators.runner": "remote", "radiators.runner.url": "http://10.0.0.5:8765/", "radiators.cpu.remote": { perJob: 4 }, "radiators.cpu.browser": { pool: 6, perJob: 3 } }),
+    session: memSession({ "radiators.runner.session-token": JSON.stringify({ url: "http://10.0.0.5:8765", token: "tok" }) }), hw: 8 });
+  const remote = reg.list.find(r => r.kind === "remote");
+  assert.equal(reg.browser().pool, 6); assert.equal(reg.browser().perJob, 3);
+  assert.equal(remote.perJob, 4); assert.equal(reg.token(remote.id), "tok");
+  assert.deepEqual(reg.list.map(r => r.kind), ["remote", "browser"], "the runner that was selected before keeps priority");
+  reg = new RunnerRegistry({ local: mem({ "radiators.runner.url": "http://10.0.0.5:8765" }), session: memSession(), hw: 8 });
+  assert.deepEqual(reg.list.map(r => r.kind), ["browser", "remote"], "a browser user is not moved to a stale remote URL");
+  assert.equal(runnerSlots(remote, null), 0, "an unreachable remote has no slots");
+  assert.equal(runnerSlots(remote, { ncpu: 16 }), 4);
+  // Persistence: the list survives a reload, tokens stay in the tab session only.
+  const local = mem(), session = memSession();
+  reg = new RunnerRegistry({ local, session, hw: 4 });
+  const a = reg.add("remote"), b = reg.add("remote");
+  assert.notEqual(a.id, b.id);
+  assert.equal(reg.add("browser"), reg.browser(), "only one browser runner");
+  reg.update(a.id, { url: "https://a.example.com", name: "Lab A" });
+  reg.setToken(a.id, " secret ");
+  assert.ok(!JSON.stringify(local.get("radiators.runners")).includes("secret"), "tokens never reach localStorage");
+  const again = new RunnerRegistry({ local, session, hw: 4 });
+  assert.deepEqual(again.list.map(r => r.name), ["Browser", "Lab A", "Remote 2"]);
+  assert.equal(again.token(a.id), "secret");
+  again.update(a.id, { url: "https://other.example.com" });
+  assert.equal(again.token(a.id), "", "a token only applies to the URL it was entered for");
+  const c = again.add("remote");
+  again.setToken(c.id, "early"); again.update(c.id, { url: "https://c.example.com" });
+  assert.equal(again.token(c.id), "early", "a token typed before the URL is kept");
+  again.update(c.id, { url: "https://c.example.com/" });
+  assert.equal(again.token(c.id), "early", "reformatting the URL keeps the token");
+  again.remove(c.id);
+  // Assignment follows the runner and falls back to Auto when it is removed.
+  reg.assign("proj", "case-1", a.id); reg.assign("proj", "case-2", BROWSER_ID);
+  assert.equal(reg.assignedRunner("proj", "case-1"), a.id);
+  assert.equal(reg.assignedRunner("proj", "case-3"), AUTO);
+  assert.equal(reg.assignedRunner("other", "case-1"), AUTO);
+  reg.remove(a.id);
+  assert.equal(reg.assignedRunner("proj", "case-1"), AUTO);
+  reg.remove(BROWSER_ID); reg.add("browser");
+  assert.equal(reg.assignedRunner("proj", "case-2"), AUTO, "removing a runner forgets its pinned cases");
+  reg.assign("proj", "case-2", AUTO);
+  assert.equal(reg.assignedRunner("proj", "case-2"), AUTO);
+  // The list is kept in priority order (stable for equal priorities).
+  reg = new RunnerRegistry({ local: mem(), session: memSession(), hw: 4 });
+  const r1 = reg.add("remote"), r2 = reg.add("remote");
+  assert.deepEqual(reg.list.map(r => r.id), [BROWSER_ID, r1.id, r2.id]);
+  reg.update(r2.id, { priority: 5 }); reg.update(r1.id, { priority: "-1" });
+  assert.deepEqual(reg.list.map(r => r.id), [r2.id, BROWSER_ID, r1.id]);
+  reg.update(r1.id, { priority: 500 });
+  assert.equal(reg.get(r1.id).priority, 99);
+  // Garbage in storage cannot break the list.
+  reg = new RunnerRegistry({ local: mem({ "radiators.runners": [null, { id: "x", kind: "nope" }, { id: "ok", kind: "browser", pool: -3, perJob: 99, engine: "bad" }] }), session: memSession(), hw: 4 });
+  assert.deepEqual(reg.list.map(r => [r.id, r.pool, r.perJob, r.engine]), [["ok", 4, 4, "cpu"]]);
+
+  // Scheduler: pinned cases keep to their runner, auto cases spread by free capacity.
+  const q = n => Array.from({ length: n }, (_, i) => ({ id: "c" + i, runnerId: AUTO }));
+  let queue = q(6);
+  let out = dispatch(queue, [{ id: "a", ready: true, free: 2 }, { id: "b", ready: true, free: 4 }]);
+  const count = id => out.find(g => g.runnerId === id)?.items.length ?? 0;
+  assert.equal(count("a"), 2); assert.equal(count("b"), 4); assert.equal(queue.length, 0);
+  queue = q(4); out = dispatch(queue, [{ id: "a", ready: true, free: 4 }, { id: "b", ready: true, free: 4 }]);
+  assert.equal(count("a"), 2); assert.equal(count("b"), 2, "equal runners share the queue equally");
+  queue = [...q(3), { id: "p1", runnerId: "a" }, { id: "p2", runnerId: "a" }];
+  out = dispatch(queue, [{ id: "a", ready: true, free: 2 }, { id: "b", ready: true, free: 2 }]);
+  assert.deepEqual(out.find(g => g.runnerId === "a").items.map(i => i.id).sort(), ["p1", "p2"], "pinned cases take their runner first");
+  assert.equal(count("b"), 2); assert.deepEqual(queue.map(i => i.id), ["c2"], "the rest waits for a free slot");
+  queue = q(5); out = dispatch(queue, [{ id: "a", ready: true, free: 2, priority: 0 }, { id: "b", ready: true, free: 3, priority: 1 }]);
+  assert.equal(count("b"), 3, "the higher priority runner fills first"); assert.equal(count("a"), 2, "and the rest spills over");
+  queue = q(2); out = dispatch(queue, [{ id: "a", ready: true, free: 8, priority: 0 }, { id: "b", ready: true, free: 1, priority: 1 }]);
+  assert.equal(count("b"), 1); assert.equal(count("a"), 1);
+  queue = q(2); out = dispatch(queue, [{ id: "a", ready: false, free: 3 }, { id: "b", ready: true, free: 1 }]);
+  assert.equal(count("a"), 0, "an unavailable runner gets nothing"); assert.equal(queue.length, 1);
+  queue = [{ id: "p", runnerId: "a" }, ...q(1)];
+  assert.deepEqual(unschedulable(queue, [{ id: "a", ready: false, slots: 0 }, { id: "b", ready: true, slots: 2 }]).map(i => i.id), ["p"]);
+  assert.deepEqual(unschedulable(queue, [{ id: "a", ready: false, slots: 0 }, { id: "b", ready: false, slots: 0 }]).map(i => i.id), ["p", "c0"]);
+  console.log("Runner registry, assignment and scheduler: PASS");
+}

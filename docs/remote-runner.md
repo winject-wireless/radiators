@@ -22,7 +22,7 @@ Use a second terminal to retrieve the token:
 ./run-remote.sh --print-token
 ```
 
-In the editor select Simulation → Runner → Remote, enter
+In the editor open the Runners tab, choose Add remote runner, enter
 http://localhost:8765 if the browser is on the same host, paste the token,
 and select Test connection. Browser/OS local-network permission may be
 required. From another device use the HTTPS address described below.
@@ -55,7 +55,7 @@ Metal on macOS). The runner selects it with two settings in the private
 | Setting | Values | Meaning |
 |---|---|---|
 | `engine` | `cpu` (default), `gpu`, `gpu-reference` | `gpu-reference` runs the GPU engine's host path with a CPU backend, to test a setup without a GPU |
-| `executor` | `docker` (default), `local` | `local` runs `antennas/simulate_v2.py` with the openEMS installation of the runner's own Python environment: required by the GPU engines |
+| `executor` | `docker` (default), `local` | `local` runs `antennas/simulate_v2.py` with the openEMS installation of the runner's own Python environment: required for Metal and ROCm, for NVIDIA GPU engines without Docker, and for hosts without Docker |
 | `gpu_devices` | `0` = detect with `nvidia-smi` | number of GPUs jobs can use |
 | `gpu_slots` | `1` | concurrent jobs per GPU |
 
@@ -67,10 +67,12 @@ The device list, with free slots (and NVIDIA memory), is in `GET /v1/health`
 under `devices`; `GET /v1/jobs` shows each job's `gpu`. openEMS checks that the
 mesh fits the device before it starts and the job fails with its message if not.
 
-The GPU engines run without Docker, on an openEMS build of the host (below):
-the GPU is reached through the host's own driver, with no container toolkit.
-The local executor has no container sandbox: run it only on a trusted host.
-Test without a GPU:
+With `executor: docker` and `engine: gpu` the container gets
+`--gpus device=N` (NVIDIA container toolkit), so the solver image must be built
+with a CUDA compiler. The default image is not. For Metal, ROCm, or a host
+openEMS GPU build without Docker, use `executor: local` (below): the GPU is
+reached through the host driver. The local executor has no container sandbox:
+run it only on a trusted host. Test without a GPU:
 
 ```bash
 ./run-remote.sh --engine gpu-reference --executor local
@@ -110,7 +112,6 @@ On WSL 2 the Windows NVIDIA driver provides the GPU; `nvidia-smi` is found in
 `/usr/lib/wsl/lib` when it is not on PATH. On an RTX 4070 the shipped dipole
 fixture refined to 3.8 M cells runs at about 8300 MCells/s on the GPU against
 2300 MCells/s on the 16-thread CPU engine, with complex S11 equal to 3e-8.
-
 ## Connect from another machine or Android
 
 Default bind is loopback. A browser loading the HTTPS hosted editor cannot

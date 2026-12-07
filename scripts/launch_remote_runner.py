@@ -115,8 +115,6 @@ def main():
         for key in ("engine", "executor"):
             if getattr(args, key):
                 cfg[key] = getattr(args, key)
-        if cfg.get("engine", "cpu") != "cpu" and cfg.get("executor", "docker") == "docker":
-            raise ValueError("The GPU engines run on the host's openEMS build: set executor to local")
         if args.print_token:
             print(cfg["token"])
             return

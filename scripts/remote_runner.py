@@ -337,8 +337,9 @@ class Runner:
         env = {"RADIATORS_OPENEMS_THREADS": str(cpus), "OPENEMS_ENGINE": self.engine,
                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
         if self.executor == "local":
-            # No container, as the GPU engines need: the solver is the openEMS
-            # installation the runner itself runs under. It does not get the token.
+            # No container: needed for Metal, ROCm, and NVIDIA GPU engines on the host.
+            # The solver is the openEMS installation the runner itself runs under.
+            # It does not get the runner token.
             if device is not None:
                 env["RADIATORS_OPENEMS_GPU_DEVICE"] = str(device)
             cmd = [sys.executable, str(ROOT / "antennas/simulate_v2.py"), str(path / "config.json"),
@@ -349,6 +350,10 @@ class Runner:
               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
               "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--pids-limit=512",
               "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp"]
+        if self.engine == "gpu":
+            # NVIDIA container toolkit: the container sees only its device, as index 0.
+            cmd += ["--gpus", f"device={device}"]
+            env["RADIATORS_OPENEMS_GPU_DEVICE"] = "0"
         for key, value in env.items():
             cmd += ["--env", f"{key}={value}"]
         cmd += [f"--cpus={cpus}", "-v", f"{ROOT}:/work:ro", "-v", f"{path}:/job:rw", "--workdir", "/work",
@@ -442,16 +447,15 @@ class Runner:
             if j["state"] != "done":
                 raise RuntimeError("Job has no completed result")
             path = j["path"] / "out"
-            seconds = j["seconds"]
-        result = json.loads((path / "result.json").read_text())
-        for p in result.get("patterns", []):
-            filename = p.get("file", "")
-            if not PATTERN.fullmatch(filename):
-                raise ValueError("Invalid pattern filename")
-            p["record"] = json.loads((path / filename).read_text())
-        result.update(generator="remote native openEMS" + ("" if self.engine == "cpu" else " (GPU)"), seconds=seconds)
-        result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
-        return result
+            result = json.loads((path / "result.json").read_text())
+            for p in result.get("patterns", []):
+                filename = p.get("file", "")
+                if not PATTERN.fullmatch(filename):
+                    raise ValueError("Invalid pattern filename")
+                p["record"] = json.loads((path / filename).read_text())
+            result.update(generator="remote native openEMS" + ("" if self.engine == "cpu" else " (GPU)"), seconds=j["seconds"])
+            result["postprocessing_incomplete"] = any(not p["record"].get("radiation_valid") for p in result.get("patterns", []))
+            return result
 
 
 _CONN_RESET = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
@@ -640,8 +644,10 @@ def main():
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(args.tls_cert, args.tls_key)
-    if args.engine != "cpu" and args.executor == "docker":
-        p.error("The GPU engines run on the host's openEMS build; use --executor local")
+    if args.engine == "gpu" and args.executor == "docker" and not args.gpu_devices and not detect_gpus():
+        p.error("No NVIDIA GPU found for Docker; use --gpu-devices N, or --executor local for AMD/Apple GPUs")
+    if args.engine == "gpu-reference" and args.executor == "docker":
+        p.error("gpu-reference needs a solver build with the GPU engine; use --executor local")
     if args.gpu_devices < 0 or args.gpu_slots < 1:
         p.error("Invalid GPU settings")
     docker = None
