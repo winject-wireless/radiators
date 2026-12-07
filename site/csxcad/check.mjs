@@ -1256,6 +1256,12 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   assert.deepEqual(reg.list.map(r => r.id), [BROWSER_ID, "openems-1", "openems-3"], "a removed default does not come back");
   reg = new RunnerRegistry({ local: mem({ "radiators.runner.url": "http://10.0.0.5:8765" }), session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
   assert.equal(reg.list.length, 2, "a legacy profile keeps its own runner and gets no defaults");
+  for (const legacy of [{ "radiators.runner": "browser" }, { "radiators.cpu.browser": { pool: 6 } }]) {
+    reg = new RunnerRegistry({ local: mem(legacy), session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+    assert.deepEqual(reg.list.map(r => r.id), [BROWSER_ID], "a browser-only legacy profile stays local");
+  }
+  reg = new RunnerRegistry({ local: mem({ "radiators.runners": "damaged" }), session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+  assert.deepEqual(reg.list.map(r => r.id), [BROWSER_ID], "a damaged stored list is not replaced by the defaults");
   // Migration of the single-runner settings, including the tab token.
   reg = new RunnerRegistry({
     local: mem({ "radiators.runner": "remote", "radiators.runner.url": "http://10.0.0.5:8765/", "radiators.cpu.remote": { perJob: 4 }, "radiators.cpu.browser": { pool: 6, perJob: 3 } }),

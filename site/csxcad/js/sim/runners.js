@@ -94,7 +94,10 @@ export class RunnerRegistry {
       const url = this.local.get(LEGACY.url);
       const wasRemote = this.local.get(LEGACY.runner) === "remote";
       list = [sanitizeRunner({ ...browser, priority: url && !wasRemote ? 1 : 0 }, this.hw)];
-      if (!url) list.push(...this.seed.map(r => sanitizeRunner(r, this.hw)).filter(Boolean));
+      // Only a profile that has never stored anything about runners gets the defaults: not one that
+      // is migrating a single-runner choice, and not one whose stored list is damaged.
+      const hadRunnerSettings = [LEGACY.runner, LEGACY.url, LEGACY.cpu + "browser", LEGACY.cpu + "remote"].some(k => this.local.get(k) != null);
+      if (stored == null && !hadRunnerSettings) list.push(...this.seed.map(r => sanitizeRunner(r, this.hw)).filter(Boolean));
       if (url) {
         const rcpu = this.local.get(LEGACY.cpu + "remote") || {};
         list.push(sanitizeRunner({ id: newId(), kind: "remote", name: "Remote", url, perJob: rcpu.perJob, priority: wasRemote ? 1 : 0 }, this.hw));
