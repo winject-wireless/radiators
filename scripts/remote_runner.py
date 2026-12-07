@@ -361,6 +361,8 @@ class Runner:
         """The solver command, its environment and Popen options for job j."""
         path, device = j["path"], j.get("gpu")
         env = {"OPENEMS_ENGINE": self.engine, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
+        if getattr(self.args, "keep_field_data", False):
+            env["RADIATORS_KEEP_FIELD_DATA"] = "1"   # debugging: keep OUTPUT/fdtd (hundreds of MB per job)
         if not self.gpu_devices:   # a GPU runner has no CPU allocation: openEMS picks its own host threads
             env["RADIATORS_OPENEMS_THREADS"] = str(cpus)
         if self.executor == "local":
@@ -653,6 +655,8 @@ def main():
     p.add_argument("--max-cpus", type=int, default=min(os.cpu_count() or 2, 16))
     p.add_argument("--max-memory-gib", type=float, help=argparse.SUPPRESS)  # legacy CLI; ignored
     p.add_argument("--max-cells", type=int, help=argparse.SUPPRESS)  # legacy CLI; ignored
+    p.add_argument("--keep-field-data", action="store_true",
+                   help="Keep each job's solver field dumps (hundreds of MB); by default they are deleted once the results are written")
     p.add_argument("--max-timesteps", type=int, default=2000000)
     p.add_argument("--timeout", type=int, default=0, help="Optional job wall-clock timeout in seconds (0 = unlimited)")
     p.add_argument("--retain", type=int, default=4)
