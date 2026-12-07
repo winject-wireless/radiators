@@ -85,9 +85,10 @@ files, `geometry.xml` and `runner.log` (about 150 KB for a small helix). The sol
 own working directory `out/fdtd` is deleted as soon as the results are written: it
 holds the near-field box dumps (`nf2ff_E_*.h5` and `nf2ff_H_*.h5`, the complex E and H
 fields on the six faces of the NF2FF box for every pattern frequency) that only feed the
-far-field post-processing, 260 MB for the same helix. A run that fails keeps them, so a
-bad job can be inspected. To keep them for every job, start the runner with
-`--keep-field-data` (or `"keep_field_data": true` in the settings). For a direct run use
+far-field post-processing, 260 MB for the same helix. They are deleted whether the run
+succeeds, fails, is cancelled or times out. To keep them for every job (for example to
+inspect a failing run), start the runner with `--keep-field-data` (or
+`"keep_field_data": true` in the settings). For a direct run use
 `antennas/simulate_v2.py --keep-field-data` (or `antennas/simulate.py --keep-field-data`),
 or set `RADIATORS_KEEP_FIELD_DATA=1`. In-repo tools such as `scripts/convergence.py` and
 `scripts/yagi_mesh/` read only `result.json`, so they do not need the dumps.

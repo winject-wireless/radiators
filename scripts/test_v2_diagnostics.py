@@ -32,6 +32,40 @@ class DiagnosticTests(unittest.TestCase):
             self.assertIsNone(remove_field_data(link),"a symlink is never followed")
             self.assertTrue((out/"result.json").is_file())
 
+    def test_field_data_is_removed_when_the_run_fails(self):
+        import simulate_v2
+        from unittest.mock import patch
+        def solver_fails(config,resultdir,started):
+            started.append(True)   # the solver was about to run
+            raise RuntimeError("solver failed")
+        def setup_fails(config,resultdir,started):
+            raise ValueError("bad config")   # before the solver started
+        def dumps(path):
+            path.mkdir(exist_ok=True)
+            (path/"nf2ff_E_0.h5").write_bytes(b"x"*100)
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)
+            dumps(out/"fdtd")
+            with patch.object(simulate_v2,"_output_data",side_effect=solver_fails):
+                with self.assertRaisesRegex(RuntimeError,"solver failed"):
+                    simulate_v2.output_data({},out)
+            self.assertFalse((out/"fdtd").exists(),"a failed run does not leave its dumps behind")
+            dumps(out/"fdtd")
+            with patch.object(simulate_v2,"_output_data",side_effect=solver_fails):
+                with self.assertRaises(RuntimeError):
+                    simulate_v2.output_data({},out,keep_field_data=True)
+            self.assertTrue((out/"fdtd/nf2ff_E_0.h5").is_file(),"--keep-field-data keeps them on failure too")
+            # A setup error leaves an earlier run's kept dumps alone and still surfaces.
+            with patch.object(simulate_v2,"_output_data",side_effect=setup_fails):
+                with self.assertRaisesRegex(ValueError,"bad config"):
+                    simulate_v2.output_data({},out)
+            self.assertTrue((out/"fdtd/nf2ff_E_0.h5").is_file(),"a run that never started does not touch earlier dumps")
+            # A failing cleanup never replaces the real error.
+            with (patch.object(simulate_v2,"_output_data",side_effect=solver_fails),
+                  patch.object(simulate_v2,"finish_field_data",side_effect=OSError("disk"))):
+                with self.assertRaisesRegex(RuntimeError,"solver failed"):
+                    simulate_v2.output_data({},out)
+
     def test_keep_field_data_precedence(self):
         self.assertFalse(keep_field_data_requested(None,{}))
         self.assertTrue(keep_field_data_requested(None,{"RADIATORS_KEEP_FIELD_DATA":"1"}))
