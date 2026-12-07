@@ -35,7 +35,24 @@ Optional commands:
 ./run-remote.sh --rebuild       # rebuild and start
 ./run-remote.sh --cpu           # CPU solver in Docker (default engine)
 ./run-remote.sh --gpu           # GPU solver on host openEMS (local executor)
+./run-remote.sh --demo          # accept requests without an access token (see below)
 ```
+
+### Demo mode
+
+`--demo` starts a runner that needs no access token: leave the token empty in
+the editor's Runners tab and it connects (its card says "Demo runner, no
+token"). It is meant for a public demonstration or a closed lab network. The
+origin check still applies to browsers (`origins` in the settings), but a
+non-browser client sends no origin, so **anyone who can reach the port can run
+simulations on the host and read every job's result**. Use it only on loopback,
+behind a firewall or a reverse proxy that does its own access control, and keep
+`retain` and the CPU or GPU limits modest. `--demo` applies to that run only and
+is never written to the settings (`"demo": true` there is honoured if you add it
+by hand).
+`/v1/health` reports `"demo": true`. A runner that wants a token is tried once
+without one; the editor then says it needs a token and stops asking until you
+use Test connection or change the URL.
 
 Use `--config PATH` for a second runner (separate token and port). On first
 setup, pass `--init` with `--cpu` or `--gpu` so the written settings match the

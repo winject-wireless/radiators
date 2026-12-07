@@ -98,7 +98,7 @@ export function renderRunnersPanel(box, ctx, d) {
     const connection = h("span", { class: "hint" });
     const capacity = h("span", { class: "hint" });
     const url = h("input", { type: "url", value: r.url, placeholder: "https://runner.example.com", "aria-label": "Remote runner URL" });
-    const token = h("input", { type: "password", value: registry.token(r.id), placeholder: "Runner token", autocomplete: "off", "aria-label": "Remote runner token" });
+    const token = h("input", { type: "password", value: registry.token(r.id), placeholder: "Runner token (none for a --demo runner)", autocomplete: "off", "aria-label": "Remote runner token" });
     const perJob = numberInput("ncpu_per_job", r.perJob, 1, 4096, () => {
       const next = registry.update(r.id, { perJob: perJob.value });
       perJob.value = next.perJob; update(); ctx.refresh();
@@ -114,7 +114,7 @@ export function renderRunnersPanel(box, ctx, d) {
     token.addEventListener("input", () => { registry.setToken(r.id, token.value); update(); soon(); });
     const test = h("button", { type: "button", onclick: async () => {
       test.disabled = true;
-      try { await d.refreshHealth(r.id); update(); ctx.refresh(); if (registry.info(r.id)) await d.recover(r.id); }
+      try { await d.refreshHealth(r.id, { force: true }); update(); ctx.refresh(); if (registry.info(r.id)) await d.recover(r.id); }
       catch (e) { ctx.notify(e.message, true); }
       finally { test.disabled = d.running(); }
     } }, "Test connection");
@@ -122,6 +122,7 @@ export function renderRunnersPanel(box, ctx, d) {
     const manage = h("details", { class: "result-case-log" }, h("summary", { text: "Server jobs / recovery" }), serverJobs);
     const refreshJobs = async () => {
       serverJobs.replaceChildren(h("p", { class: "hint", text: "Loading server jobs…" }));
+      if (!registry.token(r.id).trim() && !registry.info(r.id)?.demo) { serverJobs.replaceChildren(h("p", { class: "hint", text: "Enter the runner's access token first." })); return; }
       try {
         const rec = registry.get(r.id);
         const client = new RemoteRunner(rec.url, registry.token(r.id));
@@ -169,7 +170,7 @@ export function renderRunnersPanel(box, ctx, d) {
       const gpuSlots = gpus.reduce((n, d) => n + (Number.isInteger(d.slots) ? d.slots : 0), 0);
       const gpuFree = gpus.reduce((n, d) => n + (Number.isInteger(d.free_slots) ? Math.max(0, d.free_slots) : 0), 0);
       const gpuLabel = gpus.length ? "GPU: " + gpus.map(d => d.name || "device " + d.index).join(", ") + " · " + gpuFree + "/" + gpuSlots + " GPU slot(s) free · " : "";
-      connection.textContent = info ? (gpus.length ? "Connected · Detached jobs · GPU engine" : "Connected · Detached jobs") : st.note;
+      connection.textContent = info ? "Connected · Detached jobs" + (gpus.length ? " · GPU engine" : "") + (info.demo ? " · Demo runner, no token" : "") : st.note;
       capacity.textContent = !info ? "Capacity unavailable"
         : gpus.length ? gpuLabel.replace(/ · $/, "")
         : "ncpu: " + info.ncpu + " · free CPU: " + info.free_cpu + " · " + remoteJobsAvailable(info, rec.perJob) + " job(s) available";
