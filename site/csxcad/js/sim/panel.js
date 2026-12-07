@@ -691,7 +691,7 @@ async function recoverRemote(ctx,runnerId){
     for(const c of ctx.getCases()){
       if(!c.config||c.pending)continue;
       const key=JSON.stringify(c.config),hash=await digest(key);
-      const job=jobs.filter(j=>j.case_id===c.id&&j.case_key===hash)
+      const job=jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&!(j.state==="cancelled"&&j.error==="Released for rebalancing"))
         .sort((a,b)=>b.created_at-a.created_at)[0];
       if(!job)continue;
       if(job.state==="done"){
@@ -737,9 +737,18 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const inflight=sim.batch.inflight,batchDown=new Set(),pending=[],tasks=new Set();
   let moving=false;
   const ready=rid=>!!rt.get(rid)?.ready&&!batchDown.has(rid);
-  const view=()=>[...rt].map(([rid,r])=>({id:rid,ready:ready(rid),slots:r.slots,priority:r.rec.priority,free:Math.max(0,r.slots-(inflight.get(rid)??0))}));
+  const assignedPending=rid=>pending.filter(i=>i.c.targetRunner===rid).length;
+  const view=()=>[...rt].map(([rid,r])=>({id:rid,ready:ready(rid),slots:r.slots,priority:r.rec.priority,free:Math.max(0,liveFree(r.rec,inflight.get(rid)??0)-assignedPending(rid))}));
   const runnerName=rid=>rt.get(rid)?.rec.name??registry.get(rid)?.name??"runner";
-  const load=rid=>(inflight.get(rid)??0)+pending.filter(i=>i.c.targetRunner===rid).length;
+  const load=rid=>{
+    const r=rt.get(rid), info=registry.info(rid);
+    const local=inflight.get(rid)??0;
+    // Health includes host-wide work; avoid double counting submitted jobs.
+    const host=r.rec.kind!=="remote"||!info?0:isGpuRunner(info)
+      ? Math.max(0,r.slots-remoteJobsAvailable(info,r.rec.perJob))+(info.queued_jobs??0)
+      : Math.max(0,info.ncpu-info.free_cpu+(info.queued_cpus??0))/r.rec.perJob;
+    return Math.max(local,host)+assignedPending(rid);
+  };
   const score=rid=>load(rid)/Math.max(1,rt.get(rid).slots);
   const assign=(item,rid)=>{
     item.c.targetRunner=rid;
@@ -990,13 +999,13 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     // Rebalance only locally waiting Auto cases; a manually pinned case never moves.
     for(const item of pending)if(item.runnerId===AUTO&&ready(item.c.targetRunner)){
       const source=item.c.targetRunner,target=bestRunner(source);
-      if(target&&score(source)-1/Math.max(1,rt.get(source).slots)>score(target))assign(item,target);
+      if(target&&load(source)>rt.get(source).slots&&score(source)-1/Math.max(1,rt.get(source).slots)>score(target))assign(item,target);
     }
     // Submit remote queues now, even when all solver slots are busy. Browser
     // jobs stay assigned locally and launch only when a browser slot is free.
     for(const [rid,R] of rt){
       if(!ready(rid))continue;
-      const limit=R.rec.kind==="remote"?Math.max(0,64-(inflight.get(rid)??0)):Math.max(0,R.slots-(inflight.get(rid)??0));
+      const limit=R.rec.kind==="remote"?Math.max(0,Math.min(64-(inflight.get(rid)??0),registry.info(rid)?.queue_capacity??64)):Math.max(0,R.slots-(inflight.get(rid)??0));
       const items=pending.filter(i=>i.c.targetRunner===rid).slice(0,limit);
       if(!items.length)continue;
       for(const item of items)pending.splice(pending.indexOf(item),1);
@@ -1045,7 +1054,14 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       pump();publish();
     };
     pump();publish();
-    while(tasks.size){await Promise.race(tasks);pump();updateProgress();}
+    while(tasks.size||(!sim.aborting&&pending.length&&runs===runCases)){
+      if(tasks.size){
+        if(pending.length)await Promise.race([...tasks,new Promise(resolve=>setTimeout(resolve,3000))]);
+        else await Promise.race(tasks);
+      }else await new Promise(resolve=>setTimeout(resolve,3000));
+      if(pending.length&&!sim.aborting)await Promise.all([...rt.values()].filter(r=>r.rec.kind==="remote").map(r=>refreshHealth(r.rec.id,{maxAge:2000})));
+      pump();updateProgress();
+    }
     sim.batch.canAdd=()=>false;
   } catch(e){
     sim.error=e.message;

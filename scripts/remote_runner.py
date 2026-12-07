@@ -210,6 +210,13 @@ class Runner:
             return self.gpu_capacity()
         return {**self.cpu_capacity(), "max_cpus": self.args.max_cpus, "ncpu_pool": self.args.max_cpus}
 
+    def queue_status(self):
+        with self.lock:
+            queued = [j for j in self.jobs.values() if j["state"] == "queued"]
+            active = sum(j["state"] not in TERMINAL for j in self.jobs.values())
+            return {"queued_jobs": len(queued), "queued_cpus": sum(j["cpus"] for j in queued),
+                    "active_jobs": active, "queue_capacity": max(0, min(MAX_ACTIVE-active, MAX_JOBS-len(self.jobs)))}
+
     def submit(self, payload):
         return self.submit_many([payload])[0]
 
@@ -609,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"api_version": 1,
                     "engine": "native openEMS" + ("" if runner.engine == "cpu" else " (GPU)"),
                     "engine_type": runner.engine, "devices": runner.gpu_status(), "demo": bool(getattr(runner.args, "demo", False)),
-                    **runner.capacity(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
+                    **runner.capacity(), **runner.queue_status(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
                     "detached_jobs": True, "batch_submission": True, "persistent_jobs": True, "release_queued": True})

@@ -600,6 +600,8 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(request("/v1/health")["api_version"],1)
         self.assertEqual(request("/v1/health")["ncpu"],4)
         self.assertEqual(request("/v1/health")["free_cpu"],4)
+        self.assertEqual(request("/v1/health")["queued_jobs"],0)
+        self.assertTrue(request("/v1/health")["release_queued"])
         self.assertIsNone(request("/v1/health")["lease_timeout"])
         self.assertTrue(request("/v1/health")["detached_jobs"])
         self.assertIs(request("/v1/health")["memory_limit"],False)
