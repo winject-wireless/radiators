@@ -1,6 +1,6 @@
 {
-  "name": "Radiators CSXCAD Editor",
-  "short_name": "CSXCAD",
+  "name": "Radiators",
+  "short_name": "Radiators",
   "description": "Parametric CSXCAD geometry editor for radiators openEMS antenna configs.",
   "id": "./",
   "start_url": "./",

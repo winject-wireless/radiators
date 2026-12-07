@@ -2751,7 +2751,7 @@ function installResultSwipe(){
 function refresh(opts = {}) {
   const o = { tree: true, inspector: true, params: true, json: true, viewport: true, ...opts };
   const d = derive();
-  document.title = `${state.doc.name || "Untitled"} · CSXCAD Editor`;
+  document.title = `${state.doc.name || "Untitled"} · Radiators`;
   if (document.activeElement !== $("docName")) $("docName").value = state.doc.name || "";
   $("docMeta").textContent = `schema v2 · mm · ${state.doc.geometry.length} parts` + (d.cases.length > 1 ? ` · ${d.cases.length} cases` : "");
   $("caseBadge").textContent = d.cases.length > 1 ? String(d.cases.length) : "";
@@ -3067,7 +3067,7 @@ async function menuAction(action) {
       break;
     }
     case "about":
-      openDialog("About the CSXCAD editor", h("div", {},
+      openDialog("About Radiators", h("div", {},
         h("p", { text: "A parametric geometry editor for radiators schema v2 antenna configs (CSXCAD primitives, materials, ports, domain, mesh and outputs)." }),
         h("p", { text: "Run the current lumped-port case in your browser with openEMS WebAssembly, or save the JSON into antennas/ for the native simulator (CI)." }),
         h("p", { class: "hint", text: "Touch: one finger orbits, two fingers zoom and pan, tap selects. Desktop: left-drag orbit, right-drag pan, wheel zoom; Ctrl+Z / Ctrl+Shift+Z, Ctrl+S, Ctrl+D duplicate, Delete removes, F fits." })));
