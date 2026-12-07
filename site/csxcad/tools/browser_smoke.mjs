@@ -244,7 +244,7 @@ try {
           if(path.endsWith("/result"))return route.fulfill({json:fakeResult});
           const jobId=path.split("/").at(-1);
           if(method==="DELETE"){stoppedJobs.add(jobId);return route.fulfill({json:{}});}
-          return route.fulfill({json:{state:stoppedJobs.has(jobId)?"cancelled":holdJobs?"running":"done",log:""}});
+          return route.fulfill({json:{state:stoppedJobs.has(jobId)?"cancelled":holdJobs?(["case-0003","case-0004"].includes(jobCases.get(jobId))?"queued":"running"):"done",log:""}});
         });
       }
       // Replace the earlier test runner with two fresh ones.
@@ -282,7 +282,7 @@ try {
       await finished();
       assert.equal(submitted.a.length,2,"auto cases spread equally: "+JSON.stringify(submitted));
       assert.equal(submitted.b.length,2);
-      // Stop a local queued case and an executing remote case without stopping the sweep.
+      // Stop a server-queued case and an executing remote case without stopping the sweep.
       submitted.a.length=submitted.b.length=0;
       await blockedPage.locator('[data-dock="runners"]').click();
       for(const card of await cards.all()){
@@ -301,14 +301,15 @@ try {
       await enqueue.click();
       await rows.nth(3).getByRole("button",{name:"Start "+ids[3],exact:true}).click();
       await rows.nth(2).getByText("Enqueued",{exact:true}).waitFor();
+      await rows.nth(2).getByText(/Waiting for server resources/).waitFor();
       await rows.nth(2).getByRole("button",{name:"Stop "+ids[2],exact:true}).click();
       await rows.nth(2).getByText("Stopped",{exact:true}).waitFor();
       await rows.nth(0).getByRole("button",{name:"Stop "+ids[0],exact:true}).click();
       await rows.nth(0).getByText("Stopped",{exact:true}).waitFor();
       holdJobs=false;
       await blockedPage.getByText("2/4 completed · 2 stopped",{exact:true}).first().waitFor();
-      assert.deepEqual([...stoppedJobs].map(id=>jobCases.get(id)),[ids[0]],"only the selected remote job was cancelled");
-      assert.ok(![...submitted.a,...submitted.b].includes(ids[2]),"locally cancelled case never submitted");
+      assert.deepEqual([...stoppedJobs].map(id=>jobCases.get(id)).sort(),[ids[0],ids[2]].sort(),"only the selected remote jobs were cancelled");
+      assert.ok([...submitted.a,...submitted.b].includes(ids[2]),"enqueued case was already submitted to its server");
       await blockedPage.locator('[data-dock="runners"]').click();
       for(const card of await cards.all()){
         const cpu=card.getByRole("spinbutton",{name:"ncpu_per_job"});

@@ -523,7 +523,8 @@ function caseView(id,key) {
   const status=job?.remoteState==="queued"?"queued":state.status;
   const done=status==="done";
   const progress=done||status==="partial"?100:Math.round(100*Math.max(0,Math.min(.99,job?.progress?.fraction??state.progress??0)));
-  const where=job?.runnerName?job.runnerName+" · ":"";
+  const runnerName=job?.runnerName??state.runnerName;
+  const where=runnerName?runnerName+" · ":"";
   const detail=job?.progress?.timestep!=null
     ? where+"Step "+job.progress.timestep+(job.progress.maxTimesteps?"/"+job.progress.maxTimesteps:"")+" · "+fmt(job.progress.speedMCellsPerSec,1)+" MC/s"
     : where+(job?.stage??state.error??({queued:"Waiting for resources",done:"Result available",partial:"Partial result available",failed:"Simulation failed",stopped:"Stopped",cancelled:"Cancelled",idle:"Not run"})[status]??"Preparing");
@@ -734,9 +735,18 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   // health poll flapping must not change where queued cases go.
   const rt=new Map();
   const inflight=sim.batch.inflight,batchDown=new Set(),pending=[],tasks=new Set();
+  let moving=false;
   const ready=rid=>!!rt.get(rid)?.ready&&!batchDown.has(rid);
   const view=()=>[...rt].map(([rid,r])=>({id:rid,ready:ready(rid),slots:r.slots,priority:r.rec.priority,free:Math.max(0,r.slots-(inflight.get(rid)??0))}));
   const runnerName=rid=>rt.get(rid)?.rec.name??registry.get(rid)?.name??"runner";
+  const load=rid=>(inflight.get(rid)??0)+pending.filter(i=>i.c.targetRunner===rid).length;
+  const score=rid=>load(rid)/Math.max(1,rt.get(rid).slots);
+  const assign=(item,rid)=>{
+    item.c.targetRunner=rid;
+    const state=states.get(item.id);
+    if(state)states.set(item.id,{...state,runnerName:runnerName(rid)});
+  };
+  const bestRunner=(exclude=null)=>[...rt.keys()].filter(rid=>rid!==exclude&&ready(rid)).sort((a,b)=>score(a)-score(b)||rt.get(b).rec.priority-rt.get(a).rec.priority)[0];
   const track=task=>{tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;};
   // A case that could not be scheduled is reported as failed.
   const abandon=(c,message)=>{
@@ -785,7 +795,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       const remote=R.rec.kind==="remote";
       const job={id:c.id,progress:null,model:null,stage:"preparing",log:[],warning:null,ems:null,remote:null,stopTimer:null,runnerId:R.rec.id,runnerName:R.rec.name};
       sim.active.set(c.id,job);
-      states.set(c.id,{status:"running",key});
+      states.set(c.id,{status:remote?"queued":"running",key,runnerName:R.rec.name});
       let partialRun=null;
       let retained=runCases.get(c.id);
       if(retained?.key!==key)retained=null;
@@ -810,11 +820,26 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
             }
             if(/^(Connection lost|Result download failed)/.test(job.warning||""))job.warning=null;
             job.remoteState=status.state;
+            if(["queued","starting","running","done"].includes(status.state))states.set(c.id,{...states.get(c.id),status:status.state==="queued"?"queued":"running"});
             job.stage=status.state==="queued"?"Waiting for server resources":status.state==="starting"?"Starting native solver":status.state==="done"?"Retrieving result":"Native solver · "+status.state;
             job.log=(status.log||"").split("\n").slice(-2000);
             const parser=new ProgressParser();parser.maxTimesteps=c.config.solver?.max_timesteps??20000;parser.endCriteria=c.config.solver?.end_criteria??0.0001;
             for(const line of job.log){const progress=parser.line(line);if(progress)job.progress=progress;}
             ctx.onBadge(simStatus());updateProgress();
+          },onQueued:async()=>{
+            if(moving||sim.aborting||c.stopRequested||c.runnerId!==AUTO||!registry.info(R.rec.id)?.release_queued||c.migrationTarget)return false;
+            const target=bestRunner(R.rec.id);
+            if(!target||score(R.rec.id)-(1/Math.max(1,R.slots))<=score(target))return false;
+            // Never move a job based on a stale GET alone: the source atomically checks queued state.
+            moving=true;c.migrationTarget=target;
+            try{
+              const response=await job.remote.releaseQueued(c.remoteId);
+              if(response.released===true)return true;
+              c.migrationTarget=null;return false;
+            }catch(e){
+              if(e.status&&e.status<500)c.migrationTarget=null;
+              return false; // ambiguous release: wait for authoritative cancellation state
+            }finally{moving=false;}
           }});
           if(c.stopRequested)stopJob(job);
           result=await attachment;
@@ -856,8 +881,15 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         const s=summarize(result,c.config.excitation.center_hz);
         ctx.notify(`${c.id}: ${result.aborted?"Stopped":result.postprocessing_incomplete?"Partial result":"Done"} · S11 ${fmt(s.bestDb,1)} dB at ${ghz(s.bestHz)} · ${R.rec.name}`);
       } catch(e) {
+        const released=e.jobState==="released"||(e.jobState==="cancelled"&&e.message==="Released for rebalancing"&&c.migrationTarget);
+        if(released&&!sim.aborting&&!c.stopRequested){
+          c.rebalanced=true;
+          c.remoteId=undefined;
+          states.set(c.id,{status:"queued",key,runnerName:runnerName(c.migrationTarget)});
+          return;
+        }
         const stopping=sim.aborting||(!remote&&c.stopRequested);
-        if(e.jobState==="cancelled"){
+        if(e.jobState==="cancelled"||e.jobState==="released"){
           if(retained)runCases.set(c.id,retained);
           const requested=sim.aborting||c.stopRequested;
           states.set(c.id,{status:requested?"stopped":"cancelled",key,error:e.message});
@@ -880,7 +912,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         const last=states.get(c.id);
         if(last)states.set(c.id,{...last,log:job.log.slice(-2000),progress:job.progress?.fraction??0});
         sim.active.delete(c.id);
-        sim.batch.finished++;
+        if(!c.rebalanced)sim.batch.finished++;
         job.progress=null;
         // Publish each result immediately, without changing the user's selected case.
         publish();
@@ -907,7 +939,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const launch=(rid,items)=>{
     const R=rt.get(rid);
     inflight.set(rid,(inflight.get(rid)??0)+items.length);
-    for(const i of items)sim.batch.starting.add(i.id);
+    for(const i of items){assign(i,rid);sim.batch.starting.add(i.id);}
     const release=i=>{inflight.set(rid,inflight.get(rid)-1);sim.batch.starting.delete(i.id);};
     track((async()=>{
       const fresh=items.filter(i=>!i.c.recovered);
@@ -928,18 +960,48 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
               }else finishQueued(i.c);
               continue;
             }
-            if(!capacity&&i.runnerId===AUTO){i.c.remoteId=undefined;pending.push(i);}
+            if(!capacity&&i.runnerId===AUTO&&!/Submission unconfirmed/.test(e.message)){i.c.remoteId=undefined;i.c.targetRunner=null;pending.push(i);}
             else abandon(i.c,capacity?e.message:R.rec.name+": "+e.message);
           }
           pump();return;
         }
       }
-      await Promise.all(items.map(i=>runCase(i.c,R).finally(()=>{release(i);pump();})));
+      await Promise.all(items.map(i=>runCase(i.c,R).finally(()=>{
+        release(i);
+        if(i.c.rebalanced){
+          i.c.rebalanced=false;
+          const target=i.c.migrationTarget;i.c.migrationTarget=null;
+          if(sim.aborting||i.c.stopRequested)finishQueued(i.c);
+          else{assign(i,ready(target)?target:bestRunner());pending.push(i);}
+        }
+        pump();
+      })));
     })());
   };
   const pump=()=>{
     if(sim.aborting||runs!==runCases)return;
-    for(const {runnerId,items} of dispatch(pending,view()))launch(runnerId,items);
+    // Reserve actual free slots first (priority and pinned assignments), then
+    // assign every remaining case to a concrete runner by projected queue depth.
+    const unassigned=pending.filter(i=>!i.c.targetRunner||!ready(i.c.targetRunner));
+    for(const item of unassigned)if(item.runnerId!==AUTO&&ready(item.runnerId))assign(item,item.runnerId);
+    const first=unassigned.filter(i=>!i.c.targetRunner||!ready(i.c.targetRunner));
+    for(const {runnerId,items} of dispatch(first,view()))for(const i of items)assign(i,runnerId);
+    for(const item of first)if(item.runnerId===AUTO){const target=bestRunner();if(target)assign(item,target);}
+    // Rebalance only locally waiting Auto cases; a manually pinned case never moves.
+    for(const item of pending)if(item.runnerId===AUTO&&ready(item.c.targetRunner)){
+      const source=item.c.targetRunner,target=bestRunner(source);
+      if(target&&score(source)-1/Math.max(1,rt.get(source).slots)>score(target))assign(item,target);
+    }
+    // Submit remote queues now, even when all solver slots are busy. Browser
+    // jobs stay assigned locally and launch only when a browser slot is free.
+    for(const [rid,R] of rt){
+      if(!ready(rid))continue;
+      const limit=R.rec.kind==="remote"?Math.max(0,64-(inflight.get(rid)??0)):Math.max(0,R.slots-(inflight.get(rid)??0));
+      const items=pending.filter(i=>i.c.targetRunner===rid).slice(0,limit);
+      if(!items.length)continue;
+      for(const item of items)pending.splice(pending.indexOf(item),1);
+      launch(rid,items);
+    }
     for(const item of unschedulable(pending,view())){
       pending.splice(pending.indexOf(item),1);
       const why=item.runnerId===AUTO?"No runner is available. Check the Runners tab.":runnerName(item.runnerId)+" is not available"+(rt.get(item.runnerId)?.note?": "+rt.get(item.runnerId).note:"");

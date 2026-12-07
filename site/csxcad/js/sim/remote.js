@@ -41,6 +41,7 @@ export class RemoteRunner {
         await new Promise(r=>setTimeout(r,1000*2**attempt));}
     }
   }
+  releaseQueued(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/release-queued","POST");}
   purgeJob(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/result","DELETE");}
   cancelJob(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id,"DELETE");}
   abort(){
@@ -61,7 +62,7 @@ export class RemoteRunner {
     }
     return this.attach(this.id,{onStatus});
   }
-  async attach(id,{onStatus}={}){
+  async attach(id,{onStatus,onQueued}={}){
     if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");
     this.id=id;this.submitted=true;
     const path="/v1/jobs/"+id;
@@ -86,6 +87,7 @@ export class RemoteRunner {
         continue;
       }
       onStatus?.(state);
+      if(state.state==="queued"&&!this.cancelled&&onQueued&&await onQueued()){const e=Error("Released for rebalancing");e.jobState="released";throw e;}
       if(state.state==="cancelled"){const e=Error(state.error||"Remote job cancelled");e.jobState="cancelled";throw e;}
       if(state.state==="failed")throw Error(state.error||"Remote solver failed");
       if(state.state==="done"){

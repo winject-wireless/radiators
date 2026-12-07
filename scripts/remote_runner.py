@@ -341,6 +341,17 @@ class Runner:
                 j.update(state="cancelled", seconds=0, finished_at=time.monotonic())
                 self.persist(j)
 
+    def release_queued(self, j):
+        """Atomically release only a job that has never acquired a solver slot."""
+        with self.lock:
+            if j["state"] == "cancelled" and j.get("error") == "Released for rebalancing":
+                return True  # idempotent after a lost response
+            if j["state"] != "queued":
+                return False
+            self.cancel_locked(j, "Released for rebalancing")
+            self.dispatch_locked()
+            return True
+
     def purge(self, j):
         with self.lock:
             if j["state"] not in TERMINAL or "finished_at" not in j:
@@ -601,7 +612,7 @@ class Handler(BaseHTTPRequestHandler):
                     **runner.capacity(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
-                    "detached_jobs": True, "batch_submission": True, "persistent_jobs": True})
+                    "detached_jobs": True, "batch_submission": True, "persistent_jobs": True, "release_queued": True})
             if method == "GET" and path == "/v1/jobs":
                 return self.reply(200, {"jobs": runner.list_jobs()})
             if method == "POST" and path == "/v1/batches":
@@ -619,6 +630,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(413, {"error": "Invalid request size"})
                 ident = runner.submit(json.loads(self.rfile.read(length)))
                 return self.reply(202, {"id": ident})
+            release = re.fullmatch(r"/v1/jobs/([a-f0-9]{32})/release-queued", path)
+            if method == "POST" and release:
+                with runner.lock:
+                    j = runner.jobs.get(release[1])
+                if not j:
+                    return self.reply(404, {"error": "Unknown or expired job"})
+                if not runner.release_queued(j):
+                    return self.reply(409, {"error": "Job is no longer queued"})
+                return self.reply(200, {"id": j["id"], "released": True})
             m = re.fullmatch(r"/v1/jobs/([a-f0-9]{32})(/result)?", path)
             if not m:
                 return self.reply(404, {"error": "Unknown endpoint"})

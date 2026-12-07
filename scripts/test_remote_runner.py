@@ -211,8 +211,12 @@ class RemoteTests(unittest.TestCase):
                 self.runner.submit({"id":"1"*32,"config":cfg})
                 self.runner.submit({"id":"2"*32,"config":copy.deepcopy(cfg)})
                 self.assertEqual(self.runner.jobs["2"*32]["state"],"queued")
-                self.runner.cancel(self.runner.jobs["2"*32])
+                self.assertFalse(self.runner.release_queued(self.runner.jobs["1"*32]))
+                self.assertFalse(self.runner.jobs["1"*32]["cancel"].is_set())
+                self.assertTrue(self.runner.release_queued(self.runner.jobs["2"*32]))
+                self.assertTrue(self.runner.release_queued(self.runner.jobs["2"*32]))
                 self.assertEqual(self.runner.jobs["2"*32]["state"],"cancelled")
+                self.assertEqual(self.runner.jobs["2"*32]["error"],"Released for rebalancing")
                 gate.set()
                 for _ in range(200):
                     if self.runner.jobs["1"*32]["state"]=="done":break
