@@ -424,7 +424,7 @@ const eligibleRunners = id => { const a = registry.assignedRunner(currentSlug, i
 const canStartCase = id => {
   if (sim.aborting) return false;
   if (sim.running) return !!sim.batch?.canAdd?.(id);
-  return eligibleRunners(id).some(r => liveFree(r) > 0);
+  return eligibleRunners(id).some(r => runnerState(r).ready);
 };
 const fraction = () => sim.batch ? (sim.batch.finished + [...sim.active.values()].reduce((n,j)=>n+(j.progress?.fraction??0),0)) / sim.batch.total : sim.progress?.fraction ?? 0;
 const runnerLabel = r => { const st = runnerState(r); return r.name + (r.enabled === false ? " (disabled)" : st.ready ? "" : r.kind === "browser" ? " (unsupported)" : " (offline)"); };
@@ -459,7 +459,7 @@ export function renderRunPanel(box, ctx) {
   const caseList=h("div",{class:"sim-case-list"});
   const counts=h("div",{class:"sim-counts"});
   const countRefs={};
-  for(const [key,label] of [["done","Completed"],["running","Running"],["queued","Queued"],["other","Other"]]){
+  for(const [key,label] of [["done","Completed"],["running","Running"],["queued","Enqueued"],["other","Other"]]){
     const value=h("strong",{text:"0"});
     counts.append(h("div",{class:"sim-count","data-status":key},value,h("span",{text:label})));
     countRefs[key]=value;
@@ -583,7 +583,7 @@ function updateProgress() {
     if(v.status==="done")counts.done++;else if(v.status==="running")counts.running++;else if(v.status==="queued")counts.queued++;else counts.other++;
     sum+=v.progress;
     ref.row.dataset.status=v.status;
-    ref.state.textContent=({done:"Completed",running:"Running",queued:"Queued",partial:"Partial",failed:"Failed",stopped:"Stopped",cancelled:"Cancelled",idle:"Not run"})[v.status]??v.status;
+    ref.state.textContent=({done:"Completed",running:"Running",queued:"Enqueued",partial:"Partial",failed:"Failed",stopped:"Stopped",cancelled:"Cancelled",idle:"Not run"})[v.status]??v.status;
     ref.percent.textContent=v.progress+"%";
     ref.fill.style.width=v.progress+"%";
     ref.track.setAttribute("aria-valuenow",String(v.progress));
@@ -598,12 +598,15 @@ function updateProgress() {
     const wanted=registry.assignedRunner(currentSlug,ref.id);
     if(ref.runner.value!==wanted&&document.activeElement!==ref.runner)ref.runner.value=wanted;
     ref.runner.disabled=v.status==="running"||v.status==="queued";
-    ref.startBtn.textContent=v.status==="done"||v.status==="partial"?"Rerun":"Start";
-    ref.startBtn.title=ref.startBtn.disabled?"Case unavailable, already submitted, or no free runner capacity":"Start this case if CPU capacity is available";
+    const hasFree=eligibleRunners(ref.id).some(r=>liveFree(r,sim.batch?.inflight.get(r.id)??0)>0);
+    ref.startBtn.textContent=!ref.startBtn.disabled&&!hasFree?"Enqueue":v.status==="done"||v.status==="partial"?"Rerun":"Start";
+    ref.startBtn.title=ref.startBtn.disabled?"Case unavailable, already submitted, or no enabled compatible runner":"Start or enqueue this case until runner capacity is available";
   }
   for(const k of Object.keys(counts))ui.countRefs[k].textContent=counts[k];
   const selectedRow=ui.caseRows.find(r=>r.id===ui.caseId);
   ui.runBtn.disabled=!selectedRow?.available||!canStartCase(ui.caseId);
+  const selectedFree=eligibleRunners(ui.caseId).some(r=>liveFree(r,sim.batch?.inflight.get(r.id)??0)>0);
+  ui.runBtn.textContent=!ui.runBtn.disabled&&!selectedFree?"Enqueue":ui.caseRows.length>1?"Run case":"Run";
   const runnerStates=registry.list.map(r=>runnerState(r));
   if(ui.allBtn)ui.allBtn.disabled=sim.running||!ui.allAvailable||!runnerStates.some(s=>s.ready);
   const slots=runnerStates.reduce((n,s)=>n+(s.ready?s.slots:0),0);
@@ -612,7 +615,7 @@ function updateProgress() {
   const pct=sim.batch?Math.round(Math.min(1,fraction())*100):Math.round(sum/Math.max(1,ui.caseRows.length));
   ui.bar.firstChild.style.width=pct+"%";
   const el = sim.running ? Math.round((Date.now()-sim.startedAt)/1000):null;
-  ui.stats.textContent=sim.batch?`${sim.batch.finished}/${sim.batch.total} finished · ${counts.running} running · ${counts.queued} queued · ${el} s`:sim.running?`${sim.stage} · ${el} s`:sim.summary||"";
+  ui.stats.textContent=sim.batch?`${sim.batch.finished}/${sim.batch.total} finished · ${counts.running} running · ${counts.queued} enqueued · ${el} s`:sim.running?`${sim.stage} · ${el} s`:sim.summary||"";
   const selected=sim.active.get(ui.caseId);
   const message=sim.error||selected?.warning||sim.warning||"";
   ui.warningBox.hidden=!message;
@@ -716,15 +719,14 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   // during the sweep cannot change the queued simulation inputs.
   ctx.archiveProject?.();
   const slug=ctx.slug();
-  const snapshot=(c,immediate)=>({...c,immediate,runnerId:c.runnerId??registry.assignedRunner(slug,c.id),config:c.config?structuredClone(c.config):null});
-  const queue = cases.map(c=>snapshot(c,!all&&!recovery));
+  const snapshot=c=>({...c,runnerId:c.runnerId??registry.assignedRunner(slug,c.id),config:c.config?structuredClone(c.config):null});
+  const queue = cases.map(snapshot);
   const runCases = runs, states = caseStates;
-  const previous=new Map();
-  const markQueued=c=>{previous.set(c.id,states.get(c.id));states.set(c.id,{status:"queued",key:c.config?JSON.stringify(c.config):null});};
+  const markQueued=c=>{states.set(c.id,{status:"queued",key:c.config?JSON.stringify(c.config):null});};
   for(const c of queue)markQueued(c);
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,cacheWarning:null,summary:"",log:[],progress:null,model:null,active:new Map(),
     batch:{total:queue.length,finished:0,remoteIds:new Map(),inflight:new Map(),starting:new Set()},stage:"preparing",startedAt:Date.now()});
-  let completed=0, failed=0, stopped=0, partial=0, notStarted=0;
+  let completed=0, failed=0, stopped=0, partial=0;
   const publish=()=>{ctx.onBadge(simStatus());ctx.refresh();};
   publish();
   const tick=setInterval(updateProgress,1000);
@@ -736,10 +738,9 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const view=()=>[...rt].map(([rid,r])=>({id:rid,ready:ready(rid),slots:r.slots,priority:r.rec.priority,free:Math.max(0,r.slots-(inflight.get(rid)??0))}));
   const runnerName=rid=>rt.get(rid)?.rec.name??registry.get(rid)?.name??"runner";
   const track=task=>{tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;};
-  // A case that could not start: an immediate run gets its previous state back.
+  // A case that could not be scheduled is reported as failed.
   const abandon=(c,message)=>{
-    if(c.immediate){const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);notStarted++;}
-    else{states.set(c.id,{status:"failed",key:c.config?JSON.stringify(c.config):null,error:message});failed++;}
+    states.set(c.id,{status:"failed",key:c.config?JSON.stringify(c.config):null,error:message});failed++;
     sim.error=message;ctx.notify(message,true);
     sim.batch.finished++;publish();
   };
@@ -856,10 +857,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         ctx.notify(`${c.id}: ${result.aborted?"Stopped":result.postprocessing_incomplete?"Partial result":"Done"} · S11 ${fmt(s.bestDb,1)} dB at ${ghz(s.bestHz)} · ${R.rec.name}`);
       } catch(e) {
         const stopping=sim.aborting||(!remote&&c.stopRequested);
-        if(c.immediate&&!stopping&&/(CPU|GPU) capacity unavailable/.test(e.message)){
-          const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);
-          job.notStarted=true;notStarted++;sim.error=e.message;ctx.notify(sim.error,true);
-        } else if(e.jobState==="cancelled"){
+        if(e.jobState==="cancelled"){
           if(retained)runCases.set(c.id,retained);
           const requested=sim.aborting||c.stopRequested;
           states.set(c.id,{status:requested?"stopped":"cancelled",key,error:e.message});
@@ -880,7 +878,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         job.ems?.terminate();
         job.ems=null;job.remote=null;
         const last=states.get(c.id);
-        if(last&&!job.notStarted)states.set(c.id,{...last,log:job.log.slice(-2000),progress:job.progress?.fraction??0});
+        if(last)states.set(c.id,{...last,log:job.log.slice(-2000),progress:job.progress?.fraction??0});
         sim.active.delete(c.id);
         sim.batch.finished++;
         job.progress=null;
@@ -896,7 +894,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       // A GPU runner has no CPU allocation, so no CPU count is sent to it.
       if(R.gpu)delete config.solver?.resources?.cpus;
       else{config.solver??={};config.solver.resources??={};config.solver.resources.cpus=R.rec.perJob;}
-      return {id:c.remoteId,config,case_id:c.id,case_key:await digest(JSON.stringify(c.config)),require_capacity:c.immediate};
+      return {id:c.remoteId,config,case_id:c.id,case_key:await digest(JSON.stringify(c.config)),require_capacity:false};
     }));
     if(sim.aborting)throw Error("Stopped");
     if(!sim.batch.remoteIds.has(R.rec.id))sim.batch.remoteIds.set(R.rec.id,new Set());
@@ -930,7 +928,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
               }else finishQueued(i.c);
               continue;
             }
-            if(!capacity&&i.runnerId===AUTO&&!i.c.immediate){i.c.remoteId=undefined;pending.push(i);}
+            if(!capacity&&i.runnerId===AUTO){i.c.remoteId=undefined;pending.push(i);}
             else abandon(i.c,capacity?e.message:R.rec.name+": "+e.message);
           }
           pump();return;
@@ -941,21 +939,6 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   };
   const pump=()=>{
     if(sim.aborting||runs!==runCases)return;
-    // A single-case start must begin now, so it is only offered runners with
-    // free CPUs (the server rejects it otherwise); other cases queue by slot.
-    const now=pending.filter(i=>i.c.immediate);
-    if(now.length){
-      const strict=view().map(v=>{const R=rt.get(v.id);return R.rec.kind==="remote"?{...v,free:Math.min(v.free,liveFree(R.rec,inflight.get(v.id)??0))}:v;});
-      const taken=new Set(now);
-      for(const {runnerId,items} of dispatch(now,strict))launch(runnerId,items);
-      for(const item of taken)if(!now.includes(item))pending.splice(pending.indexOf(item),1);
-      // Left over but usable later: refuse now (the unusable ones are reported below).
-      const never=new Set(unschedulable(now,view()));
-      for(const item of now)if(!never.has(item)){
-        pending.splice(pending.indexOf(item),1);
-        abandon(item.c,"No runner has free capacity. Wait for a running case to finish or check the Runners tab.");
-      }
-    }
     for(const {runnerId,items} of dispatch(pending,view()))launch(runnerId,items);
     for(const item of unschedulable(pending,view())){
       pending.splice(pending.indexOf(item),1);
@@ -989,12 +972,12 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     sim.batch.canAdd=cid=>{
       if(recovery||sim.aborting||runs!==runCases||sim.active.has(cid)||sim.batch.starting.has(cid)||pending.some(p=>p.id===cid))return false;
       const a=registry.assignedRunner(slug,cid);
-      return (a===AUTO?[...rt.keys()]:[a]).some(rid=>rt.has(rid)&&ready(rid)&&liveFree(rt.get(rid).rec,inflight.get(rid)??0)>0);
+      return (a===AUTO?[...rt.keys()]:[a]).some(rid=>ready(rid));
     };
     sim.batch.add=c=>{
       if(!sim.batch.canAdd(c.id))return;
       ctx.archiveProject?.();
-      const copy=snapshot(c,true);
+      const copy=snapshot(c);
       queue.push(copy);markQueued(copy);sim.batch.total++;
       pending.push({id:copy.id,runnerId:copy.runnerId,c:copy});
       pump();publish();
@@ -1005,20 +988,16 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   } catch(e){
     sim.error=e.message;
     for(const c of queue)if(states.get(c.id)?.status==="queued"){
-      if(c.immediate&&/Update remote runner|(CPU|GPU) capacity unavailable/.test(e.message)){
-        const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);notStarted++;
-      }else{
-        states.set(c.id,{...states.get(c.id),status:sim.aborting?"cancelled":"failed",error:e.message});
-        if(!sim.aborting)failed++;
-      }
+      states.set(c.id,{...states.get(c.id),status:sim.aborting?"cancelled":"failed",error:e.message});
+      if(!sim.aborting)failed++;
     }
     ctx.notify(sim.error,true);
   }
   finally {
     clearTimeout(sim.stopTimer);clearInterval(tick);
     for(const c of queue)if(states.get(c.id)?.status==="queued")states.set(c.id,{...states.get(c.id),status:"cancelled"});
-    const cancelled=queue.length-completed-failed-stopped-partial-notStarted;
-    sim.summary=`${completed}/${queue.length} completed${partial?" · "+partial+" partial":""}${failed?" · "+failed+" failed":""}${stopped?" · "+stopped+" stopped":""}${cancelled?" · "+cancelled+" cancelled":""}${notStarted?" · "+notStarted+" not started":""}`;
+    const cancelled=queue.length-completed-failed-stopped-partial;
+    sim.summary=`${completed}/${queue.length} completed${partial?" · "+partial+" partial":""}${failed?" · "+failed+" failed":""}${stopped?" · "+stopped+" stopped":""}${cancelled?" · "+cancelled+" cancelled":""}`;
     Object.assign(sim,{ems:null,running:false,aborting:false,stage:"",batch:null,progress:null,active:new Map()});
     publish();
     ctx.notify(sim.summary,failed>0||partial>0);

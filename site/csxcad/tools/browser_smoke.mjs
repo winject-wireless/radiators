@@ -237,7 +237,7 @@ try {
           if(method==="POST"&&path.endsWith("/batches")){
             if(key==="b"&&bRejects)return route.fulfill({status:400,json:{error:"rejected"}});
             const jobs=req.postDataJSON().jobs;submitted[key].push(...jobs.map(j=>j.case_id));
-            for(const j of jobs)jobCases.set(j.id,j.case_id);
+            for(const j of jobs){jobCases.set(j.id,j.case_id);assert.equal(j.require_capacity,false,"individual cases can queue on a busy server");}
             cpusSent[key].push(...jobs.map(j=>j.config.solver?.resources?.cpus));batchSizes[key].push(jobs.length);
             return route.fulfill({json:{ids:jobs.map(j=>j.id)}});
           }
@@ -291,9 +291,16 @@ try {
       }
       await blockedPage.locator('[data-dock="sim"]').click();
       holdJobs=true;
-      await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
+      await rows.nth(0).getByRole("button",{name:"Start "+ids[0],exact:true}).click();
       await rows.nth(0).getByText("Running",{exact:true}).waitFor();
-      await rows.nth(2).getByText("Queued",{exact:true}).waitFor();
+      await rows.nth(1).getByRole("button",{name:"Start "+ids[1],exact:true}).click();
+      await rows.nth(1).getByText("Running",{exact:true}).waitFor();
+      const enqueue=rows.nth(2).getByRole("button",{name:"Start "+ids[2],exact:true});
+      assert.equal(await enqueue.textContent(),"Enqueue");
+      assert.equal(await enqueue.isEnabled(),true,"busy runners still accept cases");
+      await enqueue.click();
+      await rows.nth(3).getByRole("button",{name:"Start "+ids[3],exact:true}).click();
+      await rows.nth(2).getByText("Enqueued",{exact:true}).waitFor();
       await rows.nth(2).getByRole("button",{name:"Stop "+ids[2],exact:true}).click();
       await rows.nth(2).getByText("Stopped",{exact:true}).waitFor();
       await rows.nth(0).getByRole("button",{name:"Stop "+ids[0],exact:true}).click();
