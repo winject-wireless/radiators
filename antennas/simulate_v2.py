@@ -356,6 +356,45 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
 
 
 def output_data(config, resultdir, keep_field_data=None):
+    """Run one simulation and write result.json and pattern_*Hz.json into `resultdir`.
+
+    The solver's field dumps (`resultdir/fdtd`, hundreds of MB) only feed the
+    post-processing, so they are deleted when this returns or fails, unless
+    `keep_field_data` (--keep-field-data / RADIATORS_KEEP_FIELD_DATA=1) is set.
+    """
+    resultdir=Path(resultdir)
+    started=[]   # set once this call is about to run the solver and own resultdir/fdtd
+    ok=False
+    try:
+        result=_output_data(config,resultdir,started)
+        ok=True
+        return result
+    finally:
+        # A setup error before the solver starts must not delete an earlier run's kept dumps.
+        if started:
+            try:
+                finish_field_data(resultdir/"fdtd",keep_field_data,ok)
+            except Exception as exc:   # never replace the real error with a cleanup error
+                print("WARNING: could not clean up solver field data:",exc,flush=True)
+
+
+def finish_field_data(fdtd_path,keep_field_data=None,ok=True):
+    if keep_field_data_requested(keep_field_data):
+        if fdtd_path.exists():
+            print("Kept solver field data in",fdtd_path,flush=True)
+        return
+    freed=remove_field_data(fdtd_path)
+    if freed is None:
+        return   # fdtd was never created, or is a symlink (never followed)
+    if fdtd_path.exists():
+        print(f"WARNING: could not remove all solver field data in {fdtd_path} (freed {freed/1e6:.1f} MB)",flush=True)
+    elif ok:
+        print(f"Removed solver field data ({freed/1e6:.1f} MB); the results are in result.json and pattern_*Hz.json",flush=True)
+    else:
+        print(f"Removed solver field data ({freed/1e6:.1f} MB) of the failed run; use --keep-field-data to keep it for inspection",flush=True)
+
+
+def _output_data(config, resultdir, started=None):
     from CSXCAD import ContinuousStructure
     from openEMS import openEMS
 
@@ -509,6 +548,8 @@ def output_data(config, resultdir, keep_field_data=None):
     gpu_device=os.environ.get("RADIATORS_OPENEMS_GPU_DEVICE")
     if gpu_device is not None:
         run_options["gpu_device"]=int(gpu_device)
+    if started is not None:
+        started.append(True)
     _,log_lines=run_capturing_output(
         lambda: fdtd.Run(str(fdtd_path),cleanup=True,verbose=1,**run_options))
     solver=solver_diagnostics(log_lines)
@@ -659,19 +700,6 @@ def output_data(config, resultdir, keep_field_data=None):
                 print("WARNING: diagnostic",probe["name"],probe["warning"])
     (resultdir/"result.json").write_text(json.dumps(json_safe(result),indent=2,allow_nan=False))
     print("Simulation result:",resultdir/"result.json")
-    # The field dumps only fed the post-processing above; keep them on request
-    # (--keep-field-data / RADIATORS_KEEP_FIELD_DATA=1), e.g. to inspect a run.
-    # A run that failed before this point keeps them for debugging.
-    if keep_field_data_requested(keep_field_data):
-        print("Kept solver field data in",fdtd_path,flush=True)
-    else:
-        freed=remove_field_data(fdtd_path)
-        if freed is None:
-            print("No solver field data to remove (",fdtd_path,"is missing or a symlink)",flush=True)
-        elif fdtd_path.exists():
-            print(f"WARNING: could not remove all solver field data in {fdtd_path} (freed {freed/1e6:.1f} MB)",flush=True)
-        else:
-            print(f"Removed solver field data ({freed/1e6:.1f} MB); the results are in result.json and pattern_*Hz.json",flush=True)
 
 
 def main():

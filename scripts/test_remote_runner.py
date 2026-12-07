@@ -412,6 +412,50 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(job["state"],"failed")
         self.assertIn("GPU runner",job["error"])
 
+    def test_runner_removes_leftover_field_dumps_unless_kept(self):
+        from unittest.mock import MagicMock
+        self.args.image="radiators-openems:ci"
+        for keep,failed in ((False,False),(False,True),(True,True)):
+            with self.subTest(keep=keep,failed=failed):
+                self.args.keep_field_data=keep
+                path=Path(tempfile.mkdtemp(dir=self.temp.name))
+                (path/"out/fdtd").mkdir(parents=True)
+                (path/"out/fdtd/nf2ff_E_0.h5").write_bytes(b"x"*100)
+                if not failed:
+                    (path/"out/result.json").write_text("{}")
+                j={"id":ID,"path":path,"state":"starting","cancel":threading.Event(),"created":0,"error":None}
+                process=MagicMock()
+                process.poll.return_value=0
+                process.returncode=1 if failed else 0
+                with patch("remote_runner.subprocess.Popen",return_value=process):
+                    self.runner.execute(j,2)
+                self.assertEqual(j["state"],"failed" if failed else "done")
+                self.assertEqual((path/"out/fdtd").exists(),keep)
+        self.args.keep_field_data=False
+
+    def test_runner_removes_field_dumps_of_a_cancelled_job_and_honours_the_environment(self):
+        from unittest.mock import MagicMock
+        self.args.image="radiators-openems:ci"
+        for env,expect_kept in (({},False),({"RADIATORS_KEEP_FIELD_DATA":"1"},True)):
+            with self.subTest(env=env):
+                path=Path(tempfile.mkdtemp(dir=self.temp.name))
+                (path/"out/fdtd").mkdir(parents=True)
+                (path/"out/fdtd/nf2ff_E_0.h5").write_bytes(b"x"*100)
+                j={"id":ID,"path":path,"state":"starting","cancel":threading.Event(),"created":0,"error":None}
+                process=MagicMock()
+                process.returncode=-15
+                stopped=[False]
+                process.poll.side_effect=lambda:0 if stopped[0] else None
+                def sleep(_):
+                    j["cancel"].set()
+                with (patch.dict("os.environ",env),
+                      patch("remote_runner.subprocess.Popen",return_value=process),
+                      patch("remote_runner.time.sleep",side_effect=sleep),
+                      patch.object(self.runner,"remove_container",side_effect=lambda _:stopped.__setitem__(0,True))):
+                    self.runner.execute(j,2)
+                self.assertEqual(j["state"],"cancelled")
+                self.assertEqual((path/"out/fdtd").exists(),expect_kept)
+
     def test_cpu_engine_has_no_devices(self):
         self.assertEqual(self.runner.gpu_devices,[])
         self.assertEqual(self.runner.gpu_status(),[])

@@ -357,11 +357,16 @@ class Runner:
                      "cancel_requested": j["cancel"].is_set()}
                     for j in self.jobs.values()]
 
+    def keep_field_data(self):
+        """--keep-field-data or RADIATORS_KEEP_FIELD_DATA in the runner's own environment."""
+        return bool(getattr(self.args, "keep_field_data", False)) or \
+            os.environ.get("RADIATORS_KEEP_FIELD_DATA", "").lower() in ("1", "true", "yes")
+
     def command(self, j, cpus, name):
         """The solver command, its environment and Popen options for job j."""
         path, device = j["path"], j.get("gpu")
         env = {"OPENEMS_ENGINE": self.engine, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
-        if getattr(self.args, "keep_field_data", False):
+        if self.keep_field_data():
             env["RADIATORS_KEEP_FIELD_DATA"] = "1"   # debugging: keep OUTPUT/fdtd (hundreds of MB per job)
         if not self.gpu_devices:   # a GPU runner has no CPU allocation: openEMS picks its own host threads
             env["RADIATORS_OPENEMS_THREADS"] = str(cpus)
@@ -441,7 +446,7 @@ class Runner:
             elif proc.returncode == 0 and (path / "out/result.json").is_file():
                 state, error = "done", None
             else:
-                error = f"Native openEMS exited with code {proc.returncode}; inspect log"
+                error = f"Native openEMS exited with code {proc.returncode}; inspect log (the solver field data is deleted; start the runner with --keep-field-data to keep it)"
         except Exception as exc:
             error = str(exc)
         finally:
@@ -449,6 +454,11 @@ class Runner:
                 self.stop(name, proc)
             with self.lock:
                 j.update(state=state, error=j.get("error") if state=="cancelled" else error, seconds=time.monotonic()-j["created"])
+            # The solver deletes its own field dumps; this covers a job that was killed
+            # (cancel, timeout, runner stop) before it could. After the state is final.
+            dumps = path / "out" / "fdtd"
+            if not self.keep_field_data() and dumps.is_dir() and not dumps.is_symlink():
+                shutil.rmtree(dumps, ignore_errors=True)
 
     def remove_container(self, name):
         try:
