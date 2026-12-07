@@ -890,6 +890,25 @@ try {
   await page.waitForFunction(()=>[...document.querySelector("#resultCase").options].length===2 && [...document.querySelector("#resultCase").options].every(o=>o.textContent.includes("done")),{}, {timeout:90000});
   await page.locator('[data-dock="results"]').click();
   assert.ok(await page.locator("#resultCharts").getByText("Best S11",{exact:true}).isVisible());
+  // Opening the mesh overlay must not stretch unrelated desktop controls.
+  const meshToggle=page.locator("#meshToggle");
+  if(await meshToggle.getAttribute("aria-pressed")==="true") await meshToggle.click();
+  const overlayHeights=()=>page.evaluate(()=>{
+    const selectors=[".view-toolbar.top-left > .toggles", "#caseWrap", "#patternWrap", "#radiationTools .seg"];
+    return Object.fromEntries(selectors.map(s=>[s,document.querySelector(s).getBoundingClientRect().height]));
+  });
+  const closedOverlay=await overlayHeights();
+  await meshToggle.click();
+  await page.locator("#meshTools").waitFor({state:"visible"});
+  const openOverlay=await overlayHeights();
+  assert.equal(await page.locator(".view-toolbar.top-left").evaluate(el=>getComputedStyle(el).alignItems),"flex-start");
+  for(const [selector,height] of Object.entries(closedOverlay)){
+    assert.ok(height>0,"Missing desktop control: "+selector);
+    assert.ok(Math.abs(openOverlay[selector]-height)<1,
+      selector+" stretched when mesh opened: "+height+" -> "+openOverlay[selector]);
+  }
+  await meshToggle.click();
+  console.log("Desktop mesh toolbar sizing: PASS");
   // Mobile Results selector stays in the header and swipe navigates without
   // requiring a tap on the select. Vertical scrolling does not change cases.
   await page.setViewportSize({width:390,height:844});
