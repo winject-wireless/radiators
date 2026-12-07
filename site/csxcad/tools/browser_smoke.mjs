@@ -320,6 +320,7 @@ try {
       await blockedPage.getByText("2/4 completed · 2 stopped",{exact:true}).first().waitFor();
       assert.deepEqual([...stoppedJobs].map(id=>jobCases.get(id)).sort(),[ids[0],ids[2]].sort(),"only the selected remote jobs were cancelled");
       assert.ok([...submitted.a,...submitted.b].includes(ids[2]),"enqueued case was already submitted to its server");
+      assert.ok(cpusSent.a.slice(-2).every(n=>n===8)&&cpusSent.b.slice(-2).every(n=>n===8),"busy-runner test uses its configured CPU allocation");
       // Both queues are submitted immediately. When B empties first, only the
       // unstarted Auto case on A is released and re-submitted to B.
       submitted.a.length=submitted.b.length=0;rebalanceMode=true;
@@ -393,12 +394,13 @@ try {
       await toggleB.getByText("Ready",{exact:true}).waitFor();
       await blockedPage.locator('[data-dock="sim"]').click();
       // A runner that rejects the submission is skipped; its auto cases move to the other.
-      submitted.a.length=submitted.b.length=0;bRejects=true;
+      submitted.a.length=submitted.b.length=cpusSent.a.length=cpusSent.b.length=0;bRejects=true;
       await blockedPage.locator("#sim .sim-case-row").first().locator("select.sim-case-runner").selectOption("auto");
       await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
       await finished();
       assert.deepEqual(submitted.a.sort(),[...ids].sort(),"rejected work is rerouted: "+JSON.stringify(submitted));
       assert.equal(submitted.b.length,0);
+      assert.equal(cpusSent.a.length,4,"CPU allocation captured for all four failover jobs");
       assert.ok(cpusSent.a.every(n=>n===2),"a CPU runner is sent ncpu_per_job: "+cpusSent.a);
       // A GPU runner: GPU slots only, so no ncpu_per_job field and no CPU count sent.
       submitted.a.length=submitted.b.length=cpusSent.a.length=cpusSent.b.length=batchSizes.a.length=batchSizes.b.length=0;bRejects=false;bGpu=true;
