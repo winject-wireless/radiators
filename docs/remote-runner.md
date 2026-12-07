@@ -22,7 +22,7 @@ Use a second terminal to retrieve the token:
 ./run-remote.sh --print-token
 ```
 
-In the editor select Simulation → Runner → Remote, enter
+In the editor open the Runners tab, choose Add remote runner, enter
 http://localhost:8765 if the browser is on the same host, paste the token,
 and select Test connection. Browser/OS local-network permission may be
 required. From another device use the HTTPS address described below.
