@@ -11,12 +11,13 @@ import { diagnosticFrame } from "./probe-playback.js";
 import { updateSolverDiagnostics } from "./diagnostics.js";
 import { registerServiceWorker, isolationUnavailableReason, storage } from "../platform.js";
 import { RemoteRunner, remoteEndpoint } from "./remote.js";
-import { RunnerRegistry, AUTO, runnerSlots, isGpuRunner, remoteJobsAvailable, validateHealth, dispatch, unschedulable } from "./runners.js";
+import { RunnerRegistry, DEFAULT_REMOTES, AUTO, runnerSlots, isGpuRunner, remoteJobsAvailable, validateHealth, dispatch, unschedulable } from "./runners.js";
 import { renderRunnersPanel } from "./runners-panel.js";
 import { ProgressParser } from "../../vendor/openems/openems-core.js";
 
 const noSession={getItem:()=>null,setItem(){},removeItem(){}};
-export const registry=new RunnerRegistry({local:storage,session:(()=>{try{return globalThis.sessionStorage??noSession;}catch{return noSession;}})(),hw:navigator.hardwareConcurrency||4});
+// Automated browsers (the smoke tests) start from the browser runner only, so they never poll the default remotes.
+export const registry=new RunnerRegistry({seed:navigator.webdriver?[]:DEFAULT_REMOTES,local:storage,session:(()=>{try{return globalThis.sessionStorage??noSession;}catch{return noSession;}})(),hw:navigator.hardwareConcurrency||4});
 const sim = {
   active:new Map(), running: false, stage: "", progress: null, log: [], error: null,
   ems: null, model: null, startedAt: 0, aborting: false, stopTimer: null,

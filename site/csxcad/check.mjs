@@ -1233,7 +1233,7 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
 
 // Runner registry, per-case assignment and the multi-runner scheduler.
 {
-  const { RunnerRegistry, dispatch, unschedulable, runnerSlots, validateHealth, remoteJobsAvailable, isGpuRunner, AUTO, BROWSER_ID } = await import("./js/sim/runners.js");
+  const { RunnerRegistry, DEFAULT_REMOTES, dispatch, unschedulable, runnerSlots, validateHealth, remoteJobsAvailable, isGpuRunner, AUTO, BROWSER_ID } = await import("./js/sim/runners.js");
   const mem = (init = {}) => { const m = new Map(Object.entries(init).map(([k, v]) => [k, JSON.stringify(v)]));
     return { get: k => (m.has(k) ? JSON.parse(m.get(k)) : null), set: (k, v) => { m.set(k, JSON.stringify(v)); return true; }, remove: k => m.delete(k) }; };
   const memSession = (init = {}) => { const m = new Map(Object.entries(init));
@@ -1242,6 +1242,20 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   let reg = new RunnerRegistry({ local: mem(), session: memSession(), hw: 8 });
   assert.deepEqual(reg.list.map(r => [r.id, r.kind, r.pool, r.perJob]), [[BROWSER_ID, "browser", 8, 2]]);
   assert.equal(runnerSlots(reg.browser()), 4);
+  // A fresh profile that is given the defaults gets them after the browser runner; a profile that
+  // already has a runner list, or a legacy remote, keeps its own.
+  reg = new RunnerRegistry({ local: mem(), session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+  assert.deepEqual(reg.list.map(r => [r.id, r.kind, r.url ?? null]), [[BROWSER_ID, "browser", null],
+    ["openems-1", "remote", "https://therooftoppri.nz/openems-1"], ["openems-2", "remote", "https://therooftoppri.nz/openems-2"], ["openems-3", "remote", "https://therooftoppri.nz/openems-3"]]);
+  assert.deepEqual(DEFAULT_REMOTES.map(r => r.url), [1, 2, 3].map(n => "https://therooftoppri.nz/openems-" + n));
+  const seededLocal = mem();
+  new RunnerRegistry({ local: seededLocal, session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+  reg = new RunnerRegistry({ local: seededLocal, session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+  reg.remove("openems-2");
+  reg = new RunnerRegistry({ local: seededLocal, session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+  assert.deepEqual(reg.list.map(r => r.id), [BROWSER_ID, "openems-1", "openems-3"], "a removed default does not come back");
+  reg = new RunnerRegistry({ local: mem({ "radiators.runner.url": "http://10.0.0.5:8765" }), session: memSession(), hw: 8, seed: DEFAULT_REMOTES });
+  assert.equal(reg.list.length, 2, "a legacy profile keeps its own runner and gets no defaults");
   // Migration of the single-runner settings, including the tab token.
   reg = new RunnerRegistry({
     local: mem({ "radiators.runner": "remote", "radiators.runner.url": "http://10.0.0.5:8765/", "radiators.cpu.remote": { perJob: 4 }, "radiators.cpu.browser": { pool: 6, perJob: 3 } }),
