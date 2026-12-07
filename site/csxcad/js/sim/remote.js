@@ -41,7 +41,14 @@ export class RemoteRunner {
         await new Promise(r=>setTimeout(r,1000*2**attempt));}
     }
   }
-  releaseQueued(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/release-queued","POST");}
+  async releaseQueued(id){
+    if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");
+    // The endpoint is idempotent: retry a lost response with the same job ID.
+    for(let attempt=0;;attempt++){
+      try{return await this.request("/v1/jobs/"+id+"/release-queued","POST");}
+      catch(e){if((e.status&&e.status<500)||attempt>=1)throw e;await new Promise(r=>setTimeout(r,1000));}
+    }
+  }
   purgeJob(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/result","DELETE");}
   cancelJob(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id,"DELETE");}
   abort(){

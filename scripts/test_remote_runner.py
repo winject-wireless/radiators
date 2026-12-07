@@ -217,6 +217,10 @@ class RemoteTests(unittest.TestCase):
                 self.assertTrue(self.runner.release_queued(self.runner.jobs["2"*32]))
                 self.assertEqual(self.runner.jobs["2"*32]["state"],"cancelled")
                 self.assertEqual(self.runner.jobs["2"*32]["error"],"Released for rebalancing")
+                self.assertEqual(self.runner.queue_status()["queued_jobs"],0)
+                self.runner.submit({"id":"3"*32,"config":copy.deepcopy(cfg)})
+                self.runner.cancel(self.runner.jobs["3"*32])
+                self.assertEqual(self.runner.jobs["3"*32]["state"],"cancelled")
                 gate.set()
                 for _ in range(200):
                     if self.runner.jobs["1"*32]["state"]=="done":break

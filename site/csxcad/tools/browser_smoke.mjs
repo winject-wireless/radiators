@@ -15,7 +15,8 @@ page.on("console", msg => { if (msg.type()==="error" && /WebGLProgram|shader err
 try {
   // Help contents must stay reachable from any scroll position without
   // occupying reading space or shifting the article when opened.
-  const help=await browser.newPage({viewport:{width:360,height:740},isMobile:true,hasTouch:true});
+  const helpContext=await browser.newContext({viewport:{width:360,height:740},isMobile:true,hasTouch:true});
+  const help=await helpContext.newPage();
   try {
     const helpUrl = new URL("help.html",base).href;
     const preferenceKey = "radiators-csxcad-prefs-v1";
@@ -70,7 +71,7 @@ try {
     assert.ok(await toc.isVisible(),"Desktop sidebar must remain visible");
     assert.equal(await button.isVisible(),false);
     console.log("Help sticky mobile contents and desktop sidebar: PASS");
-  } finally {await help.close();}
+  } finally {await helpContext.close();}
   // Simulate upgrading an already-installed non-isolating editor worker.
   // The previous worker can be active when navigator.serviceWorker.ready resolves.
   const legacyHtml = new URL("../www/legacy-test.html", import.meta.url);
@@ -323,7 +324,12 @@ try {
       // unstarted Auto case on A is released and re-submitted to B.
       submitted.a.length=submitted.b.length=0;rebalanceMode=true;
       await blockedPage.locator('[data-dock="runners"]').click();
-      for(const card of await cards.all())await card.getByRole("button",{name:"Test connection"}).click();
+      for(const card of await cards.all()){
+        const response=blockedPage.waitForResponse(r=>r.url().endsWith("/v1/health")&&r.ok());
+        await card.getByRole("button",{name:"Test connection"}).click();
+        await response;
+        await card.getByRole("button",{name:"Test connection"}).isEnabled();
+      }
       await blockedPage.locator('[data-dock="sim"]').click();
       await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
       await rows.nth(2).getByText(/Runner A · Waiting for server resources/).waitFor();

@@ -736,6 +736,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const rt=new Map();
   const inflight=sim.batch.inflight,batchDown=new Set(),pending=[],tasks=new Set();
   let moving=false;
+  const retryAt=new Map();
   const ready=rid=>!!rt.get(rid)?.ready&&!batchDown.has(rid);
   const assignedPending=rid=>pending.filter(i=>i.c.targetRunner===rid).length;
   const view=()=>[...rt].map(([rid,r])=>({id:rid,ready:ready(rid),slots:r.slots,priority:r.rec.priority,free:Math.max(0,liveFree(r.rec,inflight.get(rid)??0)-assignedPending(rid))}));
@@ -755,7 +756,8 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     const state=states.get(item.id);
     if(state)states.set(item.id,{...state,runnerName:runnerName(rid)});
   };
-  const bestRunner=(exclude=null)=>[...rt.keys()].filter(rid=>rid!==exclude&&ready(rid)).sort((a,b)=>score(a)-score(b)||rt.get(b).rec.priority-rt.get(a).rec.priority)[0];
+  const admissionOpen=rid=>Date.now()>=(retryAt.get(rid)??0)&&(registry.info(rid)?.queue_capacity??1)>0;
+  const bestRunner=(exclude=null,admit=false)=>[...rt.keys()].filter(rid=>rid!==exclude&&ready(rid)&&(!admit||admissionOpen(rid))).sort((a,b)=>score(a)-score(b)||rt.get(b).rec.priority-rt.get(a).rec.priority)[0];
   const track=task=>{tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;};
   // A case that could not be scheduled is reported as failed.
   const abandon=(c,message)=>{
@@ -836,11 +838,11 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
             for(const line of job.log){const progress=parser.line(line);if(progress)job.progress=progress;}
             ctx.onBadge(simStatus());updateProgress();
           },onQueued:async()=>{
-            if(moving||sim.aborting||c.stopRequested||c.runnerId!==AUTO||!registry.info(R.rec.id)?.release_queued||c.migrationTarget)return false;
-            const target=bestRunner(R.rec.id);
+            if(moving||sim.aborting||c.stopRequested||c.runnerId!==AUTO||!registry.info(R.rec.id)?.release_queued||c.migrationTarget||Date.now()<(c.nextMigrationAt??0))return false;
+            const target=bestRunner(R.rec.id,true);
             if(!target||score(R.rec.id)-(1/Math.max(1,R.slots))<=score(target))return false;
             // Never move a job based on a stale GET alone: the source atomically checks queued state.
-            moving=true;c.migrationTarget=target;
+            moving=true;c.migrationTarget=target;c.nextMigrationAt=Date.now()+15000;
             try{
               const response=await job.remote.releaseQueued(c.remoteId);
               if(response.released===true)return true;
@@ -893,6 +895,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         const released=e.jobState==="released"||(e.jobState==="cancelled"&&e.message==="Released for rebalancing"&&c.migrationTarget);
         if(released&&!sim.aborting&&!c.stopRequested){
           c.rebalanced=true;
+          sim.batch.remoteIds.get(R.rec.id)?.delete(c.remoteId);
           c.remoteId=undefined;
           states.set(c.id,{status:"queued",key,runnerName:runnerName(c.migrationTarget)});
           return;
@@ -955,8 +958,9 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       if(R.rec.kind==="remote"&&fresh.length){
         try{await submitRemote(R,fresh.map(i=>i.c));}
         catch(e){
-          const capacity=/(CPU|GPU) capacity unavailable/.test(e.message);
-          if(!capacity&&!sim.aborting)batchDown.add(rid);
+          const capacity=/(CPU|GPU) capacity unavailable|Runner job queue full/.test(e.message);
+          if(capacity)retryAt.set(rid,Date.now()+3000);
+          else if(!sim.aborting)batchDown.add(rid);
           for(const i of items){
             release(i);
             if(sim.aborting){continue;}
@@ -969,8 +973,9 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
               }else finishQueued(i.c);
               continue;
             }
-            if(!capacity&&i.runnerId===AUTO&&!/Submission unconfirmed/.test(e.message)){i.c.remoteId=undefined;i.c.targetRunner=null;pending.push(i);}
-            else abandon(i.c,capacity?e.message:R.rec.name+": "+e.message);
+            if(capacity){i.c.remoteId=undefined;pending.push(i);}
+            else if(i.runnerId===AUTO&&!/Submission unconfirmed/.test(e.message)){i.c.remoteId=undefined;i.c.targetRunner=null;pending.push(i);}
+            else abandon(i.c,R.rec.name+": "+e.message);
           }
           pump();return;
         }
@@ -1004,7 +1009,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     // Submit remote queues now, even when all solver slots are busy. Browser
     // jobs stay assigned locally and launch only when a browser slot is free.
     for(const [rid,R] of rt){
-      if(!ready(rid))continue;
+      if(!ready(rid)||(R.rec.kind==="remote"&&!admissionOpen(rid)))continue;
       const limit=R.rec.kind==="remote"?Math.max(0,Math.min(64-(inflight.get(rid)??0),registry.info(rid)?.queue_capacity??64)):Math.max(0,R.slots-(inflight.get(rid)??0));
       const items=pending.filter(i=>i.c.targetRunner===rid).slice(0,limit);
       if(!items.length)continue;
