@@ -11,6 +11,7 @@ the feed/power checks in step with site/csxcad/js/sim/model.js and run.js.
 import math
 import os
 import re
+import shutil
 import sys
 import threading
 
@@ -29,6 +30,47 @@ MAX_PORT_LENGTH_WAVELENGTHS = 0.05
 # the box against the grid in absolute coordinates, and configs are written in
 # round millimetres, so the slack only has to absorb float formatting.
 GRID_TOLERANCE_MM = 1e-6
+
+
+def keep_field_data_requested(explicit=None, environ=None):
+    """Whether the solver's field dumps are kept: --keep-field-data wins, then RADIATORS_KEEP_FIELD_DATA."""
+    if explicit is not None:
+        return bool(explicit)
+    env = os.environ if environ is None else environ
+    return str(env.get("RADIATORS_KEEP_FIELD_DATA", "")).lower() in ("1", "true", "yes")
+
+
+def _tree_bytes(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def remove_field_data(fdtd_path):
+    """Delete the solver's working directory once the results are written.
+
+    The run directory holds the near-field box dumps (`nf2ff_E_*.h5`, `nf2ff_H_*.h5`,
+    complex E and H on all six faces for every pattern frequency), the port and
+    probe time signals and the far-field copy. Everything the editor and the
+    runner serve is in `result.json` and `pattern_*Hz.json`; the dumps are only the
+    input of the post-processing that has just run. They are the bulk of a run:
+    about 260 MB for a small helix, against 130 KB of results.
+
+    Returns the bytes actually freed, or None when there was nothing to remove
+    (no such directory, or a symlink, which is never followed). A directory that
+    cannot be fully deleted frees only what was removed.
+    """
+    path = os.fspath(fdtd_path)
+    if os.path.islink(path) or not os.path.isdir(path):
+        return None
+    before = _tree_bytes(path)
+    shutil.rmtree(path, ignore_errors=True)
+    return before - (_tree_bytes(path) if os.path.exists(path) else 0)
 
 
 def run_capturing_output(action, echo=None):

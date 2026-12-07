@@ -65,11 +65,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("config", type=Path)
     ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--keep-field-data", action="store_true",
+                    help="v2 configs: keep the solver's field dumps (OUTPUT/fdtd) after post-processing")
     args = ap.parse_args()
     cfg = json.loads(args.config.read_text())
     if cfg.get("schema_version") == 2:
         from simulate_v2 import output_data
-        return output_data(cfg, args.output.resolve())
+        return output_data(cfg, args.output.resolve(), keep_field_data=True if args.keep_field_data else None)
     require(cfg.get("schema_version") == 1, "Unsupported schema_version")
     require(cfg.get("units") == "mm", "Only mm units supported in v1")
     name = cfg["name"]

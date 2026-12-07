@@ -61,6 +61,20 @@ The default cap is up to 16 logical CPUs, scaled down for smaller hosts.
 The remote editor exposes only ncpu_per_job (not for a GPU runner: see [GPU engine](#gpu-engine)). Authenticated health reports ncpu (server max_cpus) and free_cpu (unallocated CPU slots, including startup reservations); the editor polls these values. The browser runner retains its local pool control. The access token survives refresh in tab-scoped session storage, scoped to the runner URL, and is not exported in projects. Docker has no per-job RAM or swap cap. Existing max_memory_gib settings are ignored, and solver.resources.memory_gib remains native CI metadata. The runner has no independent mesh cell ceiling: the submitted project's `mesh.max_cells` remains the native solver budget, and health reports `max_cells: null`. Existing runner `max_cells` settings and `--max-cells` flags are ignored. Host RAM exhaustion can terminate openEMS or affect other workloads.
 Do not commit or share the token. The token gives access to all jobs.
 
+## Run artifacts
+
+A finished job keeps only what the editor reads: `result.json`, the `pattern_*Hz.json`
+files, `geometry.xml` and `runner.log` (about 150 KB for a small helix). The solver's
+own working directory `out/fdtd` is deleted as soon as the results are written: it
+holds the near-field box dumps (`nf2ff_E_*.h5` and `nf2ff_H_*.h5`, the complex E and H
+fields on the six faces of the NF2FF box for every pattern frequency) that only feed the
+far-field post-processing, 260 MB for the same helix. A run that fails keeps them, so a
+bad job can be inspected. To keep them for every job, start the runner with
+`--keep-field-data` (or `"keep_field_data": true` in the settings). For a direct run use
+`antennas/simulate_v2.py --keep-field-data` (or `antennas/simulate.py --keep-field-data`),
+or set `RADIATORS_KEEP_FIELD_DATA=1`. In-repo tools such as `scripts/convergence.py` and
+`scripts/yagi_mesh/` read only `result.json`, so they do not need the dumps.
+
 ## GPU engine
 
 openEMS has a GPU engine (`--engine=gpu`: CUDA through nvcc, AMD ROCm/HIP, and

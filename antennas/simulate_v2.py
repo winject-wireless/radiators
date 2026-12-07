@@ -13,7 +13,7 @@ from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_reg
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
-                           solver_diagnostics, solver_log_warnings)
+                           keep_field_data_requested, remove_field_data, solver_diagnostics, solver_log_warnings)
 
 
 # EFFICIENCY_LIMIT lives in v2_validation; keep it and
@@ -355,7 +355,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
     return counts,cells
 
 
-def output_data(config, resultdir):
+def output_data(config, resultdir, keep_field_data=None):
     from CSXCAD import ContinuousStructure
     from openEMS import openEMS
 
@@ -659,14 +659,29 @@ def output_data(config, resultdir):
                 print("WARNING: diagnostic",probe["name"],probe["warning"])
     (resultdir/"result.json").write_text(json.dumps(json_safe(result),indent=2,allow_nan=False))
     print("Simulation result:",resultdir/"result.json")
+    # The field dumps only fed the post-processing above; keep them on request
+    # (--keep-field-data / RADIATORS_KEEP_FIELD_DATA=1), e.g. to inspect a run.
+    # A run that failed before this point keeps them for debugging.
+    if keep_field_data_requested(keep_field_data):
+        print("Kept solver field data in",fdtd_path,flush=True)
+    else:
+        freed=remove_field_data(fdtd_path)
+        if freed is None:
+            print("No solver field data to remove (",fdtd_path,"is missing or a symlink)",flush=True)
+        elif fdtd_path.exists():
+            print(f"WARNING: could not remove all solver field data in {fdtd_path} (freed {freed/1e6:.1f} MB)",flush=True)
+        else:
+            print(f"Removed solver field data ({freed/1e6:.1f} MB); the results are in result.json and pattern_*Hz.json",flush=True)
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("config",type=Path)
     p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--keep-field-data",action="store_true",
+                   help="Keep the solver's field dumps (OUTPUT/fdtd, hundreds of MB) after post-processing")
     args=p.parse_args()
-    output_data(json.loads(args.config.read_text()),args.output.resolve())
+    output_data(json.loads(args.config.read_text()),args.output.resolve(),keep_field_data=True if args.keep_field_data else None)
 
 
 if __name__=="__main__":

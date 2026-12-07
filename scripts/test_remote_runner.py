@@ -392,6 +392,10 @@ class RemoteTests(unittest.TestCase):
         self.assertIn("OPENEMS_ENGINE=gpu",cmd)
         self.assertIn("RADIATORS_OPENEMS_GPU_DEVICE=0",cmd)  # the container sees one device
         self.assertIn("--network=none",cmd)
+        self.assertNotIn("RADIATORS_KEEP_FIELD_DATA=1",cmd)
+        docker.args.keep_field_data=True
+        cmd,options=docker.command(j,3,"n")
+        self.assertIn("RADIATORS_KEEP_FIELD_DATA=1",cmd,"the keep flag reaches the container")
         self.assertFalse(any(a.startswith("--cpus") or "RADIATORS_OPENEMS_THREADS" in a for a in cmd))
         self.runner.args.image="x"; self.runner.docker=["docker"]
         cpu_cmd,_=self.runner.command({"id":ID,"path":path},3,"n")
