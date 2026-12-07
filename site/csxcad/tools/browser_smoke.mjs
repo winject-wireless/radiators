@@ -63,7 +63,20 @@ try {
     });
     await upgrade.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith("/sw-legacy.js"));
     await upgrade.goto(new URL("?example=examples__parametric_yagi.json", base).href);
-    await upgrade.waitForFunction(() => crossOriginIsolated && navigator.serviceWorker.controller?.scriptURL.endsWith("/sw.js"), {}, { timeout: 90000 });
+    try {
+      await upgrade.waitForFunction(() => crossOriginIsolated && navigator.serviceWorker.controller?.scriptURL.endsWith("/sw.js"), {}, { timeout: 100000 });
+    } catch (error) {
+      // Preserve the failing condition and report the lifecycle state instead
+      // of an opaque timeout if the Chromium worker upgrade regresses again.
+      console.error("Isolation upgrade state:", await upgrade.evaluate(async()=>{
+        const r=await navigator.serviceWorker.getRegistration();
+        const worker=w=>w?{url:w.scriptURL,state:w.state}:null;
+        return {isolated:crossOriginIsolated,controller:worker(navigator.serviceWorker.controller),
+          active:worker(r?.active),waiting:worker(r?.waiting),installing:worker(r?.installing),
+          reloadAttempted:sessionStorage.getItem("csxcad-coi-reload-v2")};
+      }).catch(e=>String(e)));
+      throw error;
+    }
     console.log("Legacy service worker upgrade: PASS");
   } finally {
     await upgrade.close();

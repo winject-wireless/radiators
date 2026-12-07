@@ -42,7 +42,9 @@ self.addEventListener("install", e => {
 // No skipWaiting: an open session keeps the worker and the cache of the build
 // it started with, so it can never mix old and new modules. The page offers a
 // reload instead and sends "skip-waiting" when the user accepts.
-self.addEventListener("message", e => { if (e.data?.type === "skip-waiting") self.skipWaiting(); });
+self.addEventListener("message", e => {
+  if (e.data?.type === "skip-waiting") e.waitUntil(self.skipWaiting());
+});
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("csxcad-") && k !== CACHE)
     .map(k => caches.delete(k)))).then(() => self.clients.claim()));
