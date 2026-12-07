@@ -228,7 +228,7 @@ function decToNumber(n, scale) {
   return Number((neg ? "-" : "") + s);
 }
 
-export function sweepValues(spec, label) {
+export function sweepValues(spec, label, allowDuplicates = false) {
   if (!spec || typeof spec !== "object" || Array.isArray(spec) ||
       ("values" in spec) === ("range" in spec)) {
     throw Error(label + ": use exactly one of values or range");
@@ -257,7 +257,7 @@ export function sweepValues(spec, label) {
   for (const v of values) {
     scalar(v, label);
     const key = JSON.stringify(v);
-    if (seen.has(key)) throw Error(`${label}: duplicate value ${key}`);
+    if (!allowDuplicates && seen.has(key)) throw Error(`${label}: duplicate value ${key}`);
     seen.add(key);
   }
   return values;
@@ -284,9 +284,9 @@ export function parameterSets(config) {
   }
   const names = Object.keys(axes);
   for (const k of names) if (!validParameterName(k)) throw Error("Invalid sweep parameter name: " + k);
-  const values = names.map(k => sweepValues(axes[k], "sweep.parameters." + k));
-  const floatAxis = names.map(k => "range" in axes[k]); // Python range values are floats
   const mode = sweep.mode ?? "product";
+  const values = names.map(k => sweepValues(axes[k], "sweep.parameters." + k, mode === "zip"));
+  const floatAxis = names.map(k => "range" in axes[k]); // Python range values are floats
   let combos;
   if (mode === "product") {
     const count = values.reduce((n, v) => n * v.length, 1);
@@ -298,6 +298,12 @@ export function parameterSets(config) {
       throw Error("zip sweep requires equal-length parameter axes");
     }
     combos = values[0].map((_, i) => values.map(v => v[i]));
+    const seen = new Map();
+    for (const [i, combo] of combos.entries()) {
+      const key = JSON.stringify(combo);
+      if (seen.has(key)) throw Error(`zip sweep: duplicate parameter combination at rows ${seen.get(key)} and ${i + 1}`);
+      seen.set(key, i + 1);
+    }
     if (combos.length > MAX_CASES) throw Error(`Sweep expands to ${combos.length} cases, maximum ${MAX_CASES}`);
   } else throw Error("sweep.mode must be product or zip");
   return combos.map((combo, i) => {

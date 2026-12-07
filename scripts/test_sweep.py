@@ -252,6 +252,27 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(result[0]["case_id"], "default")
         self.assertEqual(result[0]["output_name"], path.stem)
 
+    def test_zip_repeated_axis_values(self):
+        cfg = {"schema_version": 2, "name": "paired", "geometry": [],
+               "sweep": {"mode": "zip", "parameters": {
+                   "H": {"values": [44, 44, 46]},
+                   "W": {"values": [34, 36, 36]}}}}
+        cases = expand_cases(cfg, "paired.json")
+        self.assertEqual([(c["case_id"], c["parameters"]) for c in cases], [
+            ("case-0001", {"H": 44, "W": 34}),
+            ("case-0002", {"H": 44, "W": 36}),
+            ("case-0003", {"H": 46, "W": 36})])
+        cfg["sweep"]["mode"] = "product"
+        with self.assertRaisesRegex(ValueError, "duplicate value"):
+            expand_cases(cfg, "paired.json")
+        cfg["sweep"]["mode"] = "zip"
+        cfg["sweep"]["parameters"]["W"]["values"] = [34, 34, 36]
+        with self.assertRaisesRegex(ValueError, "duplicate parameter combination at rows 1 and 2"):
+            expand_cases(cfg, "paired.json")
+        cfg["sweep"]["parameters"]["W"]["values"] = [34, 36]
+        with self.assertRaisesRegex(ValueError, "equal-length"):
+            expand_cases(cfg, "paired.json")
+
     def test_invalid_generator_and_duplicate_axis(self):
         cfg, path = self.example("helix_sweep.json")
         cfg["generator"] = {"language": "python",

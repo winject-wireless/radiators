@@ -223,6 +223,23 @@ ranges.forEach((r, i) => {
   assert.deepEqual("ok" in js ? js : "err", "ok" in pyRanges[i] ? pyRanges[i] : "err", `range ${JSON.stringify(r)}`);
 });
 
+// Paired sweeps may repeat an axis value but not an entire row.
+{
+  const cfg = {sweep: {mode: "zip", parameters: {
+    H: {values: [44, 44, 46]}, W: {values: [34, 36, 36]}
+  }}};
+  assert.deepEqual(parameterSets(cfg).map(c => [c.id, c.parameters]), [
+    ["case-0001", {H:44, W:34}], ["case-0002", {H:44, W:36}], ["case-0003", {H:46, W:36}]
+  ]);
+  cfg.sweep.mode = "product";
+  assert.throws(() => parameterSets(cfg), /duplicate value/);
+  cfg.sweep.mode = "zip";
+  cfg.sweep.parameters.W.values = [34, 34, 36];
+  assert.throws(() => parameterSets(cfg), /duplicate parameter combination at rows 1 and 2/);
+  cfg.sweep.parameters.W.values = [34, 36];
+  assert.throws(() => parameterSets(cfg), /equal-length/);
+}
+
 // 2 + 3. configs ----------------------------------------------------------
 const close = (a, b, where) => {
   if (typeof a === "number" && typeof b === "number") {

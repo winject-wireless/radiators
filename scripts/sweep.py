@@ -113,7 +113,7 @@ def resolve_template(value, parameters):
     return value
 
 
-def _values(spec, label):
+def _values(spec, label, allow_duplicates=False):
     if not isinstance(spec, dict) or ("values" in spec) == ("range" in spec):
         raise ValueError(f"{label}: use exactly one of values or range")
     if "values" in spec:
@@ -143,7 +143,7 @@ def _values(spec, label):
     for v in values:
         _scalar(v, label)
         fingerprint = json.dumps(v, sort_keys=True, allow_nan=False)
-        if fingerprint in unique:
+        if not allow_duplicates and fingerprint in unique:
             raise ValueError(f"{label}: duplicate value {v!r}")
         unique.add(fingerprint)
     return values
@@ -169,16 +169,25 @@ def _parameter_sets(cfg):
     for key in names:
         if not IDENTIFIER.fullmatch(key) or key in CONSTANTS or key in FUNCTIONS:
             raise ValueError(f"Invalid sweep parameter name: {key!r}")
-    values = [_values(axes[name], f"sweep.parameters.{name}") for name in names]
     mode = sweep.get("mode", "product")
+    values = [_values(axes[name], f"sweep.parameters.{name}", allow_duplicates=mode == "zip")
+              for name in names]
     if mode == "product":
         combinations = itertools.product(*values)
         count = math.prod(map(len, values))
     elif mode == "zip":
         if len(set(map(len, values))) != 1:
             raise ValueError("zip sweep requires equal-length parameter axes")
-        combinations = zip(*values)
+        combinations = list(zip(*values))
         count = len(values[0])
+        seen = {}
+        for i, combination in enumerate(combinations, 1):
+            # JSON numbers compare by value; booleans are distinct from numbers.
+            key = tuple(("number" if type(v) in (int, float) else type(v), v)
+                        for v in combination)
+            if key in seen:
+                raise ValueError(f"zip sweep: duplicate parameter combination at rows {seen[key]} and {i}")
+            seen[key] = i
     else:
         raise ValueError("sweep.mode must be product or zip")
     if count > MAX_CASES:
