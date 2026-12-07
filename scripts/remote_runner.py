@@ -564,6 +564,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.origin_ok():
             self.log_error("CORS denied: origin %r not in configured origins", self.headers.get("Origin"))
             return "Origin not allowed by runner"
+        if getattr(self.server.runner.args, "demo", False):
+            return None   # --demo: no token; the origin check above still applies to browsers
         header = self.headers.get("Authorization", "")
         if not header:
             return "Authorization header missing (check reverse proxy)"
@@ -585,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/v1/health":
                 return self.reply(200, {"api_version": 1,
                     "engine": "native openEMS" + ("" if runner.engine == "cpu" else " (GPU)"),
-                    "engine_type": runner.engine, "devices": runner.gpu_status(),
+                    "engine_type": runner.engine, "devices": runner.gpu_status(), "demo": bool(getattr(runner.args, "demo", False)),
                     **runner.capacity(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
@@ -645,6 +647,8 @@ def main():
     p.add_argument("--tls-key", type=Path)
     p.add_argument("--allow-insecure-http", action="store_true", help="Plain HTTP on non-loopback (dev/LAN only)")
     p.add_argument("--origin", action="append", default=[], help="Allowed editor origin; repeat as needed")
+    p.add_argument("--demo", action="store_true",
+                   help="Demo mode: accept requests without an access token. Anyone who can reach the port can run jobs")
     p.add_argument("--image", default="radiators-openems:ci")
     p.add_argument("--engine", choices=ENGINES, default="cpu",
                    help="openEMS engine: cpu, gpu (CUDA/HIP/Metal build) or gpu-reference (GPU code path on the CPU)")
@@ -664,8 +668,8 @@ def main():
     p.add_argument("--work-dir", type=Path, default=Path.home()/".local/state/radiators-runner/jobs")
     args = p.parse_args()
     args.token = os.environ.get("RADIATORS_RUNNER_TOKEN", "")
-    if len(args.token) < 24 or not args.origin or args.retain < 1 or args.timeout < 0:
-        p.error("Set RADIATORS_RUNNER_TOKEN (at least 24 chars), --origin, positive --retain and nonnegative --timeout")
+    if (len(args.token) < 24 and not args.demo) or not args.origin or args.retain < 1 or args.timeout < 0:
+        p.error("Set RADIATORS_RUNNER_TOKEN (at least 24 chars; not needed with --demo), --origin, positive --retain and nonnegative --timeout")
     if bool(args.tls_cert) != bool(args.tls_key):
         p.error("TLS requires both --tls-cert and --tls-key")
     if not args.tls_cert and args.bind not in ("127.0.0.1", "localhost") and not args.allow_insecure_http:
@@ -704,6 +708,8 @@ def main():
             signal.signal(signal.SIGTERM, terminate)
             scheme = "https" if tls else "http"
             print(f"Radiators runner listening on {scheme}://{args.bind}:{args.port}", flush=True)
+            if args.demo:
+                print(f"DEMO MODE: no access token is required. Anyone who can reach {scheme}://{args.bind}:{args.port} can run simulations on this host and read every result.", flush=True)
             try:
                 http.serve_forever()
             except KeyboardInterrupt:

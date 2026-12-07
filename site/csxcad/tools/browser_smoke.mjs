@@ -282,7 +282,33 @@ try {
       assert.equal(submitted.a.length,2,"and the rest spills over to the CPU runner");
       assert.ok(cpusSent.b.every(n=>n===undefined),"no CPU count is sent to a GPU runner: "+cpusSent.b);
       assert.ok(Math.max(...batchSizes.b)<=2,"at most the GPU slots are submitted at once: "+batchSizes.b);
-      console.log("Several runners: equal spread, pinned cases, failover, persisted assignment, GPU runner: PASS");
+      // A --demo runner needs no token; a runner that wants one says so and is not polled again.
+      {
+        const seenAuth=[];let lockedHits=0;
+        await blockedPage.route("**/runner-demo/v1/**",route=>{seenAuth.push(route.request().headers()["authorization"]);return route.fulfill({json:{api_version:1,demo:true,ncpu:4,free_cpu:4,max_cpus:4,detached_jobs:true,batch_submission:true,jobs:[]}});});
+        await blockedPage.route("**/runner-locked/v1/**",route=>{lockedHits++;return route.fulfill({status:403,json:{error:"Authorization header missing (check reverse proxy)"}});});
+        await blockedPage.locator('[data-dock="runners"]').click();
+        for(const key of ["demo","locked"]){
+          await blockedPage.getByRole("button",{name:"Add remote runner"}).click();
+          const added=blockedPage.locator('.runner-card[data-kind="remote"]').last();
+          await added.getByLabel("Runner name").fill("Runner "+key);await added.getByLabel("Runner name").press("Tab");
+          await blockedPage.locator('.runner-card[data-kind="remote"]').last().getByLabel("Remote runner URL").fill(new URL("runner-"+key,base).href);
+        }
+        const demoCard=blockedPage.locator('.runner-card[data-kind="remote"]').nth(-2),lockedCard=blockedPage.locator('.runner-card[data-kind="remote"]').last();
+        await demoCard.getByText("Connected · Detached jobs · Demo runner, no token").waitFor();
+        assert.ok(seenAuth.length>0&&seenAuth.every(a=>a===undefined),"no Authorization header is sent without a token: "+seenAuth);
+        await lockedCard.getByText("This runner needs an access token").first().waitFor();
+        const hits=lockedHits;
+        await blockedPage.waitForTimeout(3600);
+        assert.ok(lockedHits<=hits+1,"a runner that needs a token is not polled again: "+hits+" -> "+lockedHits);
+        // Leave no extra runners or routes behind for the sections that follow.
+        for(let n=0;n<2;n++){
+          blockedPage.once("dialog",d=>d.accept());
+          await blockedPage.locator('.runner-card[data-kind="remote"]').last().getByRole("button",{name:/^Remove/}).click();
+        }
+        await blockedPage.unroute("**/runner-demo/v1/**");await blockedPage.unroute("**/runner-locked/v1/**");
+      }
+      console.log("Several runners: equal spread, pinned cases, failover, persisted assignment, GPU runner, demo runner: PASS");
     }
   // Geometry scripts are code from a document: the worker must not be able to
   // reach stored data or the network, including through the prototype chain or

@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from launch_remote_runner import apply_cli_overrides, load_config, server_command
+from launch_remote_runner import apply_cli_overrides, load_config, save_config, server_command
 from remote_runner import Handler, RadiatorsHTTPServer, Runner, validate
 
 TOKEN = "a" * 32
@@ -35,6 +35,49 @@ class RemoteTests(unittest.TestCase):
             max_timesteps=100000,retain=2,token=TOKEN,origin=[ORIGIN],timeout=0)
         self.runner = Runner(self.args, [], Path(self.temp.name))
 
+    def test_demo_mode_needs_no_token_but_keeps_the_origin_check(self):
+        args=SimpleNamespace(**{**vars(self.args),"demo":True})
+        runner=Runner(args,[],Path(tempfile.mkdtemp(dir=self.temp.name)))
+        http=RadiatorsHTTPServer(("127.0.0.1",0),Handler)
+        http.runner=runner
+        threading.Thread(target=http.serve_forever,daemon=True).start()
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        base="http://127.0.0.1:"+str(http.server_port)
+        with urlopen(Request(base+"/v1/health",headers={"Origin":ORIGIN}),timeout=3) as r:
+            health=json.load(r)
+        self.assertIs(health["demo"],True)
+        self.assertEqual(health["api_version"],1)
+        with urlopen(Request(base+"/v1/health",headers={"Authorization":"Bearer whatever","Origin":ORIGIN}),timeout=3) as r:
+            self.assertIs(json.load(r)["demo"],True)   # a token is ignored, not checked
+        with self.assertRaises(HTTPError) as e:
+            urlopen(Request(base+"/v1/health",headers={"Origin":"https://wrong.example"}),timeout=3)
+        self.assertEqual(json.load(e.exception)["error"],"Origin not allowed by runner")
+        # Without --demo the same token-less request is still refused.
+        plain=RadiatorsHTTPServer(("127.0.0.1",0),Handler)
+        plain.runner=self.runner
+        threading.Thread(target=plain.serve_forever,daemon=True).start()
+        self.addCleanup(plain.server_close)
+        self.addCleanup(plain.shutdown)
+        with self.assertRaises(HTTPError) as e:
+            urlopen(Request("http://127.0.0.1:"+str(plain.server_port)+"/v1/health",headers={"Origin":ORIGIN}),timeout=3)
+        self.assertEqual(e.exception.code,403)
+        self.assertIn("Authorization header missing",json.load(e.exception)["error"])
+
+    def test_demo_flag_in_the_launcher(self):
+        cfg=load_config(Path(self.temp.name)/"demo"/"config.json")
+        self.assertNotIn("--demo",server_command(cfg))
+        cfg["demo"]=True
+        self.assertIn("--demo",server_command(cfg))
+        path=Path(self.temp.name)/"demo3"/"config.json"
+        save_config(path.parent.mkdir(parents=True,mode=0o700) or path,{**load_config(Path(self.temp.name)/"demo"/"config.json"),"demo":"false"})
+        path.chmod(0o600)
+        with self.assertRaisesRegex(ValueError,"demo must be true or false"):
+            load_config(path)
+        ns=SimpleNamespace(cpu=False,gpu=False,engine=None,executor=None,port=None,demo=True)
+        cfg2=load_config(Path(self.temp.name)/"demo2"/"config.json")
+        self.assertTrue(apply_cli_overrides(cfg2,ns)["demo"])
+
     def test_private_config(self):
         path = Path(self.temp.name)/"settings"/"config.json"
         a = load_config(path)
@@ -53,7 +96,7 @@ class RemoteTests(unittest.TestCase):
     def test_cpu_gpu_cli_shortcuts(self):
         cfg = load_config(Path(self.temp.name) / "gpu-cpu" / "config.json")
         def ns(**kw):
-            args = dict(cpu=False, gpu=False, engine=None, executor=None, port=None)
+            args = dict(cpu=False, gpu=False, engine=None, executor=None, port=None, demo=False)
             args.update(kw)
             return SimpleNamespace(**args)
         apply_cli_overrides(cfg, ns(cpu=True))

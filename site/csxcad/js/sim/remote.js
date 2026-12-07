@@ -8,14 +8,14 @@ const RESULT_TIMEOUT=600000, RESULT_ATTEMPTS=5;
 export class RemoteRunner {
   // Window.fetch must keep its global receiver, not the RemoteRunner instance.
   constructor(url,token,fetcher=(...args)=>globalThis.fetch(...args)) {
+    // An empty token is allowed: a runner started with --demo needs none.
     this.url=remoteEndpoint(url);this.token=String(token??"").trim();this.fetcher=fetcher;
-    if(!this.token)throw Error("Enter runner token");
     this.id=null;this.cancelled=false;this.cancelRequest=null;this.submitted=false;
   }
   // timeout 0 disables it: a finished result can be tens of megabytes of
   // inlined patterns over a slow link, and must not be cut off at 30 s.
   async request(path,method="GET",body,{timeout=30000}={}) {
-    const response=await this.fetcher(this.url+path,{method,headers:{Authorization:"Bearer "+this.token,...(body?{"Content-Type":"application/json"}:{})},
+    const response=await this.fetcher(this.url+path,{method,headers:{...(this.token?{Authorization:"Bearer "+this.token}:{}),...(body?{"Content-Type":"application/json"}:{})},
       ...(body?{body:JSON.stringify(body)}:{}),cache:"no-store",credentials:"omit",redirect:"error",
       ...(timeout?{signal:AbortSignal.timeout(timeout)}:{})});
     // Check the status and the type first: a reverse proxy answers 502 with an

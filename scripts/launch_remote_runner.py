@@ -57,6 +57,8 @@ def load_config(path):
         raise ValueError("engine must be cpu, gpu or gpu-reference")
     if cfg.get("executor", "docker") not in ("docker", "local"):
         raise ValueError("executor must be docker or local")
+    if not isinstance(cfg.get("demo", False), bool):
+        raise ValueError("demo must be true or false")
     cfg.setdefault("timeout", 0)
     if type(cfg["timeout"]) is not int or cfg["timeout"] < 0:
         raise ValueError("timeout must be a nonnegative integer in seconds (0 = unlimited)")
@@ -73,6 +75,8 @@ def server_command(cfg):
         cmd += ["--work-dir", str(Path(cfg["work_dir"]).expanduser().resolve())]
     for origin in cfg["origins"]:
         cmd += ["--origin", origin]
+    if cfg.get("demo"):
+        cmd += ["--demo"]
     for key in ("tls_cert", "tls_key"):
         if cfg.get(key):
             cmd += ["--" + key.replace("_", "-"), str(Path(cfg[key]).expanduser().resolve())]
@@ -97,6 +101,8 @@ def apply_cli_overrides(cfg, args):
         cfg["executor"] = args.executor
     if args.port is not None:
         cfg["port"] = args.port
+    if args.demo:
+        cfg["demo"] = True
     return cfg
 
 
@@ -141,6 +147,7 @@ def main():
     engine.add_argument("--engine", choices=("cpu", "gpu", "gpu-reference"), help="Override the configured openEMS engine")
     p.add_argument("--executor", choices=("docker", "local"), help="Override the configured executor")
     p.add_argument("--port", type=int, help="Override the listen port in settings for this run")
+    p.add_argument("--demo", action="store_true", help="Demo mode: accept requests without an access token (anyone who can reach the port can run jobs)")
     args = p.parse_args()
     try:
         cfg = load_config(args.config)
@@ -149,6 +156,7 @@ def main():
             print(cfg["token"])
             return
         if args.init:
+            # --demo is never saved: an unauthenticated runner must be asked for each time.
             if args.cpu or args.gpu or args.engine or args.executor or args.port is not None:
                 save_config(args.config, cfg)
             print(args.config.expanduser())
@@ -158,7 +166,8 @@ def main():
         if args.check:
             return
         env = dict(os.environ, RADIATORS_RUNNER_TOKEN=cfg["token"])
-        print("Starting runner; use ./run-remote.sh --print-token to retrieve its token.", flush=True)
+        print("Starting runner in DEMO mode: no access token is required." if cfg.get("demo")
+              else "Starting runner; use ./run-remote.sh --print-token to retrieve its token.", flush=True)
         os.execve(sys.executable, cmd, env)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as exc:
         p.exit(1, "Runner setup failed: " + str(exc) + "\n")

@@ -362,7 +362,7 @@ export async function restoreResults(ctx) {
 }
 
 // ---- runners: configured in the Runners tab (runners.js), used here to place cases
-const healthNote = new Map(), healthAt = new Map();
+const healthNote = new Map(), healthAt = new Map(), needsToken = new Map();
 let currentSlug = "", nextPoll = 0, pollTimer = 0, runnersUI = null;
 function runnerState(r) {
   if (r.kind === "browser") {
@@ -370,7 +370,7 @@ function runnerState(r) {
     return { ready: !why, slots: runnerSlots(r), note: why ? (isolationUnavailableReason() || why) : "" };
   }
   const info = registry.info(r.id);
-  if (!info) return { ready: false, slots: 0, note: healthNote.get(r.id) || (r.url && registry.token(r.id).trim() ? "Checking runner…" : "Enter runner URL and token") };
+  if (!info) return { ready: false, slots: 0, note: healthNote.get(r.id) || (r.url ? "Checking runner…" : "Enter runner URL") };
   const slots = runnerSlots(r, info);
   return { ready: slots > 0, slots, note: slots > 0 ? "" : isGpuRunner(info) ? "The runner reports no GPU slots" : `ncpu_per_job exceeds the runner's CPU limit (${info.ncpu})` };
 }
@@ -382,11 +382,16 @@ function liveFree(r, used = 0) {
   if (r.kind === "remote") n = Math.min(n, remoteJobsAvailable(registry.info(r.id), r.perJob));
   return Math.max(0, n);
 }
-async function refreshHealth(id, { maxAge = 0 } = {}) {
+async function refreshHealth(id, { maxAge = 0, force = false } = {}) {
   const r = registry.get(id);
   if (r?.kind !== "remote") return;
   const token = registry.token(id).trim();
-  if (!r.url || !token) { registry.setHealth(id, null); healthNote.set(id, "Enter runner URL and token"); return; }
+  if (!r.url) { registry.setHealth(id, null); healthNote.set(id, "Enter runner URL"); return; }
+  // No token: ask once (a --demo runner answers); a runner that wants one is not asked again until the URL changes.
+  if (force) needsToken.delete(id);
+  const locked = needsToken.get(id);
+  // Re-probe a locked runner once a minute: it may have been restarted with --demo.
+  if (!token && locked?.url === r.url && Date.now() - locked.at < 60000) { registry.setHealth(id, null); healthNote.set(id, "This runner needs an access token"); return; }
   if (maxAge && registry.info(id) && Date.now() - (healthAt.get(id) ?? 0) < maxAge) return;
   const stale = () => { const n = registry.get(id); return !n || n.url !== r.url || registry.token(id).trim() !== token; };
   try {
@@ -395,7 +400,10 @@ async function refreshHealth(id, { maxAge = 0 } = {}) {
     registry.setHealth(id, info); healthAt.set(id, Date.now()); healthNote.delete(id);
   } catch (e) {
     if (stale()) return;
-    registry.setHealth(id, null); healthNote.set(id, e.message);
+    // Only the runner's own "no token" answer: a 403 for the origin or a proxy is shown as it is.
+    if (!token && e.status === 403 && /Authorization header missing/.test(e.message)) { needsToken.set(id, { url: r.url, at: Date.now() }); healthNote.set(id, "This runner needs an access token"); }
+    else healthNote.set(id, e.message);
+    registry.setHealth(id, null);
   }
 }
 // Remote capacity is shown on both tabs, so poll while either is on the page.
@@ -661,7 +669,7 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
 let recovering=false;
 async function recoverRemote(ctx,runnerId){
   const rec=registry.get(runnerId),token=registry.token(runnerId).trim();
-  if(sim.running||recovering||rec?.kind!=="remote"||!token)return;
+  if(sim.running||recovering||rec?.kind!=="remote"||(!token&&!registry.info(runnerId)?.demo))return;
   recovering=true;
   try{
     const client=new RemoteRunner(rec.url,token);
