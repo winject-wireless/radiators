@@ -241,7 +241,7 @@ try {
       const fakeResult={schema_version:2,name:"fake",s11:{frequency_hz:[2.4e9,2.5e9],real:[0,0],imag:[0,0],logmag_db:[-5,-12],phase_deg:[0,0],vswr:[2,1.5]},
         impedance:{frequency_hz:[2.4e9,2.5e9],real_ohm:[50,50],imag_ohm:[0,0]},patterns:[],mesh_total_cells:1000,seconds:1,generator:"remote native openEMS",diagnostics:{},solver_warnings:[],input_config:{excitation:{center_hz:2.45e9},solver:{}}};
       const submitted={a:[],b:[]},cpusSent={a:[],b:[]},batchSizes={a:[],b:[]};let bRejects=false,bGpu=false,holdJobs=false,rebalanceMode=false,bFinished=false,aFinished=false;
-      const stoppedJobs=new Set(),jobCases=new Map(),releasedJobs=new Set();
+      const stoppedJobs=new Set(),jobCases=new Map(),releasedJobs=new Set(),jobPayloads={a:[],b:[]},recoveryJobs={a:[],b:[]};
       for(const key of ["a","b"]){
         await blockedPage.route(`**/runner-${key}/v1/**`,async route=>{
           const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
@@ -250,9 +250,10 @@ try {
             if(key==="b"&&bGpu)return route.fulfill({json:{api_version:1,engine_type:"gpu",slots:2,free_slots:2,devices:[{kind:"gpu",index:0,name:"Mock GPU",slots:2,free_slots:2}],detached_jobs:true,batch_submission:true}});
             return route.fulfill({json:{api_version:1,ncpu:8,free_cpu:8,max_cpus:8,memory_limit:false,max_memory_gib:null,detached_jobs:true,batch_submission:true,release_queued:rebalanceMode}});
           }
+          if(method==="GET"&&path.endsWith("/jobs"))return route.fulfill({json:{jobs:recoveryJobs[key]}});
           if(method==="POST"&&path.endsWith("/batches")){
             if(key==="b"&&bRejects)return route.fulfill({status:400,json:{error:"rejected"}});
-            const jobs=req.postDataJSON().jobs;submitted[key].push(...jobs.map(j=>j.case_id));
+            const jobs=req.postDataJSON().jobs;jobPayloads[key].push(...jobs);submitted[key].push(...jobs.map(j=>j.case_id));
             for(const j of jobs){jobCases.set(j.id,j.case_id);assert.equal(j.require_capacity,false,"individual cases can queue on a busy server");}
             cpusSent[key].push(...jobs.map(j=>j.config.solver?.resources?.cpus));batchSizes[key].push(jobs.length);
             return route.fulfill({json:{ids:jobs.map(j=>j.id)}});
@@ -307,6 +308,26 @@ try {
       await finished();
       assert.equal(submitted.a.length,2,"auto cases spread equally: "+JSON.stringify(submitted));
       assert.equal(submitted.b.length,2);
+      // Recover an existing remote job, then submit another case without waiting
+      // for recovery to finish. The recovered job must never be submitted again.
+      const recoveredJob=jobPayloads.a[0];
+      const recoveredIndex=ids.indexOf(recoveredJob.case_id);
+      const newIndex=ids.findIndex(id=>id!==recoveredJob.case_id);
+      recoveryJobs.a=[{id:recoveredJob.id,case_id:recoveredJob.case_id,case_key:recoveredJob.case_key,state:"running",created_at:Date.now()/1000}];
+      submitted.a.length=submitted.b.length=0;holdJobs=true;
+      await blockedPage.locator('[data-dock="runners"]').click();
+      const recoveryCard=cards.first();
+      await recoveryCard.getByText("Server jobs / recovery",{exact:true}).click();
+      await recoveryCard.getByRole("button",{name:"Recover matching jobs"}).click();
+      await blockedPage.locator('[data-dock="sim"]').click();
+      await rows.nth(recoveredIndex).getByRole("button",{name:"Stop "+ids[recoveredIndex],exact:true}).waitFor();
+      assert.equal(await rows.nth(recoveredIndex).getByRole("button",{name:"Start "+ids[recoveredIndex],exact:true}).isHidden(),true,"recovered job cannot be duplicated");
+      const startAfterRecovery=rows.nth(newIndex).getByRole("button",{name:"Start "+ids[newIndex],exact:true});
+      await startAfterRecovery.click();
+      await rows.nth(newIndex).getByRole("button",{name:"Stop "+ids[newIndex],exact:true}).waitFor();
+      holdJobs=false;recoveryJobs.a=[];
+      await blockedPage.getByText("2/2 completed",{exact:true}).first().waitFor();
+      assert.deepEqual([...submitted.a,...submitted.b],[ids[newIndex]],"only the new case is submitted during recovery");
       // Stop a server-queued case and an executing remote case without stopping the sweep.
       submitted.a.length=submitted.b.length=0;
       await blockedPage.locator('[data-dock="runners"]').click();
