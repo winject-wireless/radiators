@@ -155,6 +155,7 @@
       <button role="tab" data-dock="params" aria-selected="true"><span class="control-label">Params</span></button>
       <button role="tab" data-dock="scripts" aria-selected="false"><span class="control-label">Scripts</span></button>
       <button role="tab" data-dock="checks" aria-selected="false"><span id="checkBadge" class="check-shield" data-status="warn" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/><path data-mark="ok" d="M8.5 12l2.5 2.5 4.5-5"/><path data-mark="warn" d="M12 8v5m0 3v.1"/><path data-mark="error" d="m9 9 6 6m0-6-6 6"/></svg></span><span class="control-label">Checks</span></button>
+      <button role="tab" data-dock="runners" aria-selected="false">Runners</button>
       <button role="tab" data-dock="sim" aria-selected="false"><span class="control-label">Simulation</span><span id="caseBadge" class="badge info"></span><span id="simBadge" class="badge run"></span></button>
       <button role="tab" data-dock="results" aria-controls="panelResults" aria-selected="false"><span class="control-label">Results</span></button>
       <button id="dockToggle" class="icon dock-toggle" aria-label="Collapse dock" title="Collapse / expand"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -170,6 +171,10 @@
     <div id="panelChecks" class="panel dock-panel" data-sheet-name="checks" data-dock-name="checks" hidden>
       <div class="panel-head sheet-only"><h2>Checks</h2><button class="sheet-close icon" aria-label="Close">✕</button></div>
       <div class="panel-body" id="checks"></div>
+    </div>
+    <div id="panelRunners" class="panel dock-panel" data-sheet-name="runners" data-dock-name="runners" hidden>
+      <div class="panel-head sheet-only"><h2>Runners</h2><button class="sheet-close icon" aria-label="Close">✕</button></div>
+      <div class="panel-body" id="runners"></div>
     </div>
     <div id="panelSim" class="panel dock-panel" data-sheet-name="sim" data-dock-name="sim" hidden>
       <div class="panel-head sheet-only"><h2>Simulation</h2><button class="sheet-close icon" aria-label="Close">✕</button></div>
@@ -210,6 +215,7 @@
   <button data-sheet="params"><span class="nav-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="control-label">Params</span></button>
   <button data-sheet="scripts"><span class="nav-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="control-label">Scripts</span></button>
   <button data-sheet="checks" title="Checks pending"><span id="checkBadgeMobile" class="check-shield" data-status="warn" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/><path data-mark="ok" d="M8.5 12l2.5 2.5 4.5-5"/><path data-mark="warn" d="M12 8v5m0 3v.1"/><path data-mark="error" d="m9 9 6 6m0-6-6 6"/></svg></span><span class="control-label">Checks</span></button>
+  <button data-sheet="runners"><span class="nav-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h3M6 17.5h3"/></svg></span><span class="control-label">Runners</span></button>
   <button data-sheet="sim"><span class="nav-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2.5-6 4 12 3-9 2 3H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="simBadgeMobile" class="badge run"></span></span><span class="control-label">Simulation</span></button>
   <button data-sheet="results"><span class="nav-icon" aria-hidden="true">∿</span><span class="control-label">Results</span></button>
 </nav>

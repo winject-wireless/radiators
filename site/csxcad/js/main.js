@@ -10,7 +10,7 @@ import { SHAPES, MATERIALS, PORTS, BOUNDARIES, STARTER } from "./schema.js";
 import { currentDirection, currentPlaneAxis, currentPlaneLinked, setCurrentPosition, setCurrentDirection, moveCurrentCorner } from "./current-plane.js";
 import { checkCase } from "./checks.js";
 import { upgradeTextarea } from "./code-editor.js";
-import { renderRunPanel, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewAvailable } from "./sim/panel.js";
+import { renderRunners, renderRunPanel, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewAvailable } from "./sim/panel.js";
 import { ARG_TYPES, SCRIPT_TEMPLATE, SCRIPT_NAME, SCRIPT_LIMITS, BUILTIN_SCRIPTS, isBuiltinScript, scriptSource,
   normalizeSpec, prepareArgs, normalizeObjects, isScriptInstance } from "./scriptcore.js";
 import { solverBounds, displayBounds, transformer, rotationMatrix, coaxCharacteristicOhm, gridTransform, worldPort, worldRefinement, portBounds } from "./geometry.js";
@@ -1188,6 +1188,7 @@ function renderSim() {
   box.replaceChildren();
   const d = state.derived;
   const runArea=h("div",{class:"sim-run-area"});
+  renderRunners($("runners"),simContext);
   renderRunPanel(runArea,simContext);
   const max=h("button", {type:"button",class:"icon head-btn sim-max-btn",title:"Maximize (Esc to restore)","aria-label":"Maximize simulation panel",
     onclick:()=>setSimMax(!state.simMax)},icon(state.simMax?"minimize":"maximize"));
@@ -3077,7 +3078,7 @@ async function menuAction(action) {
 function openSheet(name, { peek = false } = {}) {
   if (!mobile()) {
     if (["model","mesh"].includes(name)) setSide(name);
-    else if (["params", "scripts", "checks", "sim", "results", "json"].includes(name)) setDock(name);
+    else if (["params", "scripts", "checks", "runners", "sim", "results", "json"].includes(name)) setDock(name);
     return;
   }
   const cur = document.body.dataset.sheet;

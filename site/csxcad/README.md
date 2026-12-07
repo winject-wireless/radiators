@@ -98,7 +98,7 @@ expands them after resolving parameters (`scripts/sweep.py` runs
 
 ## Simulating in the browser
 
-**Simulation → Run in browser** defaults to the CPU engine (experimental); Basic remains selectable. It simulates a single case on the device with openEMS
+The **Browser** runner defaults to the CPU engine (experimental); Basic remains selectable. It simulates a single case on the device with openEMS
 compiled to WebAssembly (`site/openems`, PR #20; copied into `vendor/openems` by
 `prepare.py`). Nothing is uploaded. The results panel shows best S11, the −10 dB band,
 Zin, Dmax / efficiency / realized gain, S11 / Zin / VSWR charts and three directivity
@@ -242,12 +242,12 @@ In the Model tree, use the checkbox icon next to an object (or the Simulation co
 
 ## Remote simulation runner
 
-Choose **Remote** in the Simulation runner selector. The editor sends the resolved
+Open **Runners → Add remote runner** and enter the endpoint and token. The editor sends the resolved
 schema v2 case to the native Python openEMS solver on your machine, polls logs,
 and loads the completed S11, impedance and radiation results into the existing viewer.
-Set ncpu_pool and ncpu_per_job in the Simulation tab. Sweeps automatically run up to floor(ncpu_pool / ncpu_per_job) concurrent cases in Browser or Remote mode. The remote server enforces an aggregate CPU budget and per-job CPU quota only. RAM is allocated by the host as needed; solver.resources.memory_gib is used by native CI, not remote execution.
+Set each runner’s CPU allocation in **Runners**. In **Simulation**, leave cases on **Automatic** or choose a runner per case. **Run all** counts pinned cases first and distributes the remaining cases evenly across available runners. Sweeps automatically run up to floor(ncpu_pool / ncpu_per_job) concurrent cases in Browser or Remote mode. The remote server enforces an aggregate CPU budget and per-job CPU quota only. RAM is allocated by the host as needed; solver.resources.memory_gib is used by native CI, not remote execution.
 No geometry scripts or generators are executed by the remote API. The URL is
-saved locally; the access token stays in memory until reload.
+saved locally; each endpoint’s access token survives refresh in the current tab.
 
 On the runner machine (Linux or WSL2 with Docker and Python 3), clone the repository and run `./run-remote.sh`. First launch creates private settings and builds the native solver image if necessary. Use `./run-remote.sh --print-token` to retrieve the editor access token. See [the deployment guide](../../docs/remote-runner.md) for configuration, HTTPS and optional startup at boot. The runner queues jobs within shared CPU limits; native PEC exports and diagnostic waveforms are not yet implemented remotely.
 

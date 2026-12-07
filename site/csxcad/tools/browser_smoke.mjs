@@ -87,7 +87,7 @@ try {
     const blockedPage = await blocked.newPage();
     await blockedPage.goto(base);
     await blockedPage.locator('[data-dock="sim"]').click();
-    assert.ok(await blockedPage.getByRole("button", { name: "Run in browser", exact: true }).isDisabled());
+    assert.ok(await blockedPage.getByRole("button", { name: "Run", exact: true }).isDisabled());
     assert.ok(await blockedPage.getByRole("link", { name: "Open editor directly (new tab)" }).isVisible());
     // Exercise the real Window.fetch receiver with intercepted HTTP responses.
     // A JS stub alone does not detect WebIDL "Illegal invocation" errors.
@@ -107,7 +107,9 @@ try {
     });
     assert.equal(await blockedPage.evaluate(async () => (await import("./js/sim/remote.js")).remoteEndpoint("http://192.168.253.106:8765/")), "http://192.168.253.106:8765");
     const endpoint=new URL("remote-test",base).href;
-    await blockedPage.getByLabel("Simulation runner").selectOption("remote");
+    await blockedPage.locator('[data-dock="runners"]').click();
+    await blockedPage.getByRole("button",{name:"Remove",exact:true}).click();
+    await blockedPage.getByRole("button",{name:"Add remote runner"}).click();
     await blockedPage.getByLabel("Remote runner URL").fill(endpoint);
     await blockedPage.getByLabel("Remote runner token").fill("  test-token  ");
     await blockedPage.getByRole("button",{name:"Test connection"}).click();
@@ -135,7 +137,7 @@ try {
     },endpoint);
     assert.deepEqual(batchIds,["1".repeat(32),"2".repeat(32)]);
     await blockedPage.reload();
-    await blockedPage.evaluate(()=>{if(JSON.parse(sessionStorage.getItem("radiators.runner.session-token")).token!=="test-token")throw Error("Runner token not retained");});
+    await blockedPage.evaluate(()=>{if(JSON.parse(sessionStorage.getItem("radiators.runner.session-token."+JSON.parse(localStorage.getItem("radiators.runners"))[0].id)).token!=="test-token")throw Error("Runner token not retained");});
     const afterReload=await blockedPage.evaluate(async ({endpoint,id})=>{
       const {RemoteRunner}=await import("./js/sim/remote.js");
       return new RemoteRunner(endpoint,"test-token").attach(id);
@@ -170,6 +172,46 @@ try {
     assert.ok(unreachable[1].retry_ms>unreachable[0].retry_ms,"backs off");
     assert.ok(!flaky.some(x=>x.method==="DELETE"),"never cancels the remote job on network loss");
     console.log("Remote runner keeps the job through network loss and proxy errors: PASS");
+    // Submit a real UI sweep to two independent mock servers. Pin the last
+    // two cases to the first runner before balancing the three automatic ones.
+    const batches=new Map(),cancellations=new Set();
+    await blockedPage.route("**/remote-*/v1/**",async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname;
+      const host=path.includes("remote-second")?"second":"first";
+      assert.equal(req.headers().authorization,"Bearer "+(host==="first"?"test-token":"second-token"));
+      let data;
+      if(path.endsWith("/health"))data={api_version:1,ncpu:8,free_cpu:8,detached_jobs:true,batch_submission:true};
+      else if(path.endsWith("/batches")){
+        const jobs=req.postDataJSON().jobs;
+        batches.set(host,jobs);data={ids:jobs.map(j=>j.id)};
+      }else if(req.method()==="DELETE"){cancellations.add(path);data={};}
+      else data={state:cancellations.has(path)?"cancelled":"queued"};
+      await route.fulfill({status:200,json:data});
+    });
+    await blockedPage.locator('[data-dock="runners"]').click();
+    await blockedPage.getByRole("button",{name:"Add remote runner"}).click();
+    const second=blockedPage.locator("#runners section").last();
+    await second.getByLabel("Remote runner URL").fill(new URL("remote-second",base).href);
+    await second.getByLabel("Remote runner token").fill("second-token");
+    await second.getByText("Connected · Detached jobs").waitFor();
+    await second.getByLabel("Threads").fill("3");
+    await second.getByLabel("Threads").press("Tab");
+    const sweep=structuredClone(dipoleFixture);
+    sweep.parameters={...sweep.parameters,trial:1};
+    sweep.sweep={enabled:true,mode:"product",parameters:{trial:{values:[1,2,3,4,5]}}};
+    await blockedPage.locator("#openFile").setInputFiles({name:"runner-sweep.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(sweep))});
+    await blockedPage.locator('[data-dock="sim"]').click();
+    for(const id of ["case-0004","case-0005"])await blockedPage.getByLabel("Runner for "+id).selectOption({index:1});
+    await blockedPage.getByRole("button",{name:"Run all (5)"}).click();
+    await blockedPage.waitForFunction(()=>document.querySelectorAll(".sim-case-row[data-status=running], .sim-case-row[data-status=queued]").length===5);
+    for(let i=0;i<100&&batches.size<2;i++)await blockedPage.waitForTimeout(50);
+    assert.deepEqual(batches.get("first").map(j=>j.case_id).sort(),["case-0003","case-0004","case-0005"]);
+    assert.deepEqual(batches.get("second").map(j=>j.case_id).sort(),["case-0001","case-0002"]);
+    assert.ok(batches.get("second").every(j=>j.config.solver.resources.cpus===3&&!j.require_capacity));
+    await blockedPage.getByRole("button",{name:"Stop",exact:true}).click();
+    await blockedPage.waitForFunction(()=>document.querySelectorAll("#sim .sim-case-row[data-status=stopped], #sim .sim-case-row[data-status=cancelled]").length===5);
+    assert.equal(cancellations.size,5);
+    console.log("Multi-runner balancing, manual pins, credentials, CPU settings and cancellation: PASS");
   // Geometry scripts are code from a document: the worker must not be able to
   // reach stored data or the network, including through the prototype chain or
   // a dynamically imported module (an own undefined property on self is not
@@ -796,11 +838,13 @@ try {
   await page.locator('[data-dock="checks"]').click();
   assert.ok(await page.locator("#checks").getByText("Parameter 'smoke_case' is not referenced by active simulation inputs.",{exact:false}).isVisible());
   await page.locator('[data-dock="sim"]').click();
+  await page.locator('[data-dock="runners"]').click();
   const hasParallelCPU=await page.evaluate(()=>navigator.hardwareConcurrency>=2);
   await page.getByRole("spinbutton", { name: "CPU pool" }).fill(hasParallelCPU?"2":"1");
   await page.getByRole("spinbutton", { name: "CPU pool" }).press("Tab");
   await page.getByRole("spinbutton", { name: "Threads" }).fill("1");
   await page.getByRole("spinbutton", { name: "Threads" }).press("Tab");
+  await page.locator('[data-dock="sim"]').click();
   const caseStarts=page.locator("#sim .sim-case-start");
   assert.equal(await caseStarts.count(),2);
   if(hasParallelCPU){
@@ -1120,7 +1164,7 @@ try {
     assert.equal(await mobilePage.getByLabel("openEMS engine").inputValue(),"cpu");
     const fonts=await mobilePage.evaluate(()=>{
       const sim=document.querySelector("#sim");
-      const font=sel=>parseFloat(getComputedStyle(sim.querySelector(sel)).fontSize);
+      const font=sel=>parseFloat(getComputedStyle(sim.querySelector(sel)||document.querySelector("#runners "+sel)).fontSize);
       return {label:font(".sim-engine"),select:font(".sim-engine select"),input:font(".sim-threads input"),button:font(".sim-run-actions button"),hint:font(".sim-case-hint"),section:font(".sim-setup-card summary")};
     });
     for(const k of ["label","select","input","button","section"])assert.equal(fonts[k],13,k+" font");
