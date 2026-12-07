@@ -102,6 +102,7 @@ textarea { font-family: var(--mono); font-size: 13px; line-height: 1.5; }
   text-decoration: none; color: var(--text); white-space: nowrap;
 }
 .brand-logo { display: block; width: 30px; height: 30px; flex: 0 0 30px; object-fit: contain; }
+.brand-text { width: 78px; height: 14px; background: currentColor; mask: url("./wordmark.png") center / contain no-repeat; }
 .brand::after { content: "CSXCAD"; color: var(--muted); font-weight: 600; margin-left: -2px; }
 .docname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding-left: 6px; margin-left: 4px; border-left: 1px solid var(--line-2); }
 .docname input { flex: 1; min-width: 60px; max-width: 420px; font-weight: 600; background: transparent; border-color: transparent; }
