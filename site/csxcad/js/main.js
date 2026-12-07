@@ -10,7 +10,7 @@ import { SHAPES, MATERIALS, PORTS, BOUNDARIES, STARTER } from "./schema.js";
 import { currentDirection, currentPlaneAxis, currentPlaneLinked, setCurrentPosition, setCurrentDirection, moveCurrentCorner } from "./current-plane.js";
 import { checkCase } from "./checks.js";
 import { upgradeTextarea } from "./code-editor.js";
-import { renderRunPanel, renderRunnersTab, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewAvailable } from "./sim/panel.js";
+import { renderRunPanel, renderRunnersTab, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewUnavailableReason } from "./sim/panel.js";
 import { ARG_TYPES, SCRIPT_TEMPLATE, SCRIPT_NAME, SCRIPT_LIMITS, BUILTIN_SCRIPTS, isBuiltinScript, scriptSource,
   normalizeSpec, prepareArgs, normalizeObjects, isScriptInstance } from "./scriptcore.js";
 import { solverBounds, displayBounds, transformer, rotationMatrix, coaxCharacteristicOhm, gridTransform, worldPort, worldRefinement, portBounds } from "./geometry.js";
@@ -1318,13 +1318,16 @@ function syncPECView(){
   const hidden=pecHidden(c),mask=JSON.stringify(hidden),mode=pecPreview?$("pecMode").value:"cad";
   const data=pecPreview?.views.get(mask)??null;
   if(pecPreview&&data)pecPreview.lastAttempt=null;
-  const available=pecPreviewAvailable();
-  $("pecGenerate").disabled=!c.config||!available;
+  const blocked=c.config?pecPreviewUnavailableReason():"No valid case configuration";
+  const available=!blocked;
+  $("pecGenerate").disabled=!available;
+  $("pecGenerate").title=blocked||"Run local openEMS Basic preprocessing only; no simulation";
   $("pecMode").disabled=!pecPreview;
   $("pecReadout").textContent=data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · Basic engine"+(hidden.length?" · visible objects":""):
-    !pecPreview?"No PEC preview · browser Basic engine":
+    !pecPreview?(blocked?"PEC unavailable · "+blocked:"No PEC preview · browser Basic engine"):
     mode==="cad"?"PEC preview hidden":
-    available&&pecPreview.lastAttempt===mask?"PEC visibility update unavailable · Generate PEC to retry":"Updating PEC visibility…";
+    blocked?"PEC visibility update unavailable · "+blocked:
+    pecPreview.lastAttempt===mask?"PEC visibility update unavailable · Generate PEC to retry":"Updating PEC visibility…";
   if(viewport){
     if(displayedPEC!==data){viewport.setPECGeometry(data);displayedPEC=data;}
     viewport.setPECMode(mode);
