@@ -1261,6 +1261,14 @@ try {
       });
       assert.ok(layout.every(v=>v.contained&&v.nowrap&&v.clipped&&v.oneLine),JSON.stringify(layout));
     }
+    assert.equal(await mobilePage.locator(".mobile-nav > button").count(),8,"All eight mobile panels have navigation buttons");
+    await mobilePage.locator('.mobile-nav [data-sheet="runners"]').click();
+    await mobilePage.waitForFunction(()=>document.body.dataset.sheet==="runners");
+    await mobilePage.locator("#panelRunners").waitFor({state:"visible"});
+    assert.equal(await mobilePage.getByLabel("openEMS engine").inputValue(),"cpu");
+    assert.ok(await mobilePage.locator('.mobile-nav [data-sheet="runners"]').evaluate(b=>b.classList.contains("active")));
+    await mobilePage.locator('#panelRunners .sheet-close').click();
+    await mobilePage.waitForFunction(()=>document.body.dataset.sheet==="");
     const statusLayout=await mobilePage.evaluate(()=>{
       const shield=document.querySelector("#checkBadgeMobile"),badge=document.querySelector("#simBadgeMobile"),slot=badge.parentElement,svg=slot.querySelector("svg"),label=slot.parentElement.querySelector(".control-label");
       const originalStatus=shield.dataset.status,originalText=badge.textContent;

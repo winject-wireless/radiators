@@ -549,7 +549,7 @@ dialog h2 { margin: 0 0 12px; font-size: 17.5px; font-weight: 650; }
   .sheet-close, .sheet-only { display: flex; }
   .sheet-close { border: 0; background: var(--panel-2) !important; border-radius: 50% !important; min-width: 30px !important; min-height: 30px !important; font-size: 14px !important; }
   .mobile-nav {
-    display: grid; grid-template-columns: repeat(7, 1fr); position: relative; z-index: 30;
+    display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); position: relative; z-index: 30;
     background: var(--glass); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
     border-top: 1px solid var(--line); padding: 4px 6px calc(4px + var(--safe-b));
   }
@@ -740,7 +740,7 @@ textarea,.field.expr input,.vec3 .field input { font-size:var(--ui-text); }
   .sim-controls button,.sim-controls select,.sim-controls input { min-height:36px;font-size:var(--ui-text);padding:3px 6px; }
   .sim-threads input { width:52px; }
   .result-case select { font-size:var(--ui-text);min-height:34px; }
-  .mobile-nav { grid-template-columns:repeat(7,minmax(0,1fr));padding:2px calc(3px + var(--safe-r)) calc(2px + var(--safe-b)) calc(3px + var(--safe-l)); }
+  .mobile-nav { grid-template-columns:repeat(8,minmax(0,1fr));padding:2px calc(3px + var(--safe-r)) calc(2px + var(--safe-b)) calc(3px + var(--safe-l)); }
   .mobile-nav button { min-height:43px;padding:3px 0;gap:1px;border-radius:8px;font-size:10.5px;min-width:0; }
   .mobile-nav .ico { width:18px;height:18px;flex-basis:18px; }
   .menu { right:calc(6px + var(--safe-r));max-width:calc(100vw - 12px - var(--safe-l) - var(--safe-r));top:calc(46px + var(--safe-t));padding:4px; }
@@ -1054,7 +1054,7 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 .badge.run[data-status="running"] { background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--accent); }
 
 @media (max-width:760px),(max-height:520px) and (max-width:1000px) {
-  .mobile-nav > button { padding-inline:2px; }
+  .mobile-nav > button { padding-inline:1px; }
   .mobile-nav > button .control-label { width:100%;text-align:center;flex:0 0 auto; }
   .mobile-nav .nav-icon,.mobile-nav .check-shield {
     display:flex;align-items:center;justify-content:center;
@@ -1068,6 +1068,10 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
     font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:clip;
   }
   .mobile-nav .nav-icon:has(#simBadgeMobile:not(:empty)) > svg { display:none; }
+}
+
+@media (max-width:360px) {
+  .mobile-nav > button { font-size:10px; }
 }
 
 /* Model and mesh share the left sidebar; mobile keeps independent sheets. */
