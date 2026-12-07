@@ -1199,10 +1199,23 @@ try {
   assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiation.children.length), 1);
   const pattern = page.locator("#patternSelect");
   const selected = await pattern.inputValue();
+  const quad = page.locator("#patternQuadToggle");
+  assert.equal(await quad.getAttribute("aria-pressed"), "false");
+  await quad.click();
+  assert.equal(await quad.getAttribute("aria-pressed"), "true");
+  assert.ok(await page.evaluate(() => {
+    const v = window.__csxcad.viewport, q = v.radiationQuad;
+    return q?.visible && q.isLineSegments && q.parent === v.radiation.children[0] &&
+      q.geometry.index.count > 0 && q.geometry.attributes.position.count === q.parent.geometry.attributes.position.count;
+  }));
   await pattern.selectOption("-1");
   assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiation.children.length), 0);
+  assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiationQuad), null);
   await pattern.selectOption(selected);
   assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiation.children.length), 1);
+  assert.ok(await page.evaluate(() => window.__csxcad.viewport.radiationQuad?.visible));
+  await quad.click();
+  assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiationQuad.visible), false);
   // Three independent cuts; selection uses the real geometry-editor gizmo.
   const sectionCount = name => page.evaluate(n => window.__csxcad.viewport.sections.children.filter(x => x.userData.section === n && x.isLine).length, name);
   for (const name of ["XY","YZ","XZ"]) assert.equal(await sectionCount(name),1);

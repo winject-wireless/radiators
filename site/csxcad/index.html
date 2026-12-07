@@ -110,12 +110,13 @@
         <div id="pecReadout" class="mesh-readout" role="status">No PEC preview</div>
       </div>
       <div id="radiationTools" class="radiation-tools" hidden>
-        <div class="seg" role="group" aria-label="Radiation sections">
+        <div class="seg" role="group" aria-label="Radiation display">
           <button data-section="XY" aria-pressed="true" title="XY section: Z = 0, or probe Z when Follow is active"><span class="control-label">XY</span></button>
           <button data-section="YZ" aria-pressed="true" title="YZ section: X = 0, or probe X when Follow is active"><span class="control-label">YZ</span></button>
           <button data-section="XZ" aria-pressed="true" title="XZ section: Y = 0, or probe Y when Follow is active"><span class="control-label">XZ</span></button>
           <button id="sectionFollow" aria-pressed="false" title="Follow the visible sampling point; off keeps planes at the global origin"><span class="control-label">Follow</span></button>
           <button id="probeToggle" aria-pressed="true" title="Show sampling point"><span class="control-label">Point</span></button>
+          <button id="patternQuadToggle" data-toggle="patternQuad" type="button" aria-pressed="false" title="Show theta–phi quad mesh on the radiation pattern"><span class="control-label">Quad</span></button>
         </div>
       </div>
     </div>

@@ -66,6 +66,23 @@ export function defaultProbe(record, radius) {
   return [r * Math.sin(t) * Math.cos(p), r * Math.sin(t) * Math.sin(p), r * Math.cos(t)];
 }
 
+// Edges of the sampled theta/phi grid, not the diagonals of the render triangles.
+// A grid with an explicit 360-degree endpoint already closes the azimuth seam.
+export function quadMeshIndices(thetaCount, phi) {
+  const n = phi.length, edges = [];
+  if (!n || !thetaCount) return edges;
+  const closed = n > 1 && Math.abs(phi[n - 1] - phi[0] - 360) < 1e-6;
+  for (let i = 0; i < thetaCount; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = i * n + j;
+      if (j + 1 < n) edges.push(a, a + 1);
+      else if (!closed && n > 2) edges.push(a, i * n);
+      if (i + 1 < thetaCount && !(closed && j === n - 1)) edges.push(a, a + n);
+    }
+  }
+  return edges;
+}
+
 // Intersect each surface triangle with an axis-aligned plane. Unique edges are
 // retained once (including when the plane contains a triangle edge). Coplanar
 // triangles are skipped, avoiding interior tessellation lines.

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement } from "./geometry.js";
-import { planeSegments } from "./sim/radiation.js";
+import { planeSegments, quadMeshIndices } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -222,7 +222,7 @@ export class Viewport {
     this.axes = new THREE.AxesHelper(1);
     this.scene.add(this.axes);
     this.grid = null;
-    this.options = { domain: false, ports: true, grid: true, xray: false };
+    this.options = { domain: false, ports: true, grid: true, xray: false, patternQuad: false };
     this.selection = null;
     this.bounds = new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50));
 
@@ -477,6 +477,7 @@ export class Viewport {
   applyTheme() {
     this._dirty = true;
     this.scene.background = null;
+    if (this.radiationQuad) this.radiationQuad.material.color.set(css("--text") || "#64748b");
     if (this.grid) this._makeGrid(this.gridSize);
   }
 
@@ -724,6 +725,12 @@ export class Viewport {
     if (record === this._radiationRecord) return;
     this._radiationRecord = record;
     this._dirty = true;
+    if (this.radiationQuad) {
+      this.radiationQuad.removeFromParent();
+      this.radiationQuad.geometry.dispose();
+      this.radiationQuad.material.dispose();
+      this.radiationQuad = null;
+    }
     for (const o of this.radiation.children) {
       o.geometry.dispose();
       o.material.dispose();
@@ -762,6 +769,31 @@ export class Viewport {
     this.radiation.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false,
     })));
+    this._syncRadiationQuad();
+  }
+
+  _syncRadiationQuad() {
+    const surface = this.radiation.children[0];
+    if (!this.options.patternQuad || !surface) {
+      if (this.radiationQuad) this.radiationQuad.visible = false;
+      return;
+    }
+    if (!this.radiationQuad) {
+      const { theta_deg, phi_deg } = this._radiationRecord;
+      const geo = new THREE.BufferGeometry();
+      // Identical positions to the colored surface; no radial offset or resampling.
+      geo.setAttribute("position", surface.geometry.attributes.position.clone());
+      geo.setIndex(quadMeshIndices(theta_deg.length, phi_deg));
+      const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+        color: css("--text") || "#64748b", transparent: true, opacity: 0.38,
+        depthWrite: false, depthTest: true, toneMapped: false,
+      }));
+      line.renderOrder = 3;
+      line.name = "Radiation quad mesh";
+      surface.add(line);
+      this.radiationQuad = line;
+    }
+    this.radiationQuad.visible = true;
   }
 
   _clearSections() {
@@ -808,6 +840,7 @@ export class Viewport {
   setOption(key, value) {
     this._dirty = true;
     this.options[key] = value;
+    if (key === "patternQuad") this._syncRadiationQuad();
     if (key === "grid" && this.grid) this.grid.visible = value;
     this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value || (o.userData.ref?.kind==="refinement"&&this.selection?.kind==="refinement"&&o.userData.ref.index===this.selection.index); });
   }
