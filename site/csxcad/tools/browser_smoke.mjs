@@ -790,8 +790,16 @@ try {
   await openConfig(original);
   await page.waitForFunction(()=>window.__csxcad.state.doc.mesh.grid_mode!=="uniform"&&!window.__csxcad.state.derived.checks.list.some(c=>c.level==="error"&&/cell budget/.test(c.msg)));
   console.log("Mesh budget check shield: PASS");
+  // A disabled browser runner must not disable local PEC inspection.
+  await page.locator('[data-dock="runners"]').click();
+  const pecBrowserToggle=page.locator('.runner-card[data-kind="browser"]').getByRole("checkbox",{name:"Enable runner"});
+  await pecBrowserToggle.uncheck();
+  await page.locator('[data-dock="sim"]').click();
+  assert.equal(await page.getByRole("button",{name:"Validate mesh / export PEC"}).isEnabled(),true);
+  await page.locator('[data-dock="model"]').click();
   // Exercise the real WASM PEC dump, its decoder and indexed viewport geometry.
   await page.locator("#meshToggle").click();
+  assert.equal(await page.locator("#pecGenerate").isEnabled(),true);
   await page.locator("#pecGenerate").click();
   await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled,{}, {timeout:120000});
   assert.match(await page.locator("#pecReadout").textContent(),/[1-9][0-9,]* native PEC edges/);
@@ -827,7 +835,10 @@ try {
   await page.locator("#pecMode").selectOption("cad");
   assert.ok(await page.evaluate(()=>!window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
   await page.locator("#meshToggle").click();
-  console.log("Native PEC preview and CAD/PEC display modes: PASS");
+  await page.locator('[data-dock="runners"]').click();
+  await pecBrowserToggle.check();
+  await page.locator('[data-dock="model"]').click();
+  console.log("Native PEC preview with browser scheduling disabled and CAD/PEC display modes: PASS");
   // Switching projection must retain the orbit pose and scale at the target.
   const cameraPose = () => page.evaluate(() => {
     const { camera, controls, gizmo } = window.__csxcad.viewport;
