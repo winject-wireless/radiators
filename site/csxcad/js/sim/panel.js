@@ -451,7 +451,7 @@ export function renderRunPanel(box, ctx) {
   const anyReady = () => registry.list.some(r => runnerState(r).ready);
   const allBtn = sweep ? h("button", { type: "button", class: "primary", disabled: sim.running || pending || !anyReady() || !cases.some(x=>x.config), onclick: () => start(ctx, true) }, `Run all (${cases.length})`) : null;
   if (sweep) runBtn.classList.remove("primary");
-  if (sim.running && allBtn) allBtn.hidden = true;
+  if (sim.running && allBtn) allBtn.hidden = !sim.batch?.recovery;
   const abortBtn = h("button", { type: "button", hidden: !sim.running, disabled: sim.aborting, onclick: stop, title: "Stop the current simulation and remaining sweep. Completed results are retained." }, sim.aborting ? "Stopping…" : "Stop");
   const bar = h("div", { class: "sim-bar" }, h("div", { class: "sim-bar-fill" }));
   const stats = h("div", { class: "sim-stats" });
@@ -611,7 +611,12 @@ function updateProgress() {
   const selectedStatus=selectedRow?caseView(selectedRow.id,selectedRow.key).status:"idle";
   ui.runBtn.textContent=selectedStatus==="done"||selectedStatus==="partial"?"Rerun":!ui.runBtn.disabled&&!selectedFree?"Enqueue":ui.caseRows.length>1?"Run case":"Run";
   const runnerStates=registry.list.map(r=>runnerState(r));
-  if(ui.allBtn)ui.allBtn.disabled=sim.running||!ui.allAvailable||!runnerStates.some(s=>s.ready);
+  if(ui.allBtn){
+    const remaining=ui.caseRows.filter(r=>r.available&&canStartCase(r.id)&&!["done","partial"].includes(caseView(r.id,r.key).status)).length;
+    ui.allBtn.hidden=sim.running&&!sim.batch?.recovery;
+    ui.allBtn.disabled=!ui.allAvailable||(sim.running?(!sim.batch?.recovery||!remaining):!runnerStates.some(s=>s.ready));
+    ui.allBtn.textContent=sim.running?`Run remaining (${remaining})`:`Run all (${ui.caseRows.length})`;
+  }
   const slots=runnerStates.reduce((n,s)=>n+(s.ready?s.slots:0),0);
   ui.runnerLine.textContent=registry.list.length?`${runnerStates.filter(s=>s.ready).length} of ${registry.list.length} runner(s) ready · ${slots} concurrent case(s)`:"No runners configured";
   runnersUI?.update();
@@ -720,7 +725,11 @@ async function recoverRemote(ctx,runnerId){
 async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const chosen=ctx.getCases().find(c=>c.id===id);
   if(sim.running){
-    if(!all&&chosen?.config&&!chosen.pending&&sim.batch?.canAdd?.(id))sim.batch.add(chosen);
+    if(all&&sim.batch?.recovery){
+      for(const c of ctx.getCases()){
+        if(c.config&&!c.pending&&sim.batch?.canAdd?.(c.id)&&!["done","partial"].includes(caseView(c.id,JSON.stringify(c.config)).status))sim.batch.add(c);
+      }
+    }else if(!all&&chosen?.config&&!chosen.pending&&sim.batch?.canAdd?.(id))sim.batch.add(chosen);
     return;
   }
   const cases = recovery??(all ? ctx.getCases() : chosen?[chosen]:[]);
@@ -735,7 +744,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const markQueued=c=>{states.set(c.id,{status:"queued",key:c.config?JSON.stringify(c.config):null});};
   for(const c of queue)markQueued(c);
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,cacheWarning:null,summary:"",log:[],progress:null,model:null,active:new Map(),
-    batch:{total:queue.length,finished:0,remoteIds:new Map(),inflight:new Map(),starting:new Set()},stage:"preparing",startedAt:Date.now()});
+    batch:{total:queue.length,finished:0,remoteIds:new Map(),inflight:new Map(),starting:new Set(),recovery:!!recovery},stage:"preparing",startedAt:Date.now()});
   let completed=0, failed=0, stopped=0, partial=0;
   const publish=()=>{ctx.onBadge(simStatus());ctx.refresh();};
   publish();
@@ -1055,7 +1064,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       for(const [rid,items] of by)if(rt.has(rid))launch(rid,items);else for(const i of items)abandon(i.c,"Runner no longer exists");
     }
     sim.batch.canAdd=cid=>{
-      if(recovery||sim.aborting||runs!==runCases||sim.active.has(cid)||sim.batch.starting.has(cid)||pending.some(p=>p.id===cid))return false;
+      if(sim.aborting||runs!==runCases||sim.active.has(cid)||sim.batch.starting.has(cid)||pending.some(p=>p.id===cid))return false;
       const a=registry.assignedRunner(slug,cid);
       return (a===AUTO?[...rt.keys()]:[a]).some(rid=>ready(rid));
     };
