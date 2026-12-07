@@ -25,6 +25,7 @@ def defaults():
         "bind": "127.0.0.1", "port": 8765,
         "origins": ["https://winject-wireless.github.io", "http://localhost:8080"],
         "image": "radiators-openems:ci",
+        "engine": "cpu", "executor": "docker", "gpu_devices": 0, "gpu_slots": 1,
         "max_cpus": max(1, min(cpus, 16)),
         "max_timesteps": 2000000,
         "timeout": 0, "retain": 4, "work_dir": str(Path.home()/".local/state/radiators-runner/jobs"), "tls_cert": "", "tls_key": "",
@@ -52,6 +53,10 @@ def load_config(path):
         raise ValueError("Configuration token must be at least 24 characters")
     if not isinstance(cfg.get("origins"), list) or not cfg["origins"] or any(not isinstance(x, str) or not x for x in cfg["origins"]):
         raise ValueError("Configure at least one exact editor origin")
+    if cfg.get("engine", "cpu") not in ("cpu", "gpu", "gpu-reference"):
+        raise ValueError("engine must be cpu, gpu or gpu-reference")
+    if cfg.get("executor", "docker") not in ("docker", "local"):
+        raise ValueError("executor must be docker or local")
     cfg.setdefault("timeout", 0)
     if type(cfg["timeout"]) is not int or cfg["timeout"] < 0:
         raise ValueError("timeout must be a nonnegative integer in seconds (0 = unlimited)")
@@ -60,8 +65,10 @@ def load_config(path):
 
 def server_command(cfg):
     cmd = [sys.executable, str(ROOT / "scripts/remote_runner.py")]
-    for key in ("bind", "port", "image", "max_cpus", "max_timesteps", "timeout", "retain"):
-        cmd += ["--" + key.replace("_", "-"), str(cfg[key])]
+    for key in ("bind", "port", "image", "max_cpus", "max_timesteps", "timeout", "retain",
+                "engine", "executor", "gpu_devices", "gpu_slots"):
+        if key in cfg:
+            cmd += ["--" + key.replace("_", "-"), str(cfg[key])]
     if cfg.get("work_dir"):
         cmd += ["--work-dir", str(Path(cfg["work_dir"]).expanduser().resolve())]
     for origin in cfg["origins"]:
@@ -73,6 +80,9 @@ def server_command(cfg):
 
 
 def ensure_image(cfg, rebuild=False):
+    if cfg.get("executor", "docker") != "docker":
+        print("Local executor: using the openEMS installation of this Python environment", flush=True)
+        return
     docker = docker_command()
     image = cfg["image"]
     if not rebuild and subprocess.run(docker+["image", "inspect", image], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
@@ -92,9 +102,14 @@ def main():
     options.add_argument("--print-token", action="store_true", help="Display token locally for editor setup")
     options.add_argument("--check", action="store_true", help="Build/reuse image and verify imports, then exit")
     options.add_argument("--rebuild", action="store_true", help="Rebuild image, verify and start")
+    p.add_argument("--engine", choices=("cpu", "gpu", "gpu-reference"), help="Override the configured openEMS engine")
+    p.add_argument("--executor", choices=("docker", "local"), help="Override the configured executor")
     args = p.parse_args()
     try:
         cfg = load_config(args.config)
+        for key in ("engine", "executor"):
+            if getattr(args, key):
+                cfg[key] = getattr(args, key)
         if args.print_token:
             print(cfg["token"])
             return

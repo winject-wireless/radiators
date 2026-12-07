@@ -505,6 +505,10 @@ def output_data(config, resultdir):
     csx.Write2XML(str(resultdir/"geometry.xml"))
     remote_threads=os.environ.get("RADIATORS_OPENEMS_THREADS")
     run_options={"numThreads": int(remote_threads)} if remote_threads else {}
+    # The runner picks the GPU of a job; the engine itself comes from OPENEMS_ENGINE.
+    gpu_device=os.environ.get("RADIATORS_OPENEMS_GPU_DEVICE")
+    if gpu_device is not None:
+        run_options["gpu_device"]=int(gpu_device)
     _,log_lines=run_capturing_output(
         lambda: fdtd.Run(str(fdtd_path),cleanup=True,verbose=1,**run_options))
     solver=solver_diagnostics(log_lines)
