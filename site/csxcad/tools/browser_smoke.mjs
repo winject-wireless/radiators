@@ -10,6 +10,21 @@ const base = process.argv[2] || "http://localhost:8080/";
 const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
 const errors = [];
+async function assertDefaultIsometric(page) {
+  await page.waitForFunction(() => window.__csxcad?.viewport?._fitted);
+  const pose = await page.evaluate(() => {
+    const {camera,controls,gizmo} = window.__csxcad.viewport;
+    return {ortho:camera.isOrthographicCamera,linked:controls.object===camera&&gizmo.camera===camera,
+      direction:camera.position.clone().sub(controls.target).normalize().toArray()};
+  });
+  assert.ok(pose.ortho && pose.linked, "Startup must use the orthographic camera");
+  const expected=[1,-1,1].map(n=>n/Math.sqrt(3));
+  assert.ok(pose.direction.every((n,i)=>Math.abs(n-expected[i])<1e-6), "Startup must have an isometric viewing angle");
+  const toggle=page.locator("#projectionToggle");
+  assert.equal(await toggle.getAttribute("aria-pressed"),"true");
+  assert.equal(await toggle.getAttribute("data-projection"),"orthographic");
+  assert.ok(await toggle.locator('[data-projection-icon="orthographic"]').isVisible());
+}
 page.on("pageerror", e => { errors.push(e.message); console.error(e); });
 page.on("console", msg => { if (msg.type()==="error" && /WebGLProgram|shader error/i.test(msg.text())) errors.push(msg.text()); });
 try {
@@ -502,6 +517,8 @@ try {
 
   await page.goto(new URL("?example=examples__parametric_yagi.json&debug=1", base).href);
   await page.waitForFunction(() => crossOriginIsolated && window.__csxcad?.viewport && document.querySelector("#sim .sim-controls"), { }, { timeout: 90000 });
+  await assertDefaultIsometric(page);
+  console.log("Desktop startup isometric projection: PASS");
   // Repair a thick imported current probe, then change its shared normal position.
   assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.name),"Yagi 2.45 GHz");
   await page.waitForFunction(async()=>{
@@ -1368,6 +1385,8 @@ try {
     const mobilePage=await phone.newPage();
     await mobilePage.goto(new URL("?debug=1",base).href);
     await mobilePage.waitForFunction(()=>crossOriginIsolated&&window.__csxcad?.viewport&&document.querySelector("#sim .sim-controls"),{},{timeout:90000});
+    await assertDefaultIsometric(mobilePage);
+    console.log("Mobile startup isometric projection: PASS");
     const assertNavVisible=async()=>{
       const layout=await mobilePage.evaluate(()=>{
         const nav=document.querySelector(".mobile-nav"),r=nav.getBoundingClientRect(),w=document.querySelector(".workspace").getBoundingClientRect();

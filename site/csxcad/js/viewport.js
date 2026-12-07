@@ -179,8 +179,11 @@ export class Viewport {
     this.scene = new THREE.Scene();
     this.perspective = new THREE.PerspectiveCamera(40, 1, 0.1, 1e6);
     this.orthographic = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e6);
-    this.camera = this.perspective;
-    this.camera.position.set(140, -180, 120);
+    this.camera = this.orthographic;
+    this.camera.position.set(140, -140, 140);
+    this.camera.up.set(0, 0, 1);
+    this.camera.zoom = 1 / 100; // provisional framing until the first model fit
+    this.camera.updateProjectionMatrix();
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
