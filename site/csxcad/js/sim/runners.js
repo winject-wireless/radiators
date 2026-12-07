@@ -66,11 +66,15 @@ export function validateHealth(info) {
   return info;
 }
 
+// Remote runners a fresh profile starts with, after the browser runner. They run
+// without a token (--demo); a profile that already has a runner list keeps its own.
+export const DEFAULT_REMOTES = [1, 2, 3].map(n => ({ id: "openems-" + n, kind: "remote", name: "OpenEMS " + n, url: "https://therooftoppri.nz/openems-" + n, perJob: 2, priority: 0 }));
+
 export class RunnerRegistry {
   // `local` is localStorage-like ({get,set,remove} with JSON values), `session`
-  // a Storage-like object for tokens.
-  constructor({ local, session, hw = 4 } = {}) {
-    this.local = local; this.session = session; this.hw = hw;
+  // a Storage-like object for tokens. `seed` = remote runners to add on a fresh profile.
+  constructor({ local, session, hw = 4, seed = [] } = {}) {
+    this.local = local; this.session = session; this.hw = hw; this.seed = seed;
     this.list = []; this.tokens = new Map(); this.health = new Map(); this.down = new Map();
     this.listeners = new Set();
     this.load();
@@ -90,6 +94,10 @@ export class RunnerRegistry {
       const url = this.local.get(LEGACY.url);
       const wasRemote = this.local.get(LEGACY.runner) === "remote";
       list = [sanitizeRunner({ ...browser, priority: url && !wasRemote ? 1 : 0 }, this.hw)];
+      // Only a profile that has never stored anything about runners gets the defaults: not one that
+      // is migrating a single-runner choice, and not one whose stored list is damaged.
+      const hadRunnerSettings = [LEGACY.runner, LEGACY.url, LEGACY.cpu + "browser", LEGACY.cpu + "remote"].some(k => this.local.get(k) != null);
+      if (stored == null && !hadRunnerSettings) list.push(...this.seed.map(r => sanitizeRunner(r, this.hw)).filter(Boolean));
       if (url) {
         const rcpu = this.local.get(LEGACY.cpu + "remote") || {};
         list.push(sanitizeRunner({ id: newId(), kind: "remote", name: "Remote", url, perJob: rcpu.perJob, priority: wasRemote ? 1 : 0 }, this.hw));

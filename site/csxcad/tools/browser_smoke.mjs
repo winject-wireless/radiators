@@ -172,6 +172,29 @@ try {
     assert.ok(unreachable[1].retry_ms>unreachable[0].retry_ms,"backs off");
     assert.ok(!flaky.some(x=>x.method==="DELETE"),"never cancels the remote job on network loss");
     console.log("Remote runner keeps the job through network loss and proxy errors: PASS");
+    // A fresh profile outside automation starts with the browser runner and the three default remote runners.
+    {
+      const fresh=await browser.newContext({serviceWorkers:"block"});
+      try{
+        await fresh.addInitScript(()=>Object.defineProperty(navigator,"webdriver",{get:()=>false}));
+        const freshPage=await fresh.newPage();
+        const seen=new Set();
+        await freshPage.route("https://therooftoppri.nz/**",route=>{
+          const url=new URL(route.request().url());seen.add(url.pathname.split("/")[1]+"/"+url.pathname.split("/")[2]);
+          return route.fulfill({headers:{"access-control-allow-origin":"*"},json:{api_version:1,demo:true,ncpu:4,free_cpu:4,max_cpus:4,detached_jobs:true,batch_submission:true}});
+        });
+        await freshPage.goto(new URL("?debug=1",base).href);
+        await freshPage.waitForFunction(()=>window.__csxcad?.state?.doc,{},{timeout:20000});
+        await freshPage.locator('[data-dock="runners"]').click();
+        const names=await freshPage.locator(".runner-card .runner-name").evaluateAll(e=>e.map(x=>x.value));
+        assert.deepEqual(names,["Browser","OpenEMS 1","OpenEMS 2","OpenEMS 3"]);
+        const urls=await freshPage.getByLabel("Remote runner URL").evaluateAll(e=>e.map(x=>x.value));
+        assert.deepEqual(urls,[1,2,3].map(n=>"https://therooftoppri.nz/openems-"+n));
+        await freshPage.locator('.runner-card[data-kind="remote"]').last().getByText("Connected · Detached jobs · Demo runner, no token").waitFor();
+        assert.deepEqual([...seen].sort(),["openems-1/v1","openems-2/v1","openems-3/v1"],"every default runner is probed without a token");
+      }finally{await fresh.close();}
+      console.log("Fresh profile: browser runner plus the three default remote runners: PASS");
+    }
     // Several runners: Run all spreads auto cases over every ready runner, a
     // pinned case stays on its runner and a runner that rejects work is skipped.
     {
