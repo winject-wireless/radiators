@@ -312,7 +312,9 @@ try {
       // for recovery to finish. The recovered job must never be submitted again.
       const recoveredJob=jobPayloads.a[0];
       const recoveredIndex=ids.indexOf(recoveredJob.case_id);
-      const newIndex=ids.findIndex(id=>id!==recoveredJob.case_id);
+      const secondRecoveredJob=jobPayloads.b[0];
+      const secondRecoveredIndex=ids.indexOf(secondRecoveredJob.case_id);
+      const newIndex=ids.findIndex(id=>id!==recoveredJob.case_id&&id!==secondRecoveredJob.case_id);
       recoveryJobs.a=[{id:recoveredJob.id,case_id:recoveredJob.case_id,case_key:recoveredJob.case_key,state:"running",created_at:Date.now()/1000}];
       submitted.a.length=submitted.b.length=0;holdJobs=true;
       await blockedPage.locator('[data-dock="runners"]').click();
@@ -325,8 +327,16 @@ try {
       const startAfterRecovery=rows.nth(newIndex).getByRole("button",{name:"Start "+ids[newIndex],exact:true});
       await startAfterRecovery.click();
       await rows.nth(newIndex).getByRole("button",{name:"Stop "+ids[newIndex],exact:true}).waitFor();
-      holdJobs=false;recoveryJobs.a=[];
-      await blockedPage.getByText("2/2 completed",{exact:true}).first().waitFor();
+      // Recover another runner while the first recovered job and new case are active.
+      recoveryJobs.b=[{id:secondRecoveredJob.id,case_id:secondRecoveredJob.case_id,case_key:secondRecoveredJob.case_key,state:"running",created_at:Date.now()/1000}];
+      await blockedPage.locator('[data-dock="runners"]').click();
+      const secondCard=cards.nth(1);
+      await secondCard.getByText("Server jobs / recovery",{exact:true}).click();
+      await secondCard.getByRole("button",{name:"Recover matching jobs"}).click();
+      await blockedPage.locator('[data-dock="sim"]').click();
+      await rows.nth(secondRecoveredIndex).getByRole("button",{name:"Stop "+ids[secondRecoveredIndex],exact:true}).waitFor();
+      holdJobs=false;recoveryJobs.a=[];recoveryJobs.b=[];
+      await blockedPage.getByText("3/3 completed",{exact:true}).first().waitFor();
       assert.deepEqual([...submitted.a,...submitted.b],[ids[newIndex]],"only the new case is submitted during recovery");
       // Stop a server-queued case and an executing remote case without stopping the sweep.
       submitted.a.length=submitted.b.length=0;
