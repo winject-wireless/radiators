@@ -81,6 +81,30 @@ def server_command(cfg):
     return cmd
 
 
+def apply_cli_overrides(cfg, args):
+    """Apply --cpu/--gpu/--engine/--executor/--port without writing settings."""
+    if args.cpu:
+        cfg["engine"] = "cpu"
+        cfg["executor"] = "docker"
+    elif args.gpu:
+        cfg["engine"] = "gpu"
+        cfg["executor"] = "local"
+    elif args.engine:
+        cfg["engine"] = args.engine
+    if args.executor and not args.cpu and not args.gpu:
+        cfg["executor"] = args.executor
+    if args.port is not None:
+        cfg["port"] = args.port
+    return cfg
+
+
+def save_config(path, cfg):
+    path = path.expanduser()
+    with path.open("w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+
+
 def ensure_image(cfg, rebuild=False):
     if cfg.get("executor", "docker") != "docker":
         print("Local executor: using the openEMS installation of this Python environment", flush=True)
@@ -107,18 +131,24 @@ def main():
     options.add_argument("--print-token", action="store_true", help="Display token locally for editor setup")
     options.add_argument("--check", action="store_true", help="Build/reuse image and verify imports, then exit")
     options.add_argument("--rebuild", action="store_true", help="Rebuild image, verify and start")
-    p.add_argument("--engine", choices=("cpu", "gpu", "gpu-reference"), help="Override the configured openEMS engine")
+    engine = p.add_mutually_exclusive_group()
+    engine.add_argument("--cpu", action="store_true",
+                        help="CPU engine in Docker (shorthand for --engine cpu --executor docker)")
+    engine.add_argument("--gpu", action="store_true",
+                        help="GPU engine on host openEMS (shorthand for --engine gpu --executor local)")
+    engine.add_argument("--engine", choices=("cpu", "gpu", "gpu-reference"), help="Override the configured openEMS engine")
     p.add_argument("--executor", choices=("docker", "local"), help="Override the configured executor")
+    p.add_argument("--port", type=int, help="Override the listen port in settings for this run")
     args = p.parse_args()
     try:
         cfg = load_config(args.config)
-        for key in ("engine", "executor"):
-            if getattr(args, key):
-                cfg[key] = getattr(args, key)
+        apply_cli_overrides(cfg, args)
         if args.print_token:
             print(cfg["token"])
             return
         if args.init:
+            if args.cpu or args.gpu or args.engine or args.executor or args.port is not None:
+                save_config(args.config, cfg)
             print(args.config.expanduser())
             return
         cmd = server_command(cfg)

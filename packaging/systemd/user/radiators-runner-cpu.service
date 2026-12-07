@@ -1,0 +1,20 @@
+# Install as ~/.config/systemd/user/radiators-runner-cpu.service
+# Replace CHECKOUT with your absolute radiators repository path.
+# Initialize settings first (port 8766 avoids clashing with a GPU runner on 8765):
+#   ./run-remote.sh --init --cpu --config ~/.config/radiators-runner-cpu/config.json --port 8766
+[Unit]
+Description=Radiators remote openEMS runner (CPU)
+Documentation=file://CHECKOUT/docs/remote-runner.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=CHECKOUT
+ExecStart=CHECKOUT/run-remote.sh --cpu --config %h/.config/radiators-runner-cpu/config.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,20 @@
+# Install as ~/.config/systemd/user/radiators-runner-gpu.service
+# Replace CHECKOUT with your absolute radiators repository path.
+# Initialize settings first:
+#   ./run-remote.sh --init --gpu --config ~/.config/radiators-runner-gpu/config.json
+[Unit]
+Description=Radiators remote openEMS runner (GPU)
+Documentation=file://CHECKOUT/docs/remote-runner.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=CHECKOUT
+ExecStart=CHECKOUT/run-remote.sh --gpu --config %h/.config/radiators-runner-gpu/config.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

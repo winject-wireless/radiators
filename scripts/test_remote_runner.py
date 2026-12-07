@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from launch_remote_runner import load_config, server_command
+from launch_remote_runner import apply_cli_overrides, load_config, server_command
 from remote_runner import Handler, RadiatorsHTTPServer, Runner, validate
 
 TOKEN = "a" * 32
@@ -49,6 +49,24 @@ class RemoteTests(unittest.TestCase):
         self.assertNotIn("max_cells",a)
         a["max_cells"]=20_000_000  # legacy settings must not impose a ceiling
         self.assertNotIn("--max-cells",server_command(a))
+
+    def test_cpu_gpu_cli_shortcuts(self):
+        cfg = load_config(Path(self.temp.name) / "gpu-cpu" / "config.json")
+        def ns(**kw):
+            args = dict(cpu=False, gpu=False, engine=None, executor=None, port=None)
+            args.update(kw)
+            return SimpleNamespace(**args)
+        apply_cli_overrides(cfg, ns(cpu=True))
+        self.assertEqual((cfg["engine"], cfg["executor"]), ("cpu", "docker"))
+        apply_cli_overrides(cfg, ns(gpu=True))
+        self.assertEqual((cfg["engine"], cfg["executor"]), ("gpu", "local"))
+        cmd = server_command(cfg)
+        self.assertIn("--engine", cmd)
+        self.assertEqual(cmd[cmd.index("--engine") + 1], "gpu")
+        apply_cli_overrides(cfg, ns(engine="gpu-reference", executor="local"))
+        self.assertEqual(cfg["engine"], "gpu-reference")
+        apply_cli_overrides(cfg, ns(port=8766))
+        self.assertEqual(cfg["port"], 8766)
 
     def test_gpu_reference_needs_the_local_executor(self):
         path=Path(self.temp.name)/"settings"/"config.json"

@@ -33,7 +33,22 @@ Optional commands:
 ./run-remote.sh --init          # create settings only
 ./run-remote.sh --check         # build/reuse image and test native imports
 ./run-remote.sh --rebuild       # rebuild and start
+./run-remote.sh --cpu           # CPU solver in Docker (default engine)
+./run-remote.sh --gpu           # GPU solver on host openEMS (local executor)
 ```
+
+Use `--config PATH` for a second runner (separate token and port). On first
+setup, pass `--init` with `--cpu` or `--gpu` so the written settings match the
+engine; use `--port` to set the listen port (for example `8766` for a CPU
+instance while the GPU runner keeps `8765`):
+
+```bash
+./run-remote.sh --init --gpu --config ~/.config/radiators-runner-gpu/config.json
+./run-remote.sh --init --cpu --config ~/.config/radiators-runner-cpu/config.json --port 8766
+```
+
+Run each with the same flags and `--config` as at init. In the editor add two
+remote runners (different URLs/ports and tokens).
 
 Settings are independent of the checkout so git pull does not reset the
 token. Edit the JSON to change CPU cap, job timeout, port and origins.
@@ -148,30 +163,26 @@ An Android WebView or different deployment may require a different origin.
 
 ## Run at boot (optional)
 
-With systemd available (including WSL2 with systemd enabled), create a user
-service at ~/.config/systemd/user/radiators-runner.service; replace the path
-with your actual absolute checkout path. The user must have Docker access.
-
-```ini
-[Unit]
-Description=Radiators native openEMS remote runner
-After=network-online.target
-
-[Service]
-ExecStart=/home/USER/radiators/run-remote.sh
-Restart=on-failure
-RestartSec=5
-TimeoutStopSec=60
-
-[Install]
-WantedBy=default.target
-```
+With systemd available (including WSL2 with systemd enabled), install user
+units under `~/.config/systemd/user/`. Templates live in
+`packaging/systemd/user/` (`radiators-runner-gpu.service` and
+`radiators-runner-cpu.service`): copy one, replace `CHECKOUT` with your
+absolute repository path, and ensure the `--config` paths exist (create with
+`./run-remote.sh --init --gpu` / `--init --cpu` as above). The GPU unit needs a
+host openEMS build in the Python environment that starts the service; the CPU
+unit needs Docker access.
 
 ```bash
+mkdir -p ~/.config/systemd/user
+cp packaging/systemd/user/radiators-runner-cpu.service ~/.config/systemd/user/
+# edit CHECKOUT in the unit file, then:
 systemctl --user daemon-reload
-systemctl --user enable --now radiators-runner
-journalctl --user -u radiators-runner -f
+systemctl --user enable --now radiators-runner-cpu
+journalctl --user -u radiators-runner-cpu -f
 ```
+
+Enable `radiators-runner-gpu.service` as well if both runners should start at
+boot (use different ports and tokens).
 
 For startup before login, enable lingering for the service user if supported
 and appropriate. Stop the service before git pull; restart afterwards.
