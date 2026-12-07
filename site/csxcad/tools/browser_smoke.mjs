@@ -17,7 +17,31 @@ try {
   // occupying reading space or shifting the article when opened.
   const help=await browser.newPage({viewport:{width:360,height:740},isMobile:true,hasTouch:true});
   try {
-    await help.goto(new URL("help.html",base).href);
+    const helpUrl = new URL("help.html",base).href;
+    const preferenceKey = "radiators-csxcad-prefs-v1";
+    const theme = () => help.evaluate(() => ({
+      selected: document.documentElement.dataset.theme || null,
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+      background: getComputedStyle(document.body).backgroundColor
+    }));
+    await help.emulateMedia({colorScheme:"dark"});
+    await help.goto(helpUrl);
+    assert.deepEqual(await theme(),{selected:null,scheme:"dark",background:"rgb(9, 11, 15)"});
+    await help.evaluate(key=>localStorage.setItem(key,JSON.stringify({theme:"light"})),preferenceKey);
+    await help.reload();
+    assert.deepEqual(await theme(),{selected:"light",scheme:"light",background:"rgb(243, 245, 248)"});
+    const other = await help.context().newPage();
+    try {
+      await other.goto(helpUrl);
+      await help.emulateMedia({colorScheme:"light"});
+      await other.evaluate(key=>localStorage.setItem(key,JSON.stringify({theme:"dark"})),preferenceKey);
+      await help.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
+      assert.deepEqual(await theme(),{selected:"dark",scheme:"dark",background:"rgb(9, 11, 15)"});
+      await other.evaluate(key=>localStorage.removeItem(key),preferenceKey);
+      await help.waitForFunction(()=>!document.documentElement.dataset.theme);
+      assert.deepEqual(await theme(),{selected:null,scheme:"light",background:"rgb(243, 245, 248)"});
+    } finally {await other.close();}
+    console.log("Help editor theme preference and system fallback: PASS");
     const toc=help.locator("#contents"),button=help.locator("#tocToggle");
     assert.ok(await button.isVisible(),"Mobile contents button missing");
     assert.equal(await button.getAttribute("aria-expanded"),"false");

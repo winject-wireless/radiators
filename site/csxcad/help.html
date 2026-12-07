@@ -7,17 +7,43 @@
   <meta name="description" content="Radiators CSXCAD editor and openEMS simulator user manual">
   <title>Help · Radiators CSXCAD</title>
   <link rel="icon" href="./icon.png" type="image/png">
+  <script>
+    // Match the editor preference before the first paint, even in a new tab.
+    (() => {
+      const key = "radiators-csxcad-prefs-v1";
+      const syncTheme = () => {
+        let theme;
+        try { theme = JSON.parse(localStorage.getItem(key))?.theme; } catch { /* storage unavailable */ }
+        const root = document.documentElement;
+        if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+        else delete root.dataset.theme;
+      };
+      syncTheme();
+      window.addEventListener("storage", event => {
+        if (event.key === key || event.key === null) syncTheme();
+      });
+      window.addEventListener("pageshow", syncTheme);
+    })();
+  </script>
   <style>
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg:#f3f5f8; --panel:#fff; --panel-soft:#f7f9fc; --text:#172334;
   --muted:#536477; --line:#dbe2eb; --accent:#205bb8; --accent-bg:#eaf2ff;
   --code:#f1f4f8; --code-text:#233954; --shadow:0 2px 8px rgb(18 38 64 / .05);
   --warning:#a36212; --warning-bg:#fff8eb; --header-height:68px;
   --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
 }
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg:#090b0f; --panel:#12151b; --panel-soft:#191d25; --text:#e7eaf0;
+    --muted:#a0abbd; --line:#2b3340; --accent:#83baff; --accent-bg:#182c46;
+    --code:#0d1119; --code-text:#d0def3; --shadow:none;
+    --warning:#f2bd5c; --warning-bg:#282217;
+}
 @media(prefers-color-scheme:dark) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: dark;
     --bg:#090b0f; --panel:#12151b; --panel-soft:#191d25; --text:#e7eaf0;
     --muted:#a0abbd; --line:#2b3340; --accent:#83baff; --accent-bg:#182c46;
     --code:#0d1119; --code-text:#d0def3; --shadow:none;
@@ -145,7 +171,7 @@ figcaption {font-size:13px;color:var(--muted);line-height:1.6;border-top:1px sol
 }
 @media(prefers-reduced-motion:reduce) {html {scroll-behavior:auto}}
 @media print {
-  :root {color-scheme:light;--bg:#fff;--panel:#fff;--panel-soft:#f7f7f7;--text:#111;--muted:#444;--line:#ccc;--accent:#164a8c;--accent-bg:#edf3fa;--code:#f5f5f5;--code-text:#111;--warning:#704700;--warning-bg:#fff8eb;--shadow:none}
+  :root, :root[data-theme], :root:not([data-theme]) {color-scheme:light;--bg:#fff;--panel:#fff;--panel-soft:#f7f7f7;--text:#111;--muted:#444;--line:#ccc;--accent:#164a8c;--accent-bg:#edf3fa;--code:#f5f5f5;--code-text:#111;--warning:#704700;--warning-bg:#fff8eb;--shadow:none}
   body {background:#fff;font-size:10pt}
   .contents,.back,.hero-links,.section-top,.skip,.copy-code,.footer {display:none!important}
   .site-header {position:static}
