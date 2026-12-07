@@ -273,6 +273,65 @@ try {
     {size:[2,4,2],direction:[0,-1,0],outline:true,axis:true}
   ]);
   console.log("Lumped port line, plane and volume bounds and axial arrows: PASS");
+  // Regression: a later PEC surface and its cell grid must not paint over
+  // a feed in front, but must occlude a feed behind the conductor.
+  const feedDepth=await page.evaluate(async()=>{
+    const {buildLumpedPortOverlay}=await import("./js/viewport.js");
+    const T=await import("three");
+    const scene=new T.Scene();
+    scene.background=new T.Color(0x000000);
+    const camera=new T.OrthographicCamera(-2,2,2,-2,0.1,20);
+    camera.position.set(0,0,5);
+    camera.lookAt(0,0,0);
+    const renderer=new T.WebGLRenderer({antialias:false});
+    const target=new T.WebGLRenderTarget(64,64);
+    const feed=buildLumpedPortOverlay({start:[0,-1,0],stop:[0,1,0],direction:"y"},0xff0000);
+    scene.add(feed);
+    const pec=new T.Group();
+    const surface=new T.Mesh(new T.PlaneGeometry(4,4),new T.MeshBasicMaterial({color:0x00aacc,side:T.DoubleSide}));
+    surface.renderOrder=20;
+    const grid=new T.LineSegments(new T.BufferGeometry().setFromPoints([
+      new T.Vector3(-2,0.2,0),new T.Vector3(2,0.2,0)
+    ]),new T.LineBasicMaterial({color:0x245c70,depthTest:true,depthWrite:false}));
+    grid.renderOrder=21;
+    pec.add(surface,grid);
+    scene.add(pec);
+    const pixels=new Uint8Array(64*64*4);
+    const countRed=z=>{
+      pec.position.z=z;
+      renderer.setRenderTarget(target);
+      renderer.render(scene,camera);
+      renderer.readRenderTargetPixels(target,0,0,64,64,pixels);
+      let count=0;
+      for(let i=0;i<pixels.length;i+=4)if(pixels[i]>200&&pixels[i+1]<40&&pixels[i+2]<40)count++;
+      return count;
+    };
+    const behind=countRed(-1),front=countRed(1);
+    const depthMaterials=[];
+    for(const p of [
+      {start:[0,-1,0],stop:[0,1,0],direction:"y"},
+      {start:[-1,-1,0],stop:[1,1,0],direction:"y"},
+      {start:[-1,-1,-1],stop:[1,1,1],direction:"y"}
+    ]){
+      const g=buildLumpedPortOverlay(p,0xff0000);
+      g.traverse(o=>{
+        if(["lumped-port-line","lumped-port-axis","lumped-port-arrow"].includes(o.name)){
+          depthMaterials.push(o.material.depthTest&&o.material.depthWrite);
+        }
+        o.geometry?.dispose();o.material?.dispose();
+      });
+    }
+    renderer.setRenderTarget(null);
+    target.dispose();
+    scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    renderer.dispose();
+    return {behind,front,depthMaterials};
+  });
+  assert.ok(feedDepth.behind>0,"PEC behind the feed must not cover it");
+  assert.equal(feedDepth.front,0,"PEC in front must occlude the feed");
+  assert.deepEqual(feedDepth.depthMaterials,[true,true,true,true,true,true]);
+  console.log("Lumped feed depth against PEC volume and cell grid: PASS");
+
   const coax=await page.evaluate(async()=>{
     const {buildCoaxPortOverlay}=await import("./js/viewport.js");
     const {Box3,Vector3}=await import("three");

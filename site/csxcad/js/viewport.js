@@ -64,24 +64,27 @@ export function buildLumpedPortOverlay(p, color) {
     group.add(outline);
   } else if (active.length === 1) {
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),
-      new THREE.LineBasicMaterial({color, depthTest:false}));
+      new THREE.LineBasicMaterial({color, depthTest:true, depthWrite:true}));
     line.name = "lumped-port-line";
     line.renderOrder = 5;
     group.add(line);
   }
+  // Feed lines and arrows are opaque world-space geometry, not HUD markers.
+  // Write depth before the native PEC surface/grid passes so only genuinely
+  // closer conductors can cover them, regardless of renderOrder.
   if (axis >= 0 && dims[axis] > 0) {
     const start = center.clone().setComponent(axis, a.getComponent(axis));
     const stop = center.clone().setComponent(axis, b.getComponent(axis));
     const direction = stop.clone().sub(start).normalize(), len = dims[axis];
     if (active.length >= 2) {
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([start,stop]),
-        new THREE.LineBasicMaterial({color, depthTest:false}));
+        new THREE.LineBasicMaterial({color, depthTest:true, depthWrite:true}));
       line.name = "lumped-port-axis";
       line.renderOrder = 5;
       group.add(line);
     }
     const cone = new THREE.Mesh(new THREE.ConeGeometry(len*0.18, len*0.4, 12),
-      new THREE.MeshBasicMaterial({color, depthTest:false}));
+      new THREE.MeshBasicMaterial({color, depthTest:true, depthWrite:true}));
     cone.name = "lumped-port-arrow";
     cone.renderOrder = 5;
     cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), direction);
