@@ -98,7 +98,7 @@ expands them after resolving parameters (`scripts/sweep.py` runs
 
 ## Simulating in the browser
 
-**Simulation → Run in browser** defaults to the CPU engine (experimental); Basic remains selectable. It simulates a single case on the device with openEMS
+**Runners → browser runner** (the Simulation tab only runs cases) defaults to the CPU engine (experimental); Basic remains selectable. It simulates a single case on the device with openEMS
 compiled to WebAssembly (`site/openems`, PR #20; copied into `vendor/openems` by
 `prepare.py`). Nothing is uploaded. The results panel shows best S11, the −10 dB band,
 Zin, Dmax / efficiency / realized gain, S11 / Zin / VSWR charts and three directivity
@@ -242,12 +242,12 @@ In the Model tree, use the checkbox icon next to an object (or the Simulation co
 
 ## Remote simulation runner
 
-Choose **Remote** in the Simulation runner selector. The editor sends the resolved
+Add a remote runner in the **Runners** tab. The editor sends the resolved
 schema v2 case to the native Python openEMS solver on your machine, polls logs,
 and loads the completed S11, impedance and radiation results into the existing viewer.
-Set ncpu_pool and ncpu_per_job in the Simulation tab. Sweeps automatically run up to floor(ncpu_pool / ncpu_per_job) concurrent cases in Browser or Remote mode. The remote server enforces an aggregate CPU budget and per-job CPU quota only. RAM is allocated by the host as needed; solver.resources.memory_gib is used by native CI, not remote execution.
-No geometry scripts or generators are executed by the remote API. The URL is
-saved locally; the access token stays in memory until reload.
+Runners are configured in the **Runners** tab: any number of remote runners plus one browser runner. Each runner has its own `ncpu_per_job` (the browser runner also has `ncpu_pool`, a remote reports its `ncpu`) and a **priority**; the list is sorted by priority, highest first. A runner runs up to floor(ncpu / ncpu_per_job) cases at once. In the Simulation tab every case row has a runner selector: **Auto** (default) or a specific runner. **Run all** puts the cases in one queue that all ready runners pull from: runners of equal priority share it in proportion to their capacity, a higher-priority runner fills first and the rest spill over to the others, and a case pinned to a runner only runs there. A remote that rejects a submission is skipped for the rest of the run and its Auto cases move to another runner. Cases are handed to a remote one slot at a time, so closing the page stops queued cases that were not yet submitted; submitted jobs keep running on their server. The remote server enforces an aggregate CPU budget and per-job CPU quota only. RAM is allocated by the host as needed; solver.resources.memory_gib is used by native CI, not remote execution.
+No geometry scripts or generators are executed by the remote API. The runner list is
+saved locally; each access token is kept for the browser tab only (session storage).
 
 On the runner machine (Linux or WSL2 with Docker and Python 3), clone the repository and run `./run-remote.sh`. First launch creates private settings and builds the native solver image if necessary. Use `./run-remote.sh --print-token` to retrieve the editor access token. See [the deployment guide](../../docs/remote-runner.md) for configuration, HTTPS and optional startup at boot. The runner queues jobs within shared CPU limits; native PEC exports and diagnostic waveforms are not yet implemented remotely.
 

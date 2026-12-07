@@ -1,5 +1,5 @@
-// "Run in browser" section of the Simulation panel: builds the openEMS model for the current
-// case, runs it in the openEMS wasm build (Web Worker), shows progress and the results.
+// Simulation panel: runs the cases of the current document on the configured runners
+// (runners.js; the browser openEMS wasm build or remote runners), shows progress and results.
 import { OpenEMS } from "../../vendor/openems/openems.js";
 import { buildModel } from "./model.js";
 import { decodePEC, buildPECVolume } from "./pec-view.js";
@@ -11,21 +11,14 @@ import { diagnosticFrame } from "./probe-playback.js";
 import { updateSolverDiagnostics } from "./diagnostics.js";
 import { registerServiceWorker, isolationUnavailableReason, storage } from "../platform.js";
 import { RemoteRunner, remoteEndpoint } from "./remote.js";
+import { RunnerRegistry, AUTO, runnerSlots, validateHealth, dispatch, unschedulable } from "./runners.js";
+import { renderRunnersPanel } from "./runners-panel.js";
 import { ProgressParser } from "../../vendor/openems/openems-core.js";
 
-const TOKEN_KEY="radiators.runner.session-token";
-function readToken(url){
-  try{const stored=JSON.parse(sessionStorage.getItem(TOKEN_KEY));return stored?.url===remoteEndpoint(url)?stored.token||"":"";}catch{return "";}
-}
-function writeToken(url,token){
-  try{
-    if(token.trim())sessionStorage.setItem(TOKEN_KEY,JSON.stringify({url:remoteEndpoint(url),token:token.trim()}));
-    else sessionStorage.removeItem(TOKEN_KEY);
-  }catch{/* storage unavailable or URL incomplete */}
-}
-let healthTimer,nextHealthPoll=0;
+const noSession={getItem:()=>null,setItem(){},removeItem(){}};
+export const registry=new RunnerRegistry({local:storage,session:(()=>{try{return globalThis.sessionStorage??noSession;}catch{return noSession;}})(),hw:navigator.hardwareConcurrency||4});
 const sim = {
-  engine: "cpu", threads: 0, active:new Map(), runner:storage.get("radiators.runner")==="remote"?"remote":"browser", remoteUrl:storage.get("radiators.runner.url")||"", remoteToken:readToken(storage.get("radiators.runner.url")||""), remoteHealth:null, remote:null, running: false, stage: "", progress: null, log: [], error: null,
+  active:new Map(), running: false, stage: "", progress: null, log: [], error: null,
   ems: null, model: null, startedAt: 0, aborting: false, stopTimer: null,
 };
 let ui = null; // live DOM refs of the rendered panel
@@ -48,7 +41,6 @@ const h = (tag, attrs = {}, ...kids) => {
 const appendChildren = (parent, ...children) => parent.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
 const ghz = f => `${+(f / 1e9).toFixed(4)} GHz`;
 const fmt = (v, d = 2) => v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(d);
-const hc = () => Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16));
 
 // The solver blocks its host worker, so every concurrent pthread must already be
 // loaded. Field dumps keep a second team (one thread per 1024 face nodes), plus
@@ -199,7 +191,7 @@ async function cacheGet(key) {
 }
 async function cachePut(key, run, { overwrite=true }={}) {
   const db=await resultDB(),id=await cacheStorageKey(key);
-  const value={result:run.result,frequency:run.frequency,log:run.log,remoteJobId:run.remoteJobId,config:JSON.parse(key),savedAt:Date.now()};
+  const value={result:run.result,frequency:run.frequency,log:run.log,remoteJobId:run.remoteJobId,runnerName:run.runnerName,config:JSON.parse(key),savedAt:Date.now()};
   const bytes=JSON.stringify(value).length;
   const written=await new Promise((resolve,reject)=>{
     const tx=db.transaction(CACHE_STORE,"readwrite");
@@ -363,148 +355,91 @@ export async function restoreResults(ctx) {
     if(!entry?.result || current.get(id)!==key || attempts.get(id)!==key ||
       target.get(id)?.key===key || ["queued","running"].includes(states.get(id)?.status))continue;
     if(!hasValidS11(entry.result)){states.set(id,{status:"failed",key,error:"Cached simulation has no valid S11. Check feed excitation and rerun."});changed=true;continue;}
-    target.set(id,{result:entry.result,key,frequency:entry.frequency,log:entry.log,remoteJobId:entry.remoteJobId,cached:true});
+    target.set(id,{result:entry.result,key,frequency:entry.frequency,log:entry.log,remoteJobId:entry.remoteJobId,runnerName:entry.runnerName,cached:true});
     states.set(id,{status:entry.result.postprocessing_incomplete?"partial":"done",key});changed=true;
   }
   if(changed)ctx.refresh();
 }
 
-const canStartCase = id => (sim.runner!=="remote" || (sim.remoteHealth?.free_cpu??0)>=cpuSettings().perJob) && (!sim.running || (!sim.aborting && !!sim.batch?.canAdd?.(id)));
-const fraction = () => sim.batch ? (sim.batch.finished + [...sim.active.values()].reduce((n,j)=>n+(j.progress?.fraction??0),0)) / sim.batch.total : sim.progress?.fraction ?? 0;
-const cpuSettings=()=>{
-  const remote=sim.runner==="remote",cap=remote?(sim.remoteHealth?.ncpu??Number.MAX_SAFE_INTEGER):Math.min(navigator.hardwareConcurrency||4,64);
-  const saved=storage.get("radiators.cpu."+sim.runner)||{};
-  const pool=remote?cap:Math.max(1,Math.min(cap,Math.trunc(saved.pool)||hc()));
-  const perJob=Math.max(1,Math.min(pool,Math.trunc(saved.perJob)||2));
-  return {pool,perJob,cap};
+// ---- runners: configured in the Runners tab (runners.js), used here to place cases
+const healthNote = new Map(), healthAt = new Map();
+let currentSlug = "", nextPoll = 0, pollTimer = 0, runnersUI = null;
+function runnerState(r) {
+  if (r.kind === "browser") {
+    const why = OpenEMS.unsupportedReason();
+    return { ready: !why, slots: runnerSlots(r), note: why ? (isolationUnavailableReason() || why) : "" };
+  }
+  const info = registry.info(r.id);
+  if (!info) return { ready: false, slots: 0, note: healthNote.get(r.id) || (r.url && registry.token(r.id).trim() ? "Checking runner…" : "Enter runner URL and token") };
+  const slots = runnerSlots(r, info);
+  return { ready: slots > 0, slots, note: slots > 0 ? "" : `ncpu_per_job exceeds the runner's CPU limit (${info.ncpu})` };
+}
+// Open slots right now. A remote also needs unallocated CPUs on its host.
+function liveFree(r, used = 0) {
+  const st = runnerState(r);
+  if (!st.ready) return 0;
+  let n = st.slots - used;
+  if (r.kind === "remote") n = Math.min(n, Math.floor(registry.info(r.id).free_cpu / r.perJob));
+  return Math.max(0, n);
+}
+async function refreshHealth(id, { maxAge = 0 } = {}) {
+  const r = registry.get(id);
+  if (r?.kind !== "remote") return;
+  const token = registry.token(id).trim();
+  if (!r.url || !token) { registry.setHealth(id, null); healthNote.set(id, "Enter runner URL and token"); return; }
+  if (maxAge && registry.info(id) && Date.now() - (healthAt.get(id) ?? 0) < maxAge) return;
+  const stale = () => { const n = registry.get(id); return !n || n.url !== r.url || registry.token(id).trim() !== token; };
+  try {
+    const info = validateHealth(await new RemoteRunner(r.url, token).health(8000));
+    if (stale()) return;
+    registry.setHealth(id, info); healthAt.set(id, Date.now()); healthNote.delete(id);
+  } catch (e) {
+    if (stale()) return;
+    registry.setHealth(id, null); healthNote.set(id, e.message);
+  }
+}
+// Remote capacity is shown on both tabs, so poll while either is on the page.
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  if (!registry.list.some(r => r.kind === "remote")) return;
+  pollTimer = setTimeout(async () => {
+    if (!(ui?.box.isConnected || runnersUI?.box.isConnected)) return;
+    nextPoll = Date.now() + 3000;
+    await Promise.all(registry.list.filter(r => r.kind === "remote").map(r => refreshHealth(r.id)));
+    updateProgress(); runnersUI?.update();
+    schedulePoll();
+  }, Math.max(0, nextPoll - Date.now()));
+}
+const eligibleRunners = id => { const a = registry.assignedRunner(currentSlug, id); return a === AUTO ? registry.list : [registry.get(a)].filter(Boolean); };
+const canStartCase = id => {
+  if (sim.aborting) return false;
+  if (sim.running) return !!sim.batch?.canAdd?.(id);
+  return eligibleRunners(id).some(r => liveFree(r) > 0);
 };
+const fraction = () => sim.batch ? (sim.batch.finished + [...sim.active.values()].reduce((n,j)=>n+(j.progress?.fraction??0),0)) / sim.batch.total : sim.progress?.fraction ?? 0;
+const runnerLabel = r => { const st = runnerState(r); return r.name + (st.ready ? "" : r.kind === "browser" ? " (unsupported)" : " (offline)"); };
 export const simStatus = () => sim.running ? `${Math.min(99,Math.round(Math.min(1,fraction()) * 100))}%` : [...caseStates.values()].some(s=>s.status==="failed"||s.status==="partial") ? "!" : runs.size ? "✓" : "";
 
-// ctx: { getCase() -> {config?, error?, pending?, id, name}, slug, onBadge(text), notify(msg, isError) }
+// ctx: { getCase() -> {config?, error?, pending?, id, name}, slug, onBadge(text), notify(msg, isError), openRunners() }
+// The Simulation tab only runs cases. Where they run is set in the Runners tab
+// (registry) and per case with the runner selector on each case row.
 export function renderRunPanel(box, ctx) {
   const c = ctx.getCase();
   const cases = ctx.getCases();
   const sweep = cases.length > 1;
   const pending = cases.some(x=>x.pending);
+  currentSlug = ctx.slug();
   ctx.onBadge(simStatus());
-  clearTimeout(healthTimer);
-  const remote=sim.runner==="remote",cpu=cpuSettings();
-  sim.threads=cpu.perJob;
-  const engine = h("select", { "aria-label": "openEMS engine", disabled: sim.running },
-    h("option", { value: "cpu", text: "CPU (experimental)" }), h("option", { value: "basic", text: "Basic" }),
-    h("option", { value: "webgpu", text: "WebGPU (experimental)", disabled: !navigator.gpu }));
-  engine.value = sim.engine;
-  engine.addEventListener("change", () => { sim.engine = engine.value; });
-  const pool=h("input",{type:"number",min:1,max:cpu.cap,value:cpu.pool,"aria-label":"CPU pool",disabled:sim.running});
-  const threads=h("input",{type:"number",min:1,max:cpu.pool,value:cpu.perJob,"aria-label":"Threads",disabled:sim.running});
-  const saveCPU=()=>{
-    const current=cpuSettings();
-    const n=remote?current.pool:Math.max(1,Math.min(cpu.cap,Math.trunc(Number(pool.value))||1));
-    const t=Math.max(1,Math.min(n,Math.trunc(Number(threads.value))||1));
-    storage.set("radiators.cpu."+sim.runner,remote?{perJob:t}:{pool:n,perJob:t});
-    sim.threads=t;pool.value=n;threads.value=t;threads.max=n;
-    showCapacity();
-    updateProgress();
-  };
-  const parallel=h("span",{class:"hint"});
-  function showCapacity(){
-    const current=cpuSettings(),info=sim.remoteHealth;
-    if(remote){
-      threads.max=info?info.ncpu:Number.MAX_SAFE_INTEGER;
-      if(document.activeElement!==threads)threads.value=current.perJob;
-      parallel.textContent=info?"ncpu: "+info.ncpu+" · free CPU: "+info.free_cpu+" · "+Math.floor(info.free_cpu/current.perJob)+" job(s) available":"CPU capacity unavailable";
-    }else parallel.textContent=Math.min(cases.length,Math.floor(current.pool/current.perJob))+" concurrent case(s) maximum";
-  }
-  showCapacity();
-  pool.addEventListener("change",saveCPU);threads.addEventListener("change",saveCPU);
-  const runnerSelect=h("select",{"aria-label":"Simulation runner",disabled:sim.running},h("option",{value:"browser",text:"Browser"}),h("option",{value:"remote",text:"Remote"}));
-  runnerSelect.value=sim.runner;
-  runnerSelect.addEventListener("change",()=>{sim.runner=runnerSelect.value;storage.set("radiators.runner",sim.runner);sim.error=null;ctx.refresh();});
-  const url=h("input",{type:"url",value:sim.remoteUrl,placeholder:"https://runner.example.com","aria-label":"Remote runner URL",disabled:sim.running});
-  const token=h("input",{type:"password",value:sim.remoteToken,placeholder:"Runner token",autocomplete:"off","aria-label":"Remote runner token",disabled:sim.running});
-  const connection=h("span",{class:"hint",text:sim.remoteHealth?"Connected · Detached jobs":"Token retained across refreshes in this tab."});
-  const save=()=>{
-    const next=url.value.trim();
-    if(next!==sim.remoteUrl){
-      sim.remoteUrl=next;sim.remoteHealth=null;nextHealthPoll=0;
-      connection.textContent="Enter runner token";
-      token.value=readToken(next);sim.remoteToken=token.value;
-      storage.set("radiators.runner.url",next);
-      writeToken(next,sim.remoteToken);
-    }else if(token.value!==sim.remoteToken){
-      sim.remoteToken=token.value;sim.remoteHealth=null;nextHealthPoll=0;
-      connection.textContent="Checking runner capacity…";
-      writeToken(next,sim.remoteToken);
-    }
-    showCapacity();updateProgress();
-  };
-  url.addEventListener("input",()=>{save();clearTimeout(healthTimer);healthTimer=setTimeout(poll,500);});
-  token.addEventListener("input",()=>{save();clearTimeout(healthTimer);healthTimer=setTimeout(poll,500);});
-  const refreshHealth=async(recover=false)=>{
-    const endpoint=sim.remoteUrl,credential=sim.remoteToken;
-    if(!endpoint||!credential.trim()){connection.textContent="Enter runner URL and token";return;}
-    try{
-      const client=new RemoteRunner(endpoint,credential),info=await client.health();
-      if(info.api_version!==1||!info.detached_jobs||!info.batch_submission||
-        !Number.isInteger(info.ncpu)||info.ncpu<1||!Number.isInteger(info.free_cpu)||info.free_cpu<0||info.free_cpu>info.ncpu)
-        throw Error("Update remote runner for CPU capacity reporting");
-      if(endpoint!==sim.remoteUrl||credential!==sim.remoteToken||!connection.isConnected)return;
-      sim.remoteHealth=info;connection.textContent="Connected · Detached jobs";
-      if(recover)await recoverRemote(ctx,client);
-    }catch(e){
-      if(endpoint!==sim.remoteUrl||credential!==sim.remoteToken||!connection.isConnected)return;
-      sim.remoteHealth=null;connection.textContent=e.message;
-    }finally{if(connection.isConnected){showCapacity();updateProgress();}}
-  };
-  const poll=async()=>{
-    if(!connection.isConnected||sim.runner!=="remote")return;
-    nextHealthPoll=Date.now()+3000;
-    await refreshHealth();
-    if(connection.isConnected)healthTimer=setTimeout(poll,Math.max(0,nextHealthPoll-Date.now()));
-  };
-  const test=h("button",{type:"button",disabled:sim.running,onclick:async()=>{
-    save();test.disabled=true;
-    try{await refreshHealth(true);}finally{test.disabled=false;}
-  }},"Test connection");
-  const serverJobs=h("div",{class:"sim-case-list"});
-  const manage=h("details",{class:"result-case-log"},h("summary",{text:"Server jobs / recovery"}),serverJobs);
-  const refreshJobs=async()=>{
-    serverJobs.replaceChildren(h("p",{class:"hint",text:"Loading server jobs…"}));
-    try{
-      save();
-      const client=new RemoteRunner(sim.remoteUrl,sim.remoteToken);
-      const data=await client.jobs();
-      serverJobs.replaceChildren();
-      if(!data.jobs.length)serverJobs.append(h("p",{class:"hint",text:"No retained server jobs."}));
-      for(const job of data.jobs){
-        const terminal=["done","failed","cancelled"].includes(job.state);
-        const cancel=h("button",{type:"button",class:"small danger",disabled:!terminal&&job.cancel_requested,onclick:async()=>{
-          if(terminal&&!confirm("Delete this server job and its stored results?"))return;
-          cancel.disabled=true;
-          try{if(terminal)await client.purgeJob(job.id);else await client.cancelJob(job.id);await refreshJobs();}
-          catch(e){cancel.disabled=false;ctx.notify(e.message,true);}
-        }},terminal?"Delete":job.cancel_requested?"Cancelling…":"Cancel");
-        const download=job.state==="done"?h("button",{type:"button",class:"small",onclick:async()=>{
-          try{
-            const result=await client.request("/v1/jobs/"+job.id+"/result","GET",undefined,{timeout:600000});
-            const url=URL.createObjectURL(new Blob([JSON.stringify(result)],{type:"application/json"}));
-            const a=h("a",{href:url,download:job.id+".result.json"});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
-          }catch(e){ctx.notify(e.message,true);}
-        }},"Download raw result"):null;
-        serverJobs.append(h("div",{class:"sim-case-row"},
-          h("div",{class:"sim-case-top"},h("strong",{class:"sim-case-name",text:job.name||job.id.slice(0,8)}),h("span",{text:job.state}),download,cancel),
-          h("div",{class:"hint",text:job.id.slice(0,8)+" · "+job.cpus+" CPUs · last poll "+job.last_contact_seconds+" s ago"})));
-      }
-    }catch(e){serverJobs.replaceChildren(h("p",{class:"note warn",text:e.message+" — update runner if job listing is unsupported."}));}
-  };
-  manage.append(h("button",{type:"button",class:"small",onclick:refreshJobs},"Refresh jobs"),
-    h("button",{type:"button",class:"small",onclick:async()=>{try{save();await recoverRemote(ctx,new RemoteRunner(sim.remoteUrl,sim.remoteToken));}catch(e){ctx.notify(e.message,true);}}},"Recover matching jobs"));
-  manage.addEventListener("toggle",()=>{if(manage.open)void refreshJobs();});
-  const unavailable = remote ? null : OpenEMS.unsupportedReason();
-  const isolationBlocked = remote ? null : isolationUnavailableReason();
-  const runBtn = h("button", { type: "button", class: "primary", disabled: !canStartCase(c.id) || !c.config || !!unavailable, onclick: () => start(ctx, false, c.id) }, sweep ? "Run case" : remote?"Run remotely":"Run in browser");
-  const validateBtn = h("button",{type:"button",hidden:remote,disabled:sim.running||!c.config||!!unavailable,onclick:()=>validateMesh(ctx),title:"Run openEMS operator setup only and download the actual discretized PEC edges (VTP)."},"Validate mesh / export PEC");
-  const allBtn = sweep ? h("button", { type: "button", class: "primary", disabled: sim.running || pending || !!unavailable || !cases.some(x=>x.config), onclick: () => start(ctx, true) }, `Run all (${cases.length})`) : null;
+  const states = registry.list.map(r => runnerState(r));
+  const readyCount = states.filter(s => s.ready).length;
+  const browser = registry.browser();
+  const browserState = browser ? runnerState(browser) : null;
+  const browserWhy = browser && !browserState.ready ? browserState.note : null;
+  const isolationBlocked = browserWhy ? isolationUnavailableReason() : null;
+  const runBtn = h("button", { type: "button", class: "primary", disabled: !canStartCase(c.id) || !c.config, onclick: () => start(ctx, false, c.id) }, sweep ? "Run case" : "Run");
+  const validateBtn = h("button",{type:"button",hidden:!browser,disabled:sim.running||!c.config||!browserState?.ready,onclick:()=>validateMesh(ctx),title:"Run openEMS operator setup only in the browser runner and download the actual discretized PEC edges (VTP)."},"Validate mesh / export PEC");
+  const anyReady = () => registry.list.some(r => runnerState(r).ready);
+  const allBtn = sweep ? h("button", { type: "button", class: "primary", disabled: sim.running || pending || !anyReady() || !cases.some(x=>x.config), onclick: () => start(ctx, true) }, `Run all (${cases.length})`) : null;
   if (sweep) runBtn.classList.remove("primary");
   if (sim.running && allBtn) allBtn.hidden = true;
   const abortBtn = h("button", { type: "button", hidden: !sim.running, disabled: sim.aborting, onclick: stop, title: "Stop the current simulation and remaining sweep. Completed results are retained." }, sim.aborting ? "Stopping…" : "Stop");
@@ -526,23 +461,27 @@ export function renderRunPanel(box, ctx) {
     const fill=h("div",{class:"sim-case-fill"});
     const track=h("div",{class:"sim-case-track",role:"progressbar","aria-label":label,"aria-valuemin":0,"aria-valuemax":100},fill);
     const detail=h("div",{class:"sim-case-detail"});
-    const startBtn=h("button",{type:"button",class:"sim-case-start small","aria-label":"Start "+c.id,disabled:!c.config||!!unavailable,onclick:()=>start(ctx,false,c.id)},"Start");
-    const row=h("div",{class:"sim-case-row","data-case-id":c.id},h("div",{class:"sim-case-top"},h("strong",{class:"sim-case-name",text:label,title:c.id}),state,percent,startBtn),track,detail);
+    const runner=h("select",{class:"sim-case-runner","aria-label":"Runner for "+label,title:"Runner for this case. Auto lets any ready runner take it."},
+      h("option",{value:AUTO,text:"Auto"}),...registry.list.map(r=>h("option",{value:r.id,text:runnerLabel(r)})));
+    runner.value=registry.assignedRunner(currentSlug,c.id);
+    runner.addEventListener("change",()=>{registry.assign(currentSlug,c.id,runner.value);updateProgress();});
+    const startBtn=h("button",{type:"button",class:"sim-case-start small","aria-label":"Start "+c.id,disabled:!c.config,onclick:()=>start(ctx,false,c.id)},"Start");
+    const row=h("div",{class:"sim-case-row","data-case-id":c.id},h("div",{class:"sim-case-top"},h("strong",{class:"sim-case-name",text:label,title:c.id}),runner,state,percent,startBtn),track,detail);
     caseList.append(row);
-    return {id:c.id,key:c.config?JSON.stringify(c.config):null,row,state,percent,fill,track,detail,startBtn,available:!!c.config&&!unavailable};
+    return {id:c.id,key:c.config?JSON.stringify(c.config):null,row,state,percent,fill,track,detail,startBtn,runner,available:!!c.config};
   });
-  ui = { bar, stats, runBtn, abortBtn, warningBox, caseRows, countRefs, counts, caseList, allBtn, allAvailable:!pending&&!unavailable&&cases.some(x=>x.config), caseId:c.id };
+  ui = { box, bar, stats, runBtn, abortBtn, warningBox, caseRows, countRefs, counts, caseList, allBtn, allAvailable:!pending&&cases.some(x=>x.config), caseId:c.id };
 
   const caseLine = c.config
     ? sweep ? `${c.label} · ${cases.length} cases` : "Single case"
     : c.pending ? "Geometry scripts are still running…" : `Cannot simulate: ${c.error}`;
+  const runnerLine = h("span",{class:"hint sim-runner-summary"});
+  ui.runnerLine = runnerLine;
   box.append(h("div", { class: "form-section sim-run" },
-    h("div",{class:"sim-run-head"},h("h3",{text:"Simulation runner"}),h("span",{class:"hint sim-case-hint",title:c.name||"",text:`${caseLine}${pending&&!c.pending?" · preparing cases":""}`})),
+    h("div",{class:"sim-run-head"},h("h3",{text:"Simulation"}),h("span",{class:"hint sim-case-hint",title:c.name||"",text:`${caseLine}${pending&&!c.pending?" · preparing cases":""}`})),
     h("div", { class: "sim-controls" }, h("div",{class:"sim-run-actions"},allBtn,runBtn,validateBtn,abortBtn),
-      h("div",{class:"sim-run-options"},h("label",{},"Runner",runnerSelect),!remote?h("label", { class: "sim-engine" }, "Engine", engine):null,!remote?h("label",{class:"sim-threads"},"ncpu_pool",pool):null,h("label",{class:"sim-threads"},"ncpu_per_job",threads),parallel)),
-    remote?h("div",{class:"sim-remote-settings"},h("label",{},"Runner URL",url),h("label",{},"Access token",token),h("div",{class:"sim-remote-actions"},test,connection),h("p",{class:"hint",text:"Remote jobs continue when this page closes. Token survives refresh in this tab; test the connection to recover matching jobs. No per-job RAM cap."})):null,
-    remote?manage:null,
-    unavailable ? h("div", { class: "note warn" },
+      h("div",{class:"sim-run-options"},runnerLine,h("button",{type:"button",class:"small",onclick:()=>ctx.openRunners?.(),title:"Add, remove and configure runners"},"Runners…"))),
+    !readyCount && browserWhy ? h("div", { class: "note warn" },
       h("p", { text: isolationBlocked || "Browser simulation needs cross-origin isolation. The editor is preparing the service worker; it will reload once when ready." }),
       !isolationBlocked ? h("button", { type: "button", onclick: async e => {
         const button = e.currentTarget;
@@ -555,9 +494,17 @@ export function renderRunPanel(box, ctx) {
     h("div",{class:"sim-queue"},h("div",{class:"sim-queue-title"},"Case progress"),counts,bar,stats,caseList),warningBox,
     sim.cacheWarning ? h("p",{class:"hint",text:sim.cacheWarning}) : null));
   updateProgress();
-  if(remote)healthTimer=setTimeout(poll,Math.max(0,nextHealthPoll-Date.now()));
+  schedulePoll();
 }
 
+// Runners tab (the list itself is built once; later calls only refresh it).
+export function renderRunnersTab(box, ctx) {
+  currentSlug = ctx.slug();
+  runnersUI = renderRunnersPanel(box, ctx, { registry, h, runnerState, refreshHealth,
+    recover: id => recoverRemote(ctx, id), running: () => sim.running, schedulePoll, setError: e => { sim.error = e; } });
+  runnersUI.update();
+  schedulePoll();
+}
 function caseView(id,key) {
   const job=sim.active.get(id);
   const state=caseStates.get(id);
@@ -565,9 +512,10 @@ function caseView(id,key) {
   const status=job?.remoteState==="queued"?"queued":state.status;
   const done=status==="done";
   const progress=done||status==="partial"?100:Math.round(100*Math.max(0,Math.min(.99,job?.progress?.fraction??state.progress??0)));
+  const where=job?.runnerName?job.runnerName+" · ":"";
   const detail=job?.progress?.timestep!=null
-    ? "Step "+job.progress.timestep+(job.progress.maxTimesteps?"/"+job.progress.maxTimesteps:"")+" · "+fmt(job.progress.speedMCellsPerSec,1)+" MC/s"
-    : job?.stage??state.error??({queued:"Waiting for resources",done:"Result available",partial:"Partial result available",failed:"Simulation failed",stopped:"Stopped",cancelled:"Cancelled",idle:"Not run"})[status]??"Preparing";
+    ? where+"Step "+job.progress.timestep+(job.progress.maxTimesteps?"/"+job.progress.maxTimesteps:"")+" · "+fmt(job.progress.speedMCellsPerSec,1)+" MC/s"
+    : where+(job?.stage??state.error??({queued:"Waiting for resources",done:"Result available",partial:"Partial result available",failed:"Simulation failed",stopped:"Stopped",cancelled:"Cancelled",idle:"Not run"})[status]??"Preparing");
   return {status,progress,detail,job};
 }
 function updateResultLog() {
@@ -630,13 +578,20 @@ function updateProgress() {
     ref.track.setAttribute("aria-valuenow",String(v.progress));
     ref.detail.textContent=v.detail;
     ref.startBtn.disabled=!ref.available||!canStartCase(ref.id);
+    const wanted=registry.assignedRunner(currentSlug,ref.id);
+    if(ref.runner.value!==wanted&&document.activeElement!==ref.runner)ref.runner.value=wanted;
+    ref.runner.disabled=v.status==="running"||v.status==="queued";
     ref.startBtn.textContent=v.status==="done"||v.status==="partial"?"Rerun":"Start";
-    ref.startBtn.title=ref.startBtn.disabled?"Case unavailable, already submitted, or CPU pool full":"Start this case if CPU capacity is available";
+    ref.startBtn.title=ref.startBtn.disabled?"Case unavailable, already submitted, or no free runner capacity":"Start this case if CPU capacity is available";
   }
   for(const k of Object.keys(counts))ui.countRefs[k].textContent=counts[k];
   const selectedRow=ui.caseRows.find(r=>r.id===ui.caseId);
   ui.runBtn.disabled=!selectedRow?.available||!canStartCase(ui.caseId);
-  if(ui.allBtn)ui.allBtn.disabled=sim.running||!ui.allAvailable||(sim.runner==="remote"&&!sim.remoteHealth);
+  const runnerStates=registry.list.map(r=>runnerState(r));
+  if(ui.allBtn)ui.allBtn.disabled=sim.running||!ui.allAvailable||!runnerStates.some(s=>s.ready);
+  const slots=runnerStates.reduce((n,s)=>n+(s.ready?s.slots:0),0);
+  ui.runnerLine.textContent=registry.list.length?`${runnerStates.filter(s=>s.ready).length} of ${registry.list.length} runner(s) ready · ${slots} concurrent case(s)`:"No runners configured";
+  runnersUI?.update();
   const pct=sim.batch?Math.round(Math.min(1,fraction())*100):Math.round(sum/Math.max(1,ui.caseRows.length));
   ui.bar.firstChild.style.width=pct+"%";
   const el = sim.running ? Math.round((Date.now()-sim.startedAt)/1000):null;
@@ -649,11 +604,12 @@ function updateProgress() {
 
 // This uses the pinned solver's actual PEC operator dump, not a voxelization
 // of the geometry preview. SetupFDTD deliberately returns 1 for --no-simulation.
-export function pecPreviewAvailable(){return !sim.running&&!OpenEMS.unsupportedReason();}
+export function pecPreviewAvailable(){const b=registry.browser();return !sim.running&&!!b&&runnerState(b).ready;}
 export async function validateMesh(ctx,{download=true,previewHidden=[],automatic=false}={}) {
   if(sim.running)return;
   const c=ctx.getCase();
-  if(!c.config||OpenEMS.unsupportedReason())return;
+  const browser=registry.browser();
+  if(!c.config||!browser||!runnerState(browser).ready)return;
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,summary:"",log:[],progress:null,model:null,
     stage:"validating mesh",startedAt:Date.now(),batch:null});
   validationLogs.set(c.id,{key:JSON.stringify(c.config),log:sim.log});
@@ -663,7 +619,7 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
     const model=buildModel(structuredClone(c.config),{previewHidden});sim.model=model;
     // Basic engine supports the original operator debug dump. Use the selected
     // number of threads within the device's concurrency and preloaded pool.
-    const threads=Math.min(sim.threads,navigator.hardwareConcurrency||sim.threads);
+    const threads=Math.min(browser.perJob,navigator.hardwareConcurrency||browser.perJob);
     sim.ems=new OpenEMS({threads:workerPoolSize(model,"basic",threads)});
     await sim.ems.initialize();
     if(sim.aborting)throw Error("Stopped");
@@ -703,10 +659,12 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
 // resolved input plus the case ID permits reattachment after reload without
 // relying on browser storage for job IDs.
 let recovering=false;
-async function recoverRemote(ctx,client){
-  if(sim.running||recovering||sim.runner!=="remote")return;
+async function recoverRemote(ctx,runnerId){
+  const rec=registry.get(runnerId),token=registry.token(runnerId).trim();
+  if(sim.running||recovering||rec?.kind!=="remote"||!token)return;
   recovering=true;
   try{
+    const client=new RemoteRunner(rec.url,token);
     const {jobs}=await client.jobs();
     const matches=[];
     for(const c of ctx.getCases()){
@@ -719,9 +677,10 @@ async function recoverRemote(ctx,client){
         const cached=await cacheGet(key).catch(()=>null);
         if(cached?.remoteJobId===job.id)continue;
       }
-      matches.push({...c,remoteId:job.id});
+      matches.push({...c,remoteId:job.id,runnerId,recovered:true});
     }
-    if(matches.length&&!sim.running&&sim.runner==="remote"&&remoteEndpoint(sim.remoteUrl)===client.url&&sim.remoteToken.trim()===client.token){
+    const now=registry.get(runnerId);
+    if(matches.length&&!sim.running&&now?.kind==="remote"&&remoteEndpoint(now.url)===client.url&&registry.token(runnerId).trim()===client.token){
       const current=new Map(ctx.getCases().filter(c=>c.config).map(c=>[c.id,JSON.stringify(c.config)]));
       const valid=matches.filter(c=>current.get(c.id)===JSON.stringify(c.config));
       if(valid.length)void start(ctx,false,valid[0].id,valid);
@@ -736,30 +695,41 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   }
   const cases = recovery??(all ? ctx.getCases() : chosen?[chosen]:[]);
   if (!cases.some(c=>c.config) || cases.some(c=>c.pending)) return;
-  const remote=sim.runner==="remote";
-  const why = remote ? null : OpenEMS.unsupportedReason();
-  if(remote){try{remoteEndpoint(sim.remoteUrl);if(!sim.remoteToken)throw Error("Enter runner token");}catch(e){sim.error=e.message;ctx.refresh();return;}}
-  if (why) { sim.error = isolationUnavailableReason() || why; ctx.refresh(); return; }
   // Capture immutable resolved configs; selecting another case or editing the document
   // during the sweep cannot change the queued simulation inputs.
   ctx.archiveProject?.();
-  const snapshot=(c,immediate)=>({...c,immediate,config:c.config?structuredClone(c.config):null});
+  const slug=ctx.slug();
+  const snapshot=(c,immediate)=>({...c,immediate,runnerId:c.runnerId??registry.assignedRunner(slug,c.id),config:c.config?structuredClone(c.config):null});
   const queue = cases.map(c=>snapshot(c,!all&&!recovery));
   const runCases = runs, states = caseStates;
   const previous=new Map();
   const markQueued=c=>{previous.set(c.id,states.get(c.id));states.set(c.id,{status:"queued",key:c.config?JSON.stringify(c.config):null});};
   for(const c of queue)markQueued(c);
-  const cpu=cpuSettings(),engine=sim.engine;
-  const endpoint=sim.remoteUrl,token=sim.remoteToken;
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,cacheWarning:null,summary:"",log:[],progress:null,model:null,active:new Map(),
-    batch:{total:queue.length,finished:0,remoteIds:new Set()},stage:"preparing",startedAt:Date.now()});
+    batch:{total:queue.length,finished:0,remoteIds:new Map(),inflight:new Map(),starting:new Set()},stage:"preparing",startedAt:Date.now()});
   let completed=0, failed=0, stopped=0, partial=0, notStarted=0;
   const publish=()=>{ctx.onBadge(simStatus());ctx.refresh();};
   publish();
   const tick=setInterval(updateProgress,1000);
-  const runCase=async c=>{
+  // Runner settings are frozen for the batch: editing the Runners tab or a
+  // health poll flapping must not change where queued cases go.
+  const rt=new Map();
+  const inflight=sim.batch.inflight,batchDown=new Set(),pending=[],tasks=new Set();
+  const ready=rid=>!!rt.get(rid)?.ready&&!batchDown.has(rid);
+  const view=()=>[...rt].map(([rid,r])=>({id:rid,ready:ready(rid),slots:r.slots,priority:r.rec.priority,free:Math.max(0,r.slots-(inflight.get(rid)??0))}));
+  const runnerName=rid=>rt.get(rid)?.rec.name??registry.get(rid)?.name??"runner";
+  const track=task=>{tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));return task;};
+  // A case that could not start: an immediate run gets its previous state back.
+  const abandon=(c,message)=>{
+    if(c.immediate){const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);notStarted++;}
+    else{states.set(c.id,{status:"failed",key:c.config?JSON.stringify(c.config):null,error:message});failed++;}
+    sim.error=message;ctx.notify(message,true);
+    sim.batch.finished++;publish();
+  };
+  const runCase=async (c,R)=>{
       const key=c.config ? JSON.stringify(c.config) : null;
-      const job={id:c.id,progress:null,model:null,stage:"preparing",log:[],warning:null,ems:null,remote:null,stopTimer:null};
+      const remote=R.rec.kind==="remote";
+      const job={id:c.id,progress:null,model:null,stage:"preparing",log:[],warning:null,ems:null,remote:null,stopTimer:null,runnerId:R.rec.id,runnerName:R.rec.name};
       sim.active.set(c.id,job);
       states.set(c.id,{status:"running",key});
       let partialRun=null;
@@ -775,7 +745,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         if(sim.aborting)throw Error("Stopped");
         let result;
         if(remote){
-          job.remote=new RemoteRunner(endpoint,token);
+          job.remote=new RemoteRunner(R.rec.url,R.token);
           job.stage="connecting to remote job";updateProgress();
           result=await job.remote.attach(c.remoteId,{onStatus:status=>{
             // "unreachable" is a client-side network report, not a job state:
@@ -797,18 +767,18 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         const model=buildModel(c.config);
         job.model=model;
         job.stage="starting openEMS";
-        job.ems=new OpenEMS({threads:workerPoolSize(model,engine,cpu.perJob)});
+        job.ems=new OpenEMS({threads:workerPoolSize(model,R.rec.engine,R.rec.perJob)});
         await job.ems.initialize();
         if (sim.aborting) throw Error("Stopped");
         result=await runSimulation(job.ems,model,{
-          config:c.config,engine,threads:cpu.perJob,
+          config:c.config,engine:R.rec.engine,threads:R.rec.perJob,
           onLog:line=>{job.log.push(line);if(job.log.length>2000)job.log.splice(0,500);},
           onWarning:w=>{job.warning=w.fatal?"Invalid feed — "+w.message:w.message;updateProgress();},
           onProgress:p=>{job.progress=p;ctx.onBadge(simStatus());updateProgress();},
           onStage:s=>{job.stage=s;updateProgress();},
           onPartial:r=>{
             const previous=partialRun;
-            partialRun={...previous,result:r,key,frequency:previous?.frequency>=0?previous.frequency:r.patterns.findIndex(p=>p.record.radiation_valid)};
+            partialRun={...previous,result:r,key,runnerName:R.rec.name,frequency:previous?.frequency>=0?previous.frequency:r.patterns.findIndex(p=>p.record.radiation_valid)};
             if(!retained)runCases.set(c.id,partialRun);
             publish();
           }
@@ -817,7 +787,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         if(remote&&c.config.probes?.some(p=>p.enabled!==false)&&!Array.isArray(result.diagnostic_probes))throw Error("Runner did not return diagnostic data; update the native runner checkout");
         result.aborted=!!(result.aborted||(!remote&&sim.aborting));
         const firstValid=result.patterns.findIndex(p=>p.record.radiation_valid);
-        const run={...partialRun,result,key,remoteJobId:c.remoteId,log:job.log.slice(-2000),frequency:partialRun?.frequency>=0?partialRun.frequency:firstValid};
+        const run={...partialRun,result,key,remoteJobId:c.remoteId,runnerName:R.rec.name,log:job.log.slice(-2000),frequency:partialRun?.frequency>=0?partialRun.frequency:firstValid};
         const keepPrevious=!!retained&&(result.aborted||result.postprocessing_incomplete);
         if(!keepPrevious){runCases.set(c.id,run);publish();}
         job.stage="saving result";updateProgress();
@@ -828,7 +798,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         states.set(c.id,{status:result.aborted?"stopped":result.postprocessing_incomplete?"partial":"done",key});
         if(result.aborted)stopped++;else if(result.postprocessing_incomplete)partial++;else completed++;
         const s=summarize(result,c.config.excitation.center_hz);
-        ctx.notify(`${c.id}: ${result.aborted?"Stopped":result.postprocessing_incomplete?"Partial result":"Done"} · S11 ${fmt(s.bestDb,1)} dB at ${ghz(s.bestHz)}`);
+        ctx.notify(`${c.id}: ${result.aborted?"Stopped":result.postprocessing_incomplete?"Partial result":"Done"} · S11 ${fmt(s.bestDb,1)} dB at ${ghz(s.bestHz)} · ${R.rec.name}`);
       } catch(e) {
         if(c.immediate&&/CPU capacity unavailable/.test(e.message)){
           const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);
@@ -861,69 +831,106 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         publish();
       }
   };
-  try {
-    let limit=cpu.pool;
-    if(remote){
-      const client=new RemoteRunner(endpoint,token);
-      const info=await client.health();
-      if(info.api_version!==1||!info.detached_jobs||!info.batch_submission||!Number.isInteger(info.ncpu)||!Number.isInteger(info.free_cpu))throw Error("Update remote runner for CPU capacity reporting");
-      limit=info.ncpu;
-      sim.remoteHealth=info;
-      if(!recovery&&cpu.perJob>limit)throw Error("ncpu_per_job exceeds remote CPU limit");
-      const batchId=crypto.randomUUID().replaceAll("-","");
-      const submit=async cases=>{
-        const payloads=await Promise.all(cases.map(async c=>{
-          c.remoteId=crypto.randomUUID().replaceAll("-","");
-          const config=structuredClone(c.config);config.solver??={};config.solver.resources??={};config.solver.resources.cpus=cpu.perJob;
-          return {id:c.remoteId,config,case_id:c.id,case_key:await digest(JSON.stringify(c.config)),require_capacity:c.immediate};
-        }));
-        if(sim.aborting)throw Error("Stopped");
-        for(const c of cases)sim.batch.remoteIds.add(c.remoteId);
-        await client.submitBatch(batchId,null,payloads);
-        if(sim.aborting){await Promise.allSettled(cases.map(c=>client.cancelJob(c.remoteId)));throw Error("Stopped");}
-      };
-      const tasks=new Set();
-      const track=task=>{tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));};
-      if(recovery){for(const c of queue)sim.batch.remoteIds.add(c.remoteId);}
-      else await submit(queue);
-      if(sim.aborting){await Promise.allSettled(queue.map(c=>client.cancelJob(c.remoteId)));throw Error("Stopped");}
-      for(const c of queue)track(runCase(c));
-      const submitting=new Set();
-      sim.batch.canAdd=id=>!recovery&&!sim.aborting&&runs===runCases&&(sim.remoteHealth?.free_cpu??0)>=cpu.perJob&&!sim.active.has(id)&&!submitting.has(id);
-      sim.batch.add=c=>{
-        if(!sim.batch.canAdd(c.id))return;
-        ctx.archiveProject?.();
-        const copy=snapshot(c,true);queue.push(copy);markQueued(copy);sim.batch.total++;submitting.add(copy.id);
-        track((async()=>{
-          try{await submit([copy]);await runCase(copy);}
-          catch(e){
-            const old=previous.get(copy.id);if(old)states.set(copy.id,old);else states.delete(copy.id);
-            notStarted++;sim.error=e.message;ctx.notify(e.message,true);publish();
-          }finally{submitting.delete(copy.id);}
-        })());publish();
-      };
-      publish();
-      while(tasks.size){await Promise.race(tasks);updateProgress();}
-    }else{
-      const slots=Math.max(1,Math.floor(limit/cpu.perJob));
-      let next=0;
-      const tasks=new Set();
-      const pump=()=>{
-        while(!sim.aborting&&runs===runCases&&tasks.size<slots&&next<queue.length){
-          const c=queue[next++],task=runCase(c);
-          tasks.add(task);task.then(()=>tasks.delete(task),()=>tasks.delete(task));
+  const submitRemote=async(R,cs)=>{
+    const client=new RemoteRunner(R.rec.url,R.token);
+    const payloads=await Promise.all(cs.map(async c=>{
+      c.remoteId=crypto.randomUUID().replaceAll("-","");
+      const config=structuredClone(c.config);config.solver??={};config.solver.resources??={};config.solver.resources.cpus=R.rec.perJob;
+      return {id:c.remoteId,config,case_id:c.id,case_key:await digest(JSON.stringify(c.config)),require_capacity:c.immediate};
+    }));
+    if(sim.aborting)throw Error("Stopped");
+    if(!sim.batch.remoteIds.has(R.rec.id))sim.batch.remoteIds.set(R.rec.id,new Set());
+    for(const c of cs)sim.batch.remoteIds.get(R.rec.id).add(c.remoteId);
+    await client.submitBatch(crypto.randomUUID().replaceAll("-",""),null,payloads);
+    if(sim.aborting){await Promise.allSettled(cs.map(c=>client.cancelJob(c.remoteId)));throw Error("Stopped");}
+  };
+  // Start `items` on one runner. A remote that rejects the submission is
+  // skipped for the rest of the batch and its automatic cases move elsewhere.
+  const launch=(rid,items)=>{
+    const R=rt.get(rid);
+    inflight.set(rid,(inflight.get(rid)??0)+items.length);
+    for(const i of items)sim.batch.starting.add(i.id);
+    const release=i=>{inflight.set(rid,inflight.get(rid)-1);sim.batch.starting.delete(i.id);};
+    track((async()=>{
+      const fresh=items.filter(i=>!i.c.recovered);
+      if(R.rec.kind==="remote"&&fresh.length){
+        try{await submitRemote(R,fresh.map(i=>i.c));}
+        catch(e){
+          const capacity=/CPU capacity unavailable/.test(e.message);
+          if(!capacity&&!sim.aborting)batchDown.add(rid);
+          for(const i of items){
+            release(i);
+            if(sim.aborting){continue;}
+            if(!capacity&&i.runnerId===AUTO&&!i.c.immediate){i.c.remoteId=undefined;pending.push(i);}
+            else abandon(i.c,capacity?e.message:R.rec.name+": "+e.message);
+          }
+          pump();return;
         }
-      };
-      sim.batch.canAdd=id=>!sim.aborting&&runs===runCases&&next===queue.length&&tasks.size<slots&&!sim.active.has(id);
-      sim.batch.add=c=>{
-        if(!sim.batch.canAdd(c.id))return;
-        ctx.archiveProject?.();
-        const copy=snapshot(c,true);queue.push(copy);markQueued(copy);
-        sim.batch.total++;pump();publish();
-      };
-      pump();publish();
-      while(tasks.size){await Promise.race(tasks);pump();updateProgress();}
+      }
+      await Promise.all(items.map(i=>runCase(i.c,R).finally(()=>{release(i);pump();})));
+    })());
+  };
+  const pump=()=>{
+    if(sim.aborting||runs!==runCases)return;
+    // A single-case start must begin now, so it is only offered runners with
+    // free CPUs (the server rejects it otherwise); other cases queue by slot.
+    const now=pending.filter(i=>i.c.immediate);
+    if(now.length){
+      const strict=view().map(v=>{const R=rt.get(v.id);return R.rec.kind==="remote"?{...v,free:Math.min(v.free,liveFree(R.rec,inflight.get(v.id)??0))}:v;});
+      const taken=new Set(now);
+      for(const {runnerId,items} of dispatch(now,strict))launch(runnerId,items);
+      for(const item of taken)if(!now.includes(item))pending.splice(pending.indexOf(item),1);
+      // Left over but usable later: refuse now (the unusable ones are reported below).
+      const never=new Set(unschedulable(now,view()));
+      for(const item of now)if(!never.has(item)){
+        pending.splice(pending.indexOf(item),1);
+        abandon(item.c,"No runner has free capacity. Wait for a running case to finish or check the Runners tab.");
+      }
     }
+    for(const {runnerId,items} of dispatch(pending,view()))launch(runnerId,items);
+    for(const item of unschedulable(pending,view())){
+      pending.splice(pending.indexOf(item),1);
+      const why=item.runnerId===AUTO?"No runner is available. Check the Runners tab.":runnerName(item.runnerId)+" is not available"+(rt.get(item.runnerId)?.note?": "+rt.get(item.runnerId).note:"");
+      abandon(item.c,why);
+    }
+  };
+  try {
+    // Fresh capacity for every remote before deciding where cases go.
+    await Promise.all(registry.list.filter(r=>r.kind==="remote").map(r=>refreshHealth(r.id,{maxAge:5000})));
+    for(const r of registry.list){
+      const st=runnerState(r);
+      rt.set(r.id,{rec:structuredClone(r),token:registry.token(r.id).trim(),ready:st.ready,slots:st.slots,note:st.note});
+    }
+    for(const c of queue)pending.push({id:c.id,runnerId:c.runnerId,c});
+    if(sim.aborting)throw Error("Stopped");
+    if(recovery){
+      // Reattachment: these jobs already run on their servers, so no slot limit.
+      pending.length=0;
+      const by=new Map();
+      for(const c of queue){if(!by.has(c.runnerId))by.set(c.runnerId,[]);by.get(c.runnerId).push({id:c.id,runnerId:c.runnerId,c});}
+      for(const [rid,items] of by){
+        if(!rt.has(rid))continue;
+        // Stop must be able to cancel these before runCase attaches to them.
+        if(!sim.batch.remoteIds.has(rid))sim.batch.remoteIds.set(rid,new Set());
+        for(const i of items)if(i.c.remoteId)sim.batch.remoteIds.get(rid).add(i.c.remoteId);
+      }
+      for(const [rid,items] of by)if(rt.has(rid))launch(rid,items);else for(const i of items)abandon(i.c,"Runner no longer exists");
+    }
+    sim.batch.canAdd=cid=>{
+      if(recovery||sim.aborting||runs!==runCases||sim.active.has(cid)||sim.batch.starting.has(cid)||pending.some(p=>p.id===cid))return false;
+      const a=registry.assignedRunner(slug,cid);
+      return (a===AUTO?[...rt.keys()]:[a]).some(rid=>rt.has(rid)&&ready(rid)&&liveFree(rt.get(rid).rec,inflight.get(rid)??0)>0);
+    };
+    sim.batch.add=c=>{
+      if(!sim.batch.canAdd(c.id))return;
+      ctx.archiveProject?.();
+      const copy=snapshot(c,true);
+      queue.push(copy);markQueued(copy);sim.batch.total++;
+      pending.push({id:copy.id,runnerId:copy.runnerId,c:copy});
+      pump();publish();
+    };
+    pump();publish();
+    while(tasks.size){await Promise.race(tasks);pump();updateProgress();}
     sim.batch.canAdd=()=>false;
   } catch(e){
     sim.error=e.message;
@@ -951,9 +958,10 @@ function stop() {
   if (!sim.running || sim.aborting) return;
   sim.aborting=true;
   if(ui?.abortBtn){ui.abortBtn.disabled=true;ui.abortBtn.textContent="Stopping…";}
-  if(sim.runner==="remote"&&sim.batch?.remoteIds?.size){
-    const client=new RemoteRunner(sim.remoteUrl,sim.remoteToken);
-    for(const id of sim.batch.remoteIds)client.cancelJob(id).catch(()=>{});
+  for(const [rid,ids] of sim.batch?.remoteIds??[]){
+    const rec=registry.get(rid);
+    if(!rec)continue;
+    try{const client=new RemoteRunner(rec.url,registry.token(rid));for(const id of ids)client.cancelJob(id).catch(()=>{});}catch{/* runner no longer configured */}
   }
   for(const job of sim.active.values()){
     if(job.remote){job.remote.abort().catch(e=>{job.warning="Remote cancellation not confirmed: "+e.message;updateProgress();});continue;}
@@ -1076,7 +1084,7 @@ export function renderResults(box, ctx, run, caseId, stale) {
       kpi("−10 dB band", s.band ? `${fmt((s.band[1] - s.band[0]) / 1e6, 0)} MHz` : "none", s.band ? `${ghz(s.band[0])} – ${ghz(s.band[1])}` : ""),
       s.zin ? kpi("Zin", `${fmt(s.zin[0], 1)} ${s.zin[1] < 0 ? "−" : "+"} j${fmt(Math.abs(s.zin[1]), 1)} Ω`, `at ${ghz(s.zin[2])}`) : null,
       ...s.patterns.map(p => kpi(`Dmax ${ghz(p.f)}`, `${fmt(p.dmax)} dBi`, `efficiency ${p.eta === null ? "—" : fmt(p.eta * 100, 1) + "%"}${p.gain !== null ? ` · gain ${fmt(p.gain)} dBi` : ""}`)),
-      kpi("Mesh / time", `${(r.mesh_total_cells / 1e6).toFixed(2)} M cells`, `${fmt(r.seconds, 0)} s · ${r.generator==="remote native openEMS"?"remote":"browser"}`)),
+      kpi("Mesh / time", `${(r.mesh_total_cells / 1e6).toFixed(2)} M cells`, `${fmt(r.seconds, 0)} s · ${run?.runnerName??(r.generator==="remote native openEMS"?"remote":"browser")}`)),
     h("div",{class:"result-section-head"},h("h3",{text:"Frequency response"})),
     h("div", { class: "sim-charts" },
       chartCard("S11 (dB)", lineChart({ series: [{ x: f, y: r.s11.logmag_db }], xLabel: "GHz", yLabel: "dB", hlines: [{ y: -10, label: "−10 dB" }], yMax: 0, xFmt: v => String(+v.toFixed(3)) })),
