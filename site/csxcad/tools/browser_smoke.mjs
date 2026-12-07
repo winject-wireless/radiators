@@ -1264,7 +1264,7 @@ try {
   const projectedRadius=()=>page.evaluate(()=>{
     const v=window.__csxcad.viewport, o=v.handles.children.find(h=>h.userData.handleKey==="result-probe");
     v.camera.updateMatrixWorld();
-    const depth=-o.position.clone().applyMatrix4(v.camera.matrixWorldInverse).z;
+    const depth=v.camera.isOrthographicCamera?1:Math.max(v.camera.near,-o.position.clone().applyMatrix4(v.camera.matrixWorldInverse).z);
     return o.scale.x*v.renderer.domElement.clientHeight*Math.abs(v.camera.projectionMatrix.elements[5])/(2*depth);
   });
   await page.waitForTimeout(150);
@@ -1360,7 +1360,7 @@ try {
     const v=window.__csxcad.viewport,o=v.handles.children.find(h=>h.userData.handleKey==="result-probe");
     if(!o)return false;
     v.camera.updateMatrixWorld();
-    const depth=-o.position.clone().applyMatrix4(v.camera.matrixWorldInverse).z;
+    const depth=v.camera.isOrthographicCamera?1:Math.max(v.camera.near,-o.position.clone().applyMatrix4(v.camera.matrixWorldInverse).z);
     const radius=o.scale.x*v.renderer.domElement.clientHeight*Math.abs(v.camera.projectionMatrix.elements[5])/(2*depth);
     return Math.abs(radius-expected)<2;
   },r0,{timeout:10000});
