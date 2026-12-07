@@ -447,7 +447,7 @@ export function renderRunPanel(box, ctx) {
   const browserWhy = browser && browser.enabled !== false && !browserState.ready ? browserState.note : null;
   const isolationBlocked = browserWhy ? isolationUnavailableReason() : null;
   const runBtn = h("button", { type: "button", class: "primary", disabled: !canStartCase(c.id) || !c.config, onclick: () => start(ctx, false, c.id) }, sweep ? "Run case" : "Run");
-  const validateBtn = h("button",{type:"button",hidden:!browser,disabled:sim.running||!c.config||!browserState?.ready,onclick:()=>validateMesh(ctx),title:"Run openEMS operator setup only in the browser runner and download the actual discretized PEC edges (VTP)."},"Validate mesh / export PEC");
+  const validateBtn = h("button",{type:"button",disabled:!c.config||!pecPreviewAvailable(),onclick:()=>validateMesh(ctx),title:pecPreviewUnavailableReason()||"Run local openEMS operator setup only and download the actual discretized PEC edges (VTP)."},"Validate mesh / export PEC");
   const anyReady = () => registry.list.some(r => runnerState(r).ready);
   const allBtn = sweep ? h("button", { type: "button", class: "primary", disabled: sim.running || pending || !anyReady() || !cases.some(x=>x.config), onclick: () => start(ctx, true) }, `Run all (${cases.length})`) : null;
   if (sweep) runBtn.classList.remove("primary");
@@ -625,12 +625,18 @@ function updateProgress() {
 
 // This uses the pinned solver's actual PEC operator dump, not a voxelization
 // of the geometry preview. SetupFDTD deliberately returns 1 for --no-simulation.
-export function pecPreviewAvailable(){const b=registry.browser();return !sim.running&&!!b&&runnerState(b).ready;}
+// PEC inspection is a local editor tool, not a scheduled simulation case.
+// Disabling or removing the browser runner only affects case scheduling.
+export function pecPreviewUnavailableReason(){
+  if(sim.running)return "Simulation or mesh validation in progress";
+  const why=OpenEMS.unsupportedReason();
+  return why?(isolationUnavailableReason()||why):"";
+}
+export function pecPreviewAvailable(){return !pecPreviewUnavailableReason();}
 export async function validateMesh(ctx,{download=true,previewHidden=[],automatic=false}={}) {
-  if(sim.running)return;
   const c=ctx.getCase();
+  if(!c.config||!pecPreviewAvailable())return;
   const browser=registry.browser();
-  if(!c.config||!browser||!runnerState(browser).ready)return;
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,summary:"",log:[],progress:null,model:null,
     stage:"validating mesh",startedAt:Date.now(),batch:null});
   validationLogs.set(c.id,{key:JSON.stringify(c.config),log:sim.log});
@@ -640,7 +646,8 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
     const model=buildModel(structuredClone(c.config),{previewHidden});sim.model=model;
     // Basic engine supports the original operator debug dump. Use the selected
     // number of threads within the device's concurrency and preloaded pool.
-    const threads=Math.min(browser.perJob,navigator.hardwareConcurrency||browser.perJob);
+    const requested=browser?.perJob??2;
+    const threads=Math.min(requested,navigator.hardwareConcurrency||requested);
     sim.ems=new OpenEMS({threads:workerPoolSize(model,"basic",threads)});
     await sim.ems.initialize();
     if(sim.aborting)throw Error("Stopped");
