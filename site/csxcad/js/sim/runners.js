@@ -35,29 +35,33 @@ export function sanitizeRunner(r, hw = 4) {
   return null;
 }
 
-// GPU runners report devices in health; each job needs a free GPU slot as well as CPUs.
+// GPU runners report their devices in health and schedule on GPU slots only: no CPU
+// budget, so ncpu_per_job does not apply to them. CPU runners report ncpu / free_cpu.
 export const remoteGPUs = info => Array.isArray(info?.devices) ? info.devices.filter(d => d?.kind === "gpu") : [];
+export const isGpuRunner = info => remoteGPUs(info).length > 0;
+const gpuSum = (info, key) => remoteGPUs(info).reduce((n, d) => n + (Number.isInteger(d[key]) ? Math.max(0, d[key]) : 0), 0);
+// Cases that could start on this remote right now.
 export function remoteJobsAvailable(info, perJob) {
   if (!info) return 0;
-  const cpu = Math.floor(info.free_cpu / perJob);
-  const gpus = remoteGPUs(info);
-  return gpus.length ? Math.min(cpu, gpus.reduce((n, d) => n + (Number.isInteger(d.free_slots) ? Math.max(0, d.free_slots) : 0), 0)) : cpu;
+  return isGpuRunner(info) ? gpuSum(info, "free_slots") : Math.floor(info.free_cpu / perJob);
 }
 
 // Slots = how many cases may be in flight on this runner at once.
 export function runnerSlots(runner, info) {
   if (runner.kind === "browser") return Math.max(1, Math.floor(runner.pool / runner.perJob));
   if (!info) return 0;
-  const cpu = Math.max(0, Math.floor(info.ncpu / runner.perJob));
-  const gpus = remoteGPUs(info);
-  if (!gpus.length) return cpu;
-  const gpu = gpus.reduce((n, d) => n + (Number.isInteger(d.slots) ? d.slots : 0), 0);
-  return Math.min(cpu, gpu);
+  return isGpuRunner(info) ? gpuSum(info, "slots") : Math.max(0, Math.floor(info.ncpu / runner.perJob));
 }
 
 export function validateHealth(info) {
-  if (info?.api_version !== 1 || !info.detached_jobs || !info.batch_submission ||
-    !Number.isInteger(info.ncpu) || info.ncpu < 1 || !Number.isInteger(info.free_cpu) || info.free_cpu < 0 || info.free_cpu > info.ncpu)
+  if (info?.api_version !== 1 || !info.detached_jobs || !info.batch_submission)
+    throw Error("Update remote runner: it must support API version 1 with detached jobs and batch submission");
+  if (isGpuRunner(info)) {
+    const ok = remoteGPUs(info).every(d => Number.isInteger(d.slots) && d.slots >= 1 && Number.isInteger(d.free_slots) && d.free_slots >= 0 && d.free_slots <= d.slots);
+    if (!ok) throw Error("Update remote runner for GPU capacity reporting");
+    return info;
+  }
+  if (!Number.isInteger(info.ncpu) || info.ncpu < 1 || !Number.isInteger(info.free_cpu) || info.free_cpu < 0 || info.free_cpu > info.ncpu)
     throw Error("Update remote runner for CPU capacity reporting");
   return info;
 }

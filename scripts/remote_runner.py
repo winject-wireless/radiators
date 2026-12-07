@@ -85,8 +85,14 @@ def validate(payload, args):
     r = s.get("resources", {})
     if not isinstance(r, dict):
         raise ValueError("Invalid resources")
-    cpus = checked_number(r.get("cpus", 2), 1, args.max_cpus, "CPU count", True)
-    # memory_gib remains native CI metadata; the remote runner schedules CPUs only.
+    # GPU engines schedule on GPU slots only: no CPU budget, so the count is ignored.
+    if getattr(args, "engine", "cpu") == "cpu":
+        cpus = checked_number(r.get("cpus", 2), 1, args.max_cpus, "CPU count", True)
+    else:
+        if "cpus" in r:
+            checked_number(r["cpus"], 1, math.inf, "CPU count", True)
+        cpus = 0
+    # memory_gib remains native CI metadata; the remote runner schedules CPUs (CPU engine) or GPU slots.
     checked_number(s.get("max_timesteps", 20000), 1, args.max_timesteps, "max timesteps", True)
     mesh = c.setdefault("mesh", {})
     # The project owns its mesh budget; the native runner has no cell ceiling.
@@ -162,7 +168,7 @@ class Runner:
             data = json.loads((path / "state.json").read_text())
             ident, cpus = path.name, data["cpus"]
             data["gpu"] = data.get("gpu")
-            if data["id"] != ident or type(cpus) is not int or cpus < 1 or data["state"] not in TERMINAL | {"queued", "starting", "running"}:
+            if data["id"] != ident or type(cpus) is not int or cpus < 0 or data["state"] not in TERMINAL | {"queued", "starting", "running"}:
                 raise ValueError("Invalid stored job " + ident)
             j = dict(data, path=path, cancel=threading.Event(), created=time.monotonic(),
                      last_contact=time.monotonic(), cpus=cpus)
@@ -172,6 +178,10 @@ class Runner:
                 if self.executor == "docker":
                     self.remove_container("radiators-remote-" + ident)
                 j.update(state="failed", seconds=0, error="Runner restarted during simulation; rerun this case")
+                self.persist(j)
+            if j["state"] == "queued" and cpus < 1 and not self.gpu_devices:
+                # Stored by a GPU runner (no CPU allocation); a CPU runner cannot schedule it.
+                j.update(state="failed", seconds=0, error="Job was submitted to a GPU runner; rerun this case")
                 self.persist(j)
             if j["state"] == "queued":
                 try:
@@ -189,6 +199,17 @@ class Runner:
             used = sum(j["cpus"] for j in self.jobs.values() if j["state"] in ("starting", "running"))
             return {"ncpu": self.args.max_cpus, "free_cpu": max(0, self.args.max_cpus - used)}
 
+    def gpu_capacity(self):
+        with self.lock:
+            total = len(self.gpu_devices) * self.gpu_slots
+            return {"slots": total, "free_slots": max(0, total - sum(j.get("gpu") is not None for j in self.jobs.values() if j["state"] in ("starting", "running")))}
+
+    def capacity(self):
+        """What /v1/health reports as schedulable: CPUs for the CPU engine, GPU slots (no CPUs) otherwise."""
+        if self.gpu_devices:
+            return self.gpu_capacity()
+        return {**self.cpu_capacity(), "max_cpus": self.args.max_cpus, "ncpu_pool": self.args.max_cpus}
+
     def submit(self, payload):
         return self.submit_many([payload])[0]
 
@@ -197,8 +218,10 @@ class Runner:
             raise ValueError("Expected 1 to 64 jobs")
         if batch_id is not None and (not isinstance(batch_id, str) or not ID.fullmatch(batch_id)):
             raise ValueError("Invalid batch ID")
-        if pool is not None:
+        if pool is not None and not self.gpu_devices:
             pool = checked_number(pool, 1, self.args.max_cpus, "batch CPU pool", True)
+        elif pool is not None:
+            pool = None   # a CPU pool means nothing on a GPU runner
         prepared = []
         for payload in payloads:
             ident, cfg, cpus = validate(payload, self.args)
@@ -234,13 +257,15 @@ class Runner:
                 raise RuntimeError("Runner job queue full; delete unneeded completed jobs")
             if any(p[-1] for p in new):
                 self.dispatch_locked()
-                used = sum(j["cpus"] for j in self.jobs.values() if j["state"] in ("starting", "running"))
-                if used + sum(p[2] for p in new) > self.args.max_cpus:
-                    raise RuntimeError("CPU capacity unavailable; try again when a case finishes")
                 if self.gpu_devices:
+                    # dispatch_locked ran above, so a queued job means every slot is taken.
                     on_gpu = sum(j.get("gpu") is not None for j in self.jobs.values() if j["state"] in ("starting", "running"))
                     if on_gpu + len(new) > len(self.gpu_devices) * self.gpu_slots:
                         raise RuntimeError("GPU capacity unavailable; try again when a case finishes")
+                else:
+                    used = sum(j["cpus"] for j in self.jobs.values() if j["state"] in ("starting", "running"))
+                    if used + sum(p[2] for p in new) > self.args.max_cpus:
+                        raise RuntimeError("CPU capacity unavailable; try again when a case finishes")
             created = []
             try:
                 for ident, cfg, cpus, case_key, case_id, immediate in new:
@@ -263,7 +288,7 @@ class Runner:
             return ids
 
     def dispatch_locked(self):
-        """Reserve CPU before launching, including jobs in Docker startup."""
+        """Reserve CPUs (CPU engine) or a GPU slot before launching, including jobs in Docker startup."""
         if self.closing:
             return
         active = [j for j in self.jobs.values() if j["state"] in ("starting", "running")]
@@ -275,17 +300,18 @@ class Runner:
                 j.update(state="cancelled", seconds=0, finished_at=time.monotonic())
                 self.persist(j)
                 continue
-            batch_used = sum(a["cpus"] for a in active if a.get("batch_id") == j.get("batch_id"))
-            if j["cpus"] > free_cpu or (j.get("pool") is not None and batch_used + j["cpus"] > j["pool"]):
-                continue
             if self.gpu_devices:
                 # One slot per device by default: FDTD is memory-bandwidth bound,
-                # so concurrent jobs on one GPU only time-slice it.
+                # so concurrent jobs on one GPU only time-slice it. No CPU budget.
                 device = self.free_gpu_locked(active)
                 if device is None:
                     continue
                 j["gpu"] = device
-            free_cpu -= j["cpus"]
+            else:
+                batch_used = sum(a["cpus"] for a in active if a.get("batch_id") == j.get("batch_id"))
+                if j["cpus"] > free_cpu or (j.get("pool") is not None and batch_used + j["cpus"] > j["pool"]):
+                    continue
+                free_cpu -= j["cpus"]
             j["state"] = "starting"
             self.persist(j)
             active.append(j)
@@ -334,8 +360,9 @@ class Runner:
     def command(self, j, cpus, name):
         """The solver command, its environment and Popen options for job j."""
         path, device = j["path"], j.get("gpu")
-        env = {"RADIATORS_OPENEMS_THREADS": str(cpus), "OPENEMS_ENGINE": self.engine,
-               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
+        env = {"OPENEMS_ENGINE": self.engine, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
+        if not self.gpu_devices:   # a GPU runner has no CPU allocation: openEMS picks its own host threads
+            env["RADIATORS_OPENEMS_THREADS"] = str(cpus)
         if self.executor == "local":
             # No container: needed for Metal, ROCm, and NVIDIA GPU engines on the host.
             # The solver is the openEMS installation the runner itself runs under.
@@ -356,7 +383,9 @@ class Runner:
             env["RADIATORS_OPENEMS_GPU_DEVICE"] = "0"
         for key, value in env.items():
             cmd += ["--env", f"{key}={value}"]
-        cmd += [f"--cpus={cpus}", "-v", f"{ROOT}:/work:ro", "-v", f"{path}:/job:rw", "--workdir", "/work",
+        if not self.gpu_devices:
+            cmd += [f"--cpus={cpus}"]
+        cmd += ["-v", f"{ROOT}:/work:ro", "-v", f"{path}:/job:rw", "--workdir", "/work",
                 self.args.image, "python", "antennas/simulate_v2.py", "/job/config.json", "--output", "/job/out"]
         return cmd, {}
 
@@ -555,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"api_version": 1,
                     "engine": "native openEMS" + ("" if runner.engine == "cpu" else " (GPU)"),
                     "engine_type": runner.engine, "devices": runner.gpu_status(),
-                    **runner.cpu_capacity(), "max_cpus": runner.args.max_cpus, "ncpu_pool": runner.args.max_cpus, "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
+                    **runner.capacity(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
                     "detached_jobs": True, "batch_submission": True, "persistent_jobs": True})

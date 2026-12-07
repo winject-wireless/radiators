@@ -11,7 +11,7 @@ import { diagnosticFrame } from "./probe-playback.js";
 import { updateSolverDiagnostics } from "./diagnostics.js";
 import { registerServiceWorker, isolationUnavailableReason, storage } from "../platform.js";
 import { RemoteRunner, remoteEndpoint } from "./remote.js";
-import { RunnerRegistry, AUTO, runnerSlots, remoteGPUs, validateHealth, dispatch, unschedulable } from "./runners.js";
+import { RunnerRegistry, AUTO, runnerSlots, isGpuRunner, remoteJobsAvailable, validateHealth, dispatch, unschedulable } from "./runners.js";
 import { renderRunnersPanel } from "./runners-panel.js";
 import { ProgressParser } from "../../vendor/openems/openems-core.js";
 
@@ -372,21 +372,14 @@ function runnerState(r) {
   const info = registry.info(r.id);
   if (!info) return { ready: false, slots: 0, note: healthNote.get(r.id) || (r.url && registry.token(r.id).trim() ? "Checking runner…" : "Enter runner URL and token") };
   const slots = runnerSlots(r, info);
-  return { ready: slots > 0, slots, note: slots > 0 ? "" : `ncpu_per_job exceeds the runner's CPU limit (${info.ncpu})` };
+  return { ready: slots > 0, slots, note: slots > 0 ? "" : isGpuRunner(info) ? "The runner reports no GPU slots" : `ncpu_per_job exceeds the runner's CPU limit (${info.ncpu})` };
 }
-// Open slots right now. A remote also needs unallocated CPUs on its host.
+// Open slots right now. A CPU remote also needs unallocated CPUs on its host; a GPU remote a free GPU slot.
 function liveFree(r, used = 0) {
   const st = runnerState(r);
   if (!st.ready) return 0;
   let n = st.slots - used;
-  if (r.kind === "remote") {
-    const info = registry.info(r.id);
-    n = Math.min(n, Math.floor(info.free_cpu / r.perJob));
-    const gpus = remoteGPUs(info);
-    if (gpus.length) {
-      n = Math.min(n, gpus.reduce((sum, d) => sum + (Number.isInteger(d.free_slots) ? Math.max(0, d.free_slots) : 0), 0));
-    }
-  }
+  if (r.kind === "remote") n = Math.min(n, remoteJobsAvailable(registry.info(r.id), r.perJob));
   return Math.max(0, n);
 }
 async function refreshHealth(id, { maxAge = 0 } = {}) {
@@ -807,7 +800,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         const s=summarize(result,c.config.excitation.center_hz);
         ctx.notify(`${c.id}: ${result.aborted?"Stopped":result.postprocessing_incomplete?"Partial result":"Done"} · S11 ${fmt(s.bestDb,1)} dB at ${ghz(s.bestHz)} · ${R.rec.name}`);
       } catch(e) {
-        if(c.immediate&&/CPU capacity unavailable/.test(e.message)){
+        if(c.immediate&&/(CPU|GPU) capacity unavailable/.test(e.message)){
           const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);
           job.notStarted=true;notStarted++;sim.error=e.message;ctx.notify(sim.error,true);
         } else if(e.jobState==="cancelled"){
@@ -842,7 +835,10 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     const client=new RemoteRunner(R.rec.url,R.token);
     const payloads=await Promise.all(cs.map(async c=>{
       c.remoteId=crypto.randomUUID().replaceAll("-","");
-      const config=structuredClone(c.config);config.solver??={};config.solver.resources??={};config.solver.resources.cpus=R.rec.perJob;
+      const config=structuredClone(c.config);
+      // A GPU runner has no CPU allocation, so no CPU count is sent to it.
+      if(R.gpu)delete config.solver?.resources?.cpus;
+      else{config.solver??={};config.solver.resources??={};config.solver.resources.cpus=R.rec.perJob;}
       return {id:c.remoteId,config,case_id:c.id,case_key:await digest(JSON.stringify(c.config)),require_capacity:c.immediate};
     }));
     if(sim.aborting)throw Error("Stopped");
@@ -863,7 +859,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       if(R.rec.kind==="remote"&&fresh.length){
         try{await submitRemote(R,fresh.map(i=>i.c));}
         catch(e){
-          const capacity=/CPU capacity unavailable/.test(e.message);
+          const capacity=/(CPU|GPU) capacity unavailable/.test(e.message);
           if(!capacity&&!sim.aborting)batchDown.add(rid);
           for(const i of items){
             release(i);
@@ -906,7 +902,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     await Promise.all(registry.list.filter(r=>r.kind==="remote").map(r=>refreshHealth(r.id,{maxAge:5000})));
     for(const r of registry.list){
       const st=runnerState(r);
-      rt.set(r.id,{rec:structuredClone(r),token:registry.token(r.id).trim(),ready:st.ready,slots:st.slots,note:st.note});
+      rt.set(r.id,{rec:structuredClone(r),token:registry.token(r.id).trim(),ready:st.ready,slots:st.slots,note:st.note,gpu:r.kind==="remote"&&isGpuRunner(registry.info(r.id))});
     }
     for(const c of queue)pending.push({id:c.id,runnerId:c.runnerId,c});
     if(sim.aborting)throw Error("Stopped");
@@ -942,7 +938,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   } catch(e){
     sim.error=e.message;
     for(const c of queue)if(states.get(c.id)?.status==="queued"){
-      if(c.immediate&&/Update remote runner|CPU capacity unavailable/.test(e.message)){
+      if(c.immediate&&/Update remote runner|(CPU|GPU) capacity unavailable/.test(e.message)){
         const old=previous.get(c.id);if(old)states.set(c.id,old);else states.delete(c.id);notStarted++;
       }else{
         states.set(c.id,{...states.get(c.id),status:sim.aborting?"cancelled":"failed",error:e.message});
