@@ -224,15 +224,15 @@ try {
     {
       const fakeResult={schema_version:2,name:"fake",s11:{frequency_hz:[2.4e9,2.5e9],real:[0,0],imag:[0,0],logmag_db:[-5,-12],phase_deg:[0,0],vswr:[2,1.5]},
         impedance:{frequency_hz:[2.4e9,2.5e9],real_ohm:[50,50],imag_ohm:[0,0]},patterns:[],mesh_total_cells:1000,seconds:1,generator:"remote native openEMS",diagnostics:{},solver_warnings:[],input_config:{excitation:{center_hz:2.45e9},solver:{}}};
-      const submitted={a:[],b:[]},cpusSent={a:[],b:[]},batchSizes={a:[],b:[]};let bRejects=false,bGpu=false,holdJobs=false;
-      const stoppedJobs=new Set(),jobCases=new Map();
+      const submitted={a:[],b:[]},cpusSent={a:[],b:[]},batchSizes={a:[],b:[]};let bRejects=false,bGpu=false,holdJobs=false,rebalanceMode=false,bFinished=false,aFinished=false;
+      const stoppedJobs=new Set(),jobCases=new Map(),releasedJobs=new Set();
       for(const key of ["a","b"]){
         await blockedPage.route(`**/runner-${key}/v1/**`,async route=>{
           const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
           if(path.endsWith("/health")){
             // A GPU runner has no CPU budget: it reports GPU slots and no ncpu / free_cpu.
             if(key==="b"&&bGpu)return route.fulfill({json:{api_version:1,engine_type:"gpu",slots:2,free_slots:2,devices:[{kind:"gpu",index:0,name:"Mock GPU",slots:2,free_slots:2}],detached_jobs:true,batch_submission:true}});
-            return route.fulfill({json:{api_version:1,ncpu:8,free_cpu:8,max_cpus:8,memory_limit:false,max_memory_gib:null,detached_jobs:true,batch_submission:true}});
+            return route.fulfill({json:{api_version:1,ncpu:8,free_cpu:8,max_cpus:8,memory_limit:false,max_memory_gib:null,detached_jobs:true,batch_submission:true,release_queued:rebalanceMode}});
           }
           if(method==="POST"&&path.endsWith("/batches")){
             if(key==="b"&&bRejects)return route.fulfill({status:400,json:{error:"rejected"}});
@@ -242,8 +242,17 @@ try {
             return route.fulfill({json:{ids:jobs.map(j=>j.id)}});
           }
           if(path.endsWith("/result"))return route.fulfill({json:fakeResult});
+          if(method==="POST"&&path.endsWith("/release-queued")){
+            const released=path.split("/").at(-2);
+            if(!rebalanceMode||key!=="a"||jobCases.get(released)!=="case-0003")return route.fulfill({status:409,json:{error:"Job is no longer queued"}});
+            releasedJobs.add(released);return route.fulfill({json:{released:true}});
+          }
           const jobId=path.split("/").at(-1);
           if(method==="DELETE"){stoppedJobs.add(jobId);return route.fulfill({json:{}});}
+          if(rebalanceMode){
+            const state=releasedJobs.has(jobId)?"cancelled":(key==="a"?aFinished:bFinished)?"done":["case-0003","case-0004"].includes(jobCases.get(jobId))?"queued":"running";
+            return route.fulfill({json:{state,log:"",error:releasedJobs.has(jobId)?"Released for rebalancing":null}});
+          }
           return route.fulfill({json:{state:stoppedJobs.has(jobId)?"cancelled":holdJobs?(["case-0003","case-0004"].includes(jobCases.get(jobId))?"queued":"running"):"done",log:""}});
         });
       }
@@ -310,6 +319,21 @@ try {
       await blockedPage.getByText("2/4 completed · 2 stopped",{exact:true}).first().waitFor();
       assert.deepEqual([...stoppedJobs].map(id=>jobCases.get(id)).sort(),[ids[0],ids[2]].sort(),"only the selected remote jobs were cancelled");
       assert.ok([...submitted.a,...submitted.b].includes(ids[2]),"enqueued case was already submitted to its server");
+      // Both queues are submitted immediately. When B empties first, only the
+      // unstarted Auto case on A is released and re-submitted to B.
+      submitted.a.length=submitted.b.length=0;rebalanceMode=true;
+      await blockedPage.locator('[data-dock="runners"]').click();
+      for(const card of await cards.all())await card.getByRole("button",{name:"Test connection"}).click();
+      await blockedPage.locator('[data-dock="sim"]').click();
+      await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
+      await rows.nth(2).getByText(/Runner A · Waiting for server resources/).waitFor();
+      await rows.nth(3).getByText(/Runner B · Waiting for server resources/).waitFor();
+      assert.equal(submitted.a.length,2);assert.equal(submitted.b.length,2);
+      bFinished=true;
+      await blockedPage.waitForFunction(()=>document.querySelectorAll("#sim .sim-case-row")[2]?.dataset.status==="done",{},{timeout:30000});
+      assert.deepEqual([...releasedJobs].map(id=>jobCases.get(id)),[ids[2]],"only a queued job moves");
+      assert.equal(submitted.b.filter(id=>id===ids[2]).length,1,"released case submitted to destination exactly once");
+      aFinished=true;await finished();rebalanceMode=false;
       await blockedPage.locator('[data-dock="runners"]').click();
       for(const card of await cards.all()){
         const cpu=card.getByRole("spinbutton",{name:"ncpu_per_job"});
