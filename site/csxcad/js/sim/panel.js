@@ -693,11 +693,14 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
 // The server is the authoritative job registry. A digest of the unmodified
 // resolved input plus the case ID permits reattachment after reload without
 // relying on browser storage for job IDs.
-let recovering=false;
+const recovering=new Set();
 async function recoverRemote(ctx,runnerId){
   const rec=registry.get(runnerId),token=registry.token(runnerId).trim();
-  if(sim.running||recovering||rec?.kind!=="remote"||(!token&&!registry.info(runnerId)?.demo))return;
-  recovering=true;
+  if(recovering.has(runnerId))return;
+  if(rec?.kind!=="remote"||(!token&&!registry.info(runnerId)?.demo))throw Error("Connect to the runner before recovering jobs.");
+  if(sim.aborting||(sim.running&&!sim.batch))throw Error("Recovery is unavailable while stopping or validating the mesh.");
+  const projectRuns=runs, slug=ctx.slug();
+  recovering.add(runnerId);
   try{
     const client=new RemoteRunner(rec.url,token);
     const {jobs}=await client.jobs();
@@ -706,7 +709,7 @@ async function recoverRemote(ctx,runnerId){
       if(!c.config||c.pending)continue;
       const key=JSON.stringify(c.config),hash=await digest(key);
       const job=jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&!(j.state==="cancelled"&&j.error==="Released for rebalancing"))
-        .sort((a,b)=>b.created_at-a.created_at)[0];
+        .sort((a,b)=>Number(["queued","starting","running"].includes(b.state))-Number(["queued","starting","running"].includes(a.state))||b.created_at-a.created_at)[0];
       if(!job)continue;
       if(job.state==="done"){
         const cached=await cacheGet(key).catch(()=>null);
@@ -715,12 +718,21 @@ async function recoverRemote(ctx,runnerId){
       matches.push({...c,remoteId:job.id,runnerId,recovered:true});
     }
     const now=registry.get(runnerId);
-    if(matches.length&&!sim.running&&now?.kind==="remote"&&remoteEndpoint(now.url)===client.url&&registry.token(runnerId).trim()===client.token){
-      const current=new Map(ctx.getCases().filter(c=>c.config).map(c=>[c.id,JSON.stringify(c.config)]));
-      const valid=matches.filter(c=>current.get(c.id)===JSON.stringify(c.config));
-      if(valid.length)void start(ctx,false,valid[0].id,valid);
+    if(runs!==projectRuns||ctx.slug()!==slug||now?.kind!=="remote"||remoteEndpoint(now.url)!==client.url||registry.token(runnerId).trim()!==client.token)throw Error("Project or runner changed during recovery.");
+    const current=new Map(ctx.getCases().filter(c=>c.config&&!c.pending).map(c=>[c.id,JSON.stringify(c.config)]));
+    const valid=matches.filter(c=>current.get(c.id)===JSON.stringify(c.config));
+    if(!valid.length){ctx.notify("No new matching jobs on "+rec.name);return;}
+    if(sim.running&&sim.batch)await sim.batch.initialized;
+    if(runs!==projectRuns||ctx.slug()!==slug)throw Error("Project changed during recovery.");
+    if(sim.running){
+      if(!sim.batch?.attachRecovered||sim.aborting)throw Error("The current operation cannot attach recovered jobs.");
+      const attached=sim.batch.attachRecovered(valid,client);
+      ctx.notify(attached?`Recovered ${attached} job(s) from ${rec.name}`:"Matching jobs are already tracked or their cases are busy.");
+    }else{
+      void start(ctx,false,valid[0].id,valid);
+      ctx.notify(`Recovering ${valid.length} job(s) from ${rec.name}`);
     }
-  }finally{recovering=false;}
+  }finally{recovering.delete(runnerId);}
 }
 async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const chosen=ctx.getCases().find(c=>c.id===id);
@@ -743,8 +755,10 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const runCases = runs, states = caseStates;
   const markQueued=c=>{states.set(c.id,{status:"queued",key:c.config?JSON.stringify(c.config):null});};
   for(const c of queue)markQueued(c);
+  let initialized;
+  const initialization=new Promise(resolve=>{initialized=resolve;});
   Object.assign(sim,{running:true,aborting:false,error:null,warning:null,cacheWarning:null,summary:"",log:[],progress:null,model:null,active:new Map(),
-    batch:{total:queue.length,finished:0,remoteIds:new Map(),inflight:new Map(),starting:new Set(),recovery:!!recovery},stage:"preparing",startedAt:Date.now()});
+    batch:{total:queue.length,finished:0,remoteIds:new Map(),inflight:new Map(),starting:new Set(),recovery:!!recovery,initialized:initialization},stage:"preparing",startedAt:Date.now()});
   let completed=0, failed=0, stopped=0, partial=0;
   const publish=()=>{ctx.onBadge(simStatus());ctx.refresh();};
   publish();
@@ -1076,6 +1090,26 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       pending.push({id:copy.id,runnerId:copy.runnerId,c:copy});
       pump();publish();
     };
+    sim.batch.attachRecovered=(matches,client)=>{
+      if(sim.aborting||runs!==runCases)return 0;
+      let attached=0;
+      for(const c of matches){
+        const R=rt.get(c.runnerId);
+        if(!R||R.rec.kind!=="remote"||remoteEndpoint(R.rec.url)!==client.url||R.token!==client.token)continue;
+        if(sim.active.has(c.id)||sim.batch.starting.has(c.id)||pending.some(p=>p.id===c.id)||sim.batch.remoteIds.get(c.runnerId)?.has(c.remoteId))continue;
+        const copy=snapshot(c);
+        queue.push(copy);markQueued(copy);sim.batch.total++;
+        if(!sim.batch.remoteIds.has(copy.runnerId))sim.batch.remoteIds.set(copy.runnerId,new Set());
+        sim.batch.remoteIds.get(copy.runnerId).add(copy.remoteId);
+        sim.batch.recovery=true;
+        // These jobs have already been submitted; bypass queue admission and capacity checks.
+        launch(copy.runnerId,[{id:copy.id,runnerId:copy.runnerId,c:copy}]);
+        attached++;
+      }
+      if(attached)publish();
+      return attached;
+    };
+    initialized();
     pump();publish();
     while(tasks.size||(!sim.aborting&&pending.length&&runs===runCases)){
       if(tasks.size){
@@ -1086,6 +1120,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       pump();updateProgress();
     }
     sim.batch.canAdd=()=>false;
+    sim.batch.attachRecovered=null;
   } catch(e){
     sim.error=e.message;
     for(const c of queue)if(states.get(c.id)?.status==="queued"){
@@ -1095,6 +1130,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
     ctx.notify(sim.error,true);
   }
   finally {
+    initialized();
     clearTimeout(sim.stopTimer);clearInterval(tick);
     for(const c of queue)if(states.get(c.id)?.status==="queued")states.set(c.id,{...states.get(c.id),status:"cancelled"});
     const cancelled=queue.length-completed-failed-stopped-partial;
