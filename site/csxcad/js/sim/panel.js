@@ -366,6 +366,7 @@ export async function restoreResults(ctx) {
 const healthNote = new Map(), healthAt = new Map(), needsToken = new Map();
 let currentSlug = "", nextPoll = 0, pollTimer = 0, runnersUI = null;
 function runnerState(r) {
+  if (r.enabled === false) return { ready: false, slots: 0, note: "Runner disabled in the Runners tab" };
   if (r.kind === "browser") {
     const why = OpenEMS.unsupportedReason();
     return { ready: !why, slots: runnerSlots(r), note: why ? (isolationUnavailableReason() || why) : "" };
@@ -410,11 +411,11 @@ async function refreshHealth(id, { maxAge = 0, force = false } = {}) {
 // Remote capacity is shown on both tabs, so poll while either is on the page.
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (!registry.list.some(r => r.kind === "remote")) return;
+  if (!registry.list.some(r => r.kind === "remote" && r.enabled !== false)) return;
   pollTimer = setTimeout(async () => {
     if (!(ui?.box.isConnected || runnersUI?.box.isConnected)) return;
     nextPoll = Date.now() + 3000;
-    await Promise.all(registry.list.filter(r => r.kind === "remote").map(r => refreshHealth(r.id)));
+    await Promise.all(registry.list.filter(r => r.kind === "remote" && r.enabled !== false).map(r => refreshHealth(r.id)));
     updateProgress(); runnersUI?.update();
     schedulePoll();
   }, Math.max(0, nextPoll - Date.now()));
@@ -426,7 +427,7 @@ const canStartCase = id => {
   return eligibleRunners(id).some(r => liveFree(r) > 0);
 };
 const fraction = () => sim.batch ? (sim.batch.finished + [...sim.active.values()].reduce((n,j)=>n+(j.progress?.fraction??0),0)) / sim.batch.total : sim.progress?.fraction ?? 0;
-const runnerLabel = r => { const st = runnerState(r); return r.name + (st.ready ? "" : r.kind === "browser" ? " (unsupported)" : " (offline)"); };
+const runnerLabel = r => { const st = runnerState(r); return r.name + (r.enabled === false ? " (disabled)" : st.ready ? "" : r.kind === "browser" ? " (unsupported)" : " (offline)"); };
 export const simStatus = () => sim.running ? `${Math.min(99,Math.round(Math.min(1,fraction()) * 100))}%` : [...caseStates.values()].some(s=>s.status==="failed"||s.status==="partial") ? "!" : runs.size ? "✓" : "";
 
 // ctx: { getCase() -> {config?, error?, pending?, id, name}, slug, onBadge(text), notify(msg, isError), openRunners() }
@@ -443,7 +444,7 @@ export function renderRunPanel(box, ctx) {
   const readyCount = states.filter(s => s.ready).length;
   const browser = registry.browser();
   const browserState = browser ? runnerState(browser) : null;
-  const browserWhy = browser && !browserState.ready ? browserState.note : null;
+  const browserWhy = browser && browser.enabled !== false && !browserState.ready ? browserState.note : null;
   const isolationBlocked = browserWhy ? isolationUnavailableReason() : null;
   const runBtn = h("button", { type: "button", class: "primary", disabled: !canStartCase(c.id) || !c.config, onclick: () => start(ctx, false, c.id) }, sweep ? "Run case" : "Run");
   const validateBtn = h("button",{type:"button",hidden:!browser,disabled:sim.running||!c.config||!browserState?.ready,onclick:()=>validateMesh(ctx),title:"Run openEMS operator setup only in the browser runner and download the actual discretized PEC edges (VTP)."},"Validate mesh / export PEC");
@@ -471,7 +472,7 @@ export function renderRunPanel(box, ctx) {
     const track=h("div",{class:"sim-case-track",role:"progressbar","aria-label":label,"aria-valuemin":0,"aria-valuemax":100},fill);
     const detail=h("div",{class:"sim-case-detail"});
     const runner=h("select",{class:"sim-case-runner","aria-label":"Runner for "+label,title:"Runner for this case. Auto lets any ready runner take it."},
-      h("option",{value:AUTO,text:"Auto"}),...registry.list.map(r=>h("option",{value:r.id,text:runnerLabel(r)})));
+      h("option",{value:AUTO,text:"Auto"}),...registry.list.map(r=>h("option",{value:r.id,text:runnerLabel(r),disabled:r.enabled===false})));
     runner.value=registry.assignedRunner(currentSlug,c.id);
     runner.addEventListener("change",()=>{registry.assign(currentSlug,c.id,runner.value);updateProgress();});
     const startBtn=h("button",{type:"button",class:"sim-case-start small","aria-label":"Start "+c.id,disabled:!c.config,onclick:()=>start(ctx,false,c.id)},"Start");
@@ -908,7 +909,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   };
   try {
     // Fresh capacity for every remote before deciding where cases go.
-    await Promise.all(registry.list.filter(r=>r.kind==="remote").map(r=>refreshHealth(r.id,{maxAge:5000})));
+    await Promise.all(registry.list.filter(r=>r.kind==="remote"&&r.enabled!==false).map(r=>refreshHealth(r.id,{maxAge:5000})));
     for(const r of registry.list){
       const st=runnerState(r);
       rt.set(r.id,{rec:structuredClone(r),token:registry.token(r.id).trim(),ready:st.ready,slots:st.slots,note:st.note,gpu:r.kind==="remote"&&isGpuRunner(registry.info(r.id))});

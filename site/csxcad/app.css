@@ -922,6 +922,8 @@ dialog .example-list > button { padding:7px 9px; gap:3px; }
 .runner-head {display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;}
 .runner-head .runner-name {flex:1 1 140px;min-width:0;font-weight:600;}
 .runner-kind {padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:var(--ui-small);color:var(--muted);}
+.runner-enable {display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:var(--ui-small);color:var(--muted);cursor:pointer;}
+.runner-enable input {width:auto;margin:0;accent-color:var(--ok);}
 .runner-status {font-size:var(--ui-small);color:var(--muted);}
 .runner-status[data-state="ok"] {color:var(--ok);}
 .runner-status[data-state="bad"] {color:var(--warn);}

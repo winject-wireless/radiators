@@ -20,7 +20,7 @@ const ENGINES = ["cpu", "basic", "webgpu"];
 const priorityOf = v => Math.max(-99, Math.min(99, Math.trunc(Number(v)) || 0));
 
 export function defaultBrowserRunner(hw = 4) {
-  return { id: BROWSER_ID, kind: "browser", name: "Browser", engine: "cpu", pool: Math.max(1, Math.min(hw, 16)), perJob: 2, priority: 0 };
+  return { id: BROWSER_ID, kind: "browser", name: "Browser", engine: "cpu", pool: Math.max(1, Math.min(hw, 16)), perJob: 2, priority: 0, enabled: true };
 }
 // Normalise a stored record so a hand-edited or old entry cannot break the UI.
 export function sanitizeRunner(r, hw = 4) {
@@ -29,9 +29,9 @@ export function sanitizeRunner(r, hw = 4) {
   if (!id) return null;
   if (r.kind === "browser") {
     const pool = Math.min(int(r.pool, Math.max(1, Math.min(hw, 16))), 64);
-    return { id, kind: "browser", name: String(r.name || "Browser").slice(0, 60), engine: ENGINES.includes(r.engine) ? r.engine : "cpu", pool, perJob: Math.min(pool, int(r.perJob, 2)), priority: priorityOf(r.priority) };
+    return { id, kind: "browser", name: String(r.name || "Browser").slice(0, 60), engine: ENGINES.includes(r.engine) ? r.engine : "cpu", pool, perJob: Math.min(pool, int(r.perJob, 2)), priority: priorityOf(r.priority), enabled: r.enabled !== false };
   }
-  if (r.kind === "remote") return { id, kind: "remote", name: String(r.name || "Remote").slice(0, 60), url: String(r.url || ""), perJob: int(r.perJob, 2), priority: priorityOf(r.priority) };
+  if (r.kind === "remote") return { id, kind: "remote", name: String(r.name || "Remote").slice(0, 60), url: String(r.url || ""), perJob: int(r.perJob, 2), priority: priorityOf(r.priority), enabled: r.enabled !== false };
   return null;
 }
 
@@ -48,6 +48,7 @@ export function remoteJobsAvailable(info, perJob) {
 
 // Slots = how many cases may be in flight on this runner at once.
 export function runnerSlots(runner, info) {
+  if (runner.enabled === false) return 0;
   if (runner.kind === "browser") return Math.max(1, Math.floor(runner.pool / runner.perJob));
   if (!info) return 0;
   return isGpuRunner(info) ? gpuSum(info, "slots") : Math.max(0, Math.floor(info.ncpu / runner.perJob));
@@ -68,7 +69,7 @@ export function validateHealth(info) {
 
 // Remote runners a fresh profile starts with, after the browser runner. They run
 // without a token (--demo); a profile that already has a runner list keeps its own.
-export const DEFAULT_REMOTES = [1, 2, 3].map(n => ({ id: "openems-" + n, kind: "remote", name: "OpenEMS " + n, url: "https://therooftoppri.nz/openems-" + n, perJob: 2, priority: 0 }));
+export const DEFAULT_REMOTES = [1, 2, 3].map(n => ({ id: "openems-" + n, kind: "remote", name: "OpenEMS " + n, url: "https://therooftoppri.nz/openems-" + n, perJob: 2, priority: 0, enabled: true }));
 
 export class RunnerRegistry {
   // `local` is localStorage-like ({get,set,remove} with JSON values), `session`
@@ -144,7 +145,7 @@ export class RunnerRegistry {
       this.list.push(r); this.sort(); this.save(); this.emit(); return r;
     }
     const n = this.list.filter(r => r.kind === "remote").length + 1;
-    const r = { id: newId(), kind: "remote", name: "Remote " + n, url: "", perJob: 2, priority: 0 };
+    const r = { id: newId(), kind: "remote", name: "Remote " + n, url: "", perJob: 2, priority: 0, enabled: true };
     this.list.push(r); this.sort(); this.save(); this.emit(); return r;
   }
   remove(id) {

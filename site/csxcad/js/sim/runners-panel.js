@@ -48,6 +48,11 @@ export function renderRunnersPanel(box, ctx, d) {
     });
     return input;
   }
+  function enabledInput(r) {
+    const input = h("input", { type: "checkbox", checked: r.enabled !== false, "aria-label": "Enable runner" });
+    input.addEventListener("change", () => { registry.update(r.id, { enabled: input.checked }); changed(); });
+    return h("label", { class: "runner-enable", title: "Allow this runner to receive new simulations" }, input, "Enabled");
+  }
   const removeButton = r => h("button", { type: "button", class: "small danger", "aria-label": "Remove " + r.name, onclick: () => {
     if (!confirm("Remove runner “" + (registry.get(r.id)?.name ?? r.name) + "”? Cases assigned to it go back to Auto.")) return;
     registry.remove(r.id); changed();
@@ -77,17 +82,18 @@ export function renderRunnersPanel(box, ctx, d) {
     const direct = h("a", { href: location.href, target: "_blank", rel: "noopener noreferrer" }, "Open editor directly (new tab)");
     banner.append(bannerText, retry, direct);
     const el = h("div", { class: "runner-card", "data-runner-id": r.id, "data-kind": "browser" },
-      h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Browser" }), nameInput(r), status, removeButton(r)),
+      h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Browser" }), nameInput(r), enabledInput(r), status, removeButton(r)),
       h("div", { class: "runner-fields" }, field("Engine", engine), field("ncpu_pool", pool), field("ncpu_per_job", perJob), priorityInput(r)),
       detail, banner,
       h("p", { class: "hint", text: "Runs openEMS WebAssembly in this tab; closing the page stops these cases." }));
-    return { el, inputs: [engine, pool, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input")], update() {
-      const st = d.runnerState(registry.get(r.id) ?? r);
-      status.textContent = st.ready ? "Ready" : "Unavailable";
-      status.dataset.state = st.ready ? "ok" : "bad";
+    return { el, inputs: [engine, pool, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input, .runner-enable input")], update() {
+      const rec = registry.get(r.id) ?? r;
+      const st = d.runnerState(rec);
+      status.textContent = rec.enabled === false ? "Disabled" : st.ready ? "Ready" : "Unavailable";
+      status.dataset.state = rec.enabled === false ? "disabled" : st.ready ? "ok" : "bad";
       detail.textContent = st.ready ? st.slots + " concurrent case(s) maximum" : st.note;
       const blockedByIsolation = !st.ready && !!isolationUnavailableReason();
-      banner.hidden = st.ready;
+      banner.hidden = rec.enabled === false || st.ready;
       bannerText.textContent = isolationUnavailableReason() || "Browser simulation needs cross-origin isolation. The editor is preparing the service worker; it will reload once when ready.";
       retry.hidden = blockedByIsolation;
     } };
@@ -154,7 +160,7 @@ export function renderRunnersPanel(box, ctx, d) {
       h("button", { type: "button", class: "small", onclick: async () => { try { await d.recover(r.id); } catch (e) { ctx.notify(e.message, true); } } }, "Recover matching jobs"));
     manage.addEventListener("toggle", () => { if (manage.open) void refreshJobs(); });
     const el = h("div", { class: "runner-card", "data-runner-id": r.id, "data-kind": "remote" },
-      h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Remote" }), nameInput(r), status, removeButton(r)),
+      h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Remote" }), nameInput(r), enabledInput(r), status, removeButton(r)),
       h("div", { class: "runner-fields" }, field("Runner URL", url), field("Access token", token), perJobField, priorityInput(r)),
       h("div", { class: "sim-remote-actions" }, test, connection, capacity),
       h("p", { class: "hint", text: "Remote jobs continue when this page closes. Token survives refresh in this tab; test the connection to recover matching jobs. No per-job RAM cap." }),
@@ -162,8 +168,8 @@ export function renderRunnersPanel(box, ctx, d) {
     function update() {
       const rec = registry.get(r.id) ?? r;
       const st = d.runnerState(rec), info = registry.info(r.id);
-      status.textContent = st.ready ? "Ready" : "Unavailable";
-      status.dataset.state = st.ready ? "ok" : "bad";
+      status.textContent = rec.enabled === false ? "Disabled" : st.ready ? "Ready" : "Unavailable";
+      status.dataset.state = rec.enabled === false ? "disabled" : st.ready ? "ok" : "bad";
       const gpus = info ? remoteGPUs(info) : [];
       // A GPU runner schedules on GPU slots only; the CPU count per job does not apply.
       perJobField.hidden = isGpuRunner(info);
@@ -171,13 +177,13 @@ export function renderRunnersPanel(box, ctx, d) {
       const gpuFree = gpus.reduce((n, d) => n + (Number.isInteger(d.free_slots) ? Math.max(0, d.free_slots) : 0), 0);
       const gpuLabel = gpus.length ? "GPU: " + gpus.map(d => d.name || "device " + d.index).join(", ") + " · " + gpuFree + "/" + gpuSlots + " GPU slot(s) free · " : "";
       connection.textContent = info ? "Connected · Detached jobs" + (gpus.length ? " · GPU engine" : "") + (info.demo ? " · Demo runner, no token" : "") : st.note;
-      capacity.textContent = !info ? "Capacity unavailable"
+      capacity.textContent = rec.enabled === false ? "Not accepting new cases" : !info ? "Capacity unavailable"
         : gpus.length ? gpuLabel.replace(/ · $/, "")
         : "ncpu: " + info.ncpu + " · free CPU: " + info.free_cpu + " · " + remoteJobsAvailable(info, rec.perJob) + " job(s) available";
       if (info && !st.ready) connection.textContent = st.note;
       test.disabled = d.running();
     }
-    return { el, inputs: [url, token, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input")], update };
+    return { el, inputs: [url, token, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input, .runner-enable input")], update };
   }
 
   function rebuild() {
@@ -203,7 +209,7 @@ export function renderRunnersPanel(box, ctx, d) {
   }
   box.append(h("div", { class: "form-section runners" },
     h("div", { class: "sim-run-head" }, h("h3", { text: "Runners" }),
-      h("span", { class: "hint sim-case-hint", text: "Where simulations run. Cases set to Auto use any ready runner; Run all queues them on all of them. Runners are sorted by priority (higher first); equal priorities share the queue." })),
+      h("span", { class: "hint sim-case-hint", text: "Where simulations run. Cases set to Auto use any enabled, ready runner; disabled runners keep their settings and existing jobs. Runners are sorted by priority (higher first); equal priorities share the queue." })),
     h("div", { class: "sim-run-actions" }, addRemote, addBrowser), lock, empty, list));
   const api = { box, update, rebuild };
   box.__runners = api;

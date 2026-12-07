@@ -305,6 +305,26 @@ try {
       await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
       await finished();
       assert.equal(submitted.b.length,4,"higher priority first: "+JSON.stringify(submitted));
+      // Disabled runners keep settings, survive reload, and receive no new work.
+      submitted.a.length=submitted.b.length=0;
+      await blockedPage.locator('[data-dock="runners"]').click();
+      const toggleB=blockedPage.locator('.runner-card[data-kind="remote"]').first();
+      await toggleB.getByRole("checkbox",{name:"Enable runner"}).uncheck();
+      await toggleB.getByText("Disabled",{exact:true}).waitFor();
+      await blockedPage.reload();
+      await blockedPage.locator('[data-dock="runners"]').click();
+      assert.equal(await toggleB.getByRole("checkbox",{name:"Enable runner"}).isChecked(),false,"disabled state survives reload");
+      assert.equal(await toggleB.getByLabel("Runner name").inputValue(),"Runner B");
+      await blockedPage.locator('[data-dock="sim"]').click();
+      assert.equal(await rows.first().locator("select.sim-case-runner option").filter({hasText:"Runner B (disabled)"}).isDisabled(),true);
+      await blockedPage.getByRole("button",{name:"Run all (4)",exact:true}).click();
+      await finished();
+      assert.equal(submitted.a.length,4,"enabled runner receives all cases");
+      assert.equal(submitted.b.length,0,"disabled runner receives no cases");
+      await blockedPage.locator('[data-dock="runners"]').click();
+      await toggleB.getByRole("checkbox",{name:"Enable runner"}).check();
+      await toggleB.getByText("Ready",{exact:true}).waitFor();
+      await blockedPage.locator('[data-dock="sim"]').click();
       // A runner that rejects the submission is skipped; its auto cases move to the other.
       submitted.a.length=submitted.b.length=0;bRejects=true;
       await blockedPage.locator("#sim .sim-case-row").first().locator("select.sim-case-runner").selectOption("auto");
@@ -1000,6 +1020,12 @@ try {
   const hasParallelCPU=await page.evaluate(()=>navigator.hardwareConcurrency>=2);
   await page.locator('[data-dock="runners"]').click();
   const browserCard=page.locator('.runner-card[data-kind="browser"]');
+  await browserCard.getByRole("checkbox",{name:"Enable runner"}).uncheck();
+  await browserCard.getByText("Disabled",{exact:true}).waitFor();
+  await page.locator('[data-dock="sim"]').click();
+  assert.equal(await page.getByRole("button",{name:/^Run all/}).isDisabled(),true,"no enabled runners");
+  await page.locator('[data-dock="runners"]').click();
+  await browserCard.getByRole("checkbox",{name:"Enable runner"}).check();
   await browserCard.getByRole("spinbutton", { name: "CPU pool" }).fill(hasParallelCPU?"2":"1");
   await browserCard.getByRole("spinbutton", { name: "CPU pool" }).press("Tab");
   await browserCard.getByRole("spinbutton", { name: "ncpu_per_job" }).fill("1");
