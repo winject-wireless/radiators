@@ -30,7 +30,7 @@ export class RemoteRunner {
     if(!json)throw Error("Runner returned "+(type||"no content type")+" instead of JSON (HTTP "+response.status+")");
     return response.json();
   }
-  health(){return this.request("/v1/health");}
+  health(timeout){return this.request("/v1/health","GET",undefined,timeout?{timeout}:undefined);}
   jobs(){return this.request("/v1/jobs");}
   async submitBatch(id,pool,jobs){
     // Repeating the same IDs is safe if the HTTP response was lost.

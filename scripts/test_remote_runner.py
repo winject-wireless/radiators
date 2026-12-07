@@ -2,6 +2,7 @@
 import copy
 import http.client
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -49,15 +50,16 @@ class RemoteTests(unittest.TestCase):
         a["max_cells"]=20_000_000  # legacy settings must not impose a ceiling
         self.assertNotIn("--max-cells",server_command(a))
 
-    def test_gpu_engines_need_the_local_executor(self):
+    def test_gpu_reference_needs_the_local_executor(self):
         path=Path(self.temp.name)/"settings"/"config.json"
-        load_config(path)
-        for engine in ("gpu","gpu-reference"):
-            r=subprocess.run([sys.executable,str(Path(__file__).with_name("launch_remote_runner.py")),
-                              "--config",str(path),"--engine",engine,"--executor","docker","--check"],
-                             capture_output=True,text=True)
-            self.assertEqual(r.returncode,1)
-            self.assertIn("set executor to local",r.stderr)
+        cfg=load_config(path)
+        env={**os.environ,"RADIATORS_RUNNER_TOKEN":cfg["token"]}
+        r=subprocess.run([sys.executable,str(Path(__file__).with_name("remote_runner.py")),
+                          "--origin","https://example.com",
+                          "--engine","gpu-reference","--executor","docker","--work-dir",str(path.parent/"work")],
+                         capture_output=True,text=True,env=env)
+        self.assertEqual(r.returncode,2)
+        self.assertIn("gpu-reference needs a solver build with the GPU engine",r.stderr)
 
     def test_limits(self):
         cfg=copy.deepcopy(CONFIG)
@@ -331,6 +333,14 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(options["env"]["RADIATORS_OPENEMS_GPU_DEVICE"],"1")
         self.assertEqual(options["env"]["RADIATORS_OPENEMS_THREADS"],"3")
         self.assertTrue(options["start_new_session"])
+        docker=self.gpu_runner(executor="docker")
+        docker.docker=["docker"]
+        cmd,options=docker.command(j,3,"n")
+        self.assertEqual(cmd[cmd.index("--gpus")+1],"device=1")
+        self.assertIn("OPENEMS_ENGINE=gpu",cmd)
+        self.assertIn("RADIATORS_OPENEMS_GPU_DEVICE=0",cmd)  # the container sees one device
+        self.assertIn("--network=none",cmd)
+        self.assertEqual(options,{})
         reference=self.gpu_runner(engine="gpu-reference")
         self.assertEqual([d["index"] for d in reference.gpu_devices],[0])
 

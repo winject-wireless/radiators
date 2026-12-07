@@ -103,13 +103,21 @@ function claimWhenReady(registration) {
 // page to the activated worker. Requiring control first deadlocked that
 // upgrade — the page never reloaded, so control never changed.
 async function waitForController(registration) {
-  const sw = navigator.serviceWorker;
   const self = new URL("./sw.js", location.href).href;
   const deadline = Date.now() + 90000; // a cold install precaches the whole shell
   while (Date.now() < deadline) {
+    // Also check the registration directly: installation can finish between
+    // observing the worker and subscribing to its statechange/updatefound.
+    // Only this non-isolated bootstrap path may auto-activate a waiting build.
+    const waiting = registration.waiting;
+    if (waiting?.scriptURL === self && waiting.state === "installed") {
+      waiting.postMessage({ type: "skip-waiting" });
+    }
     const active = registration.active;
-    if (!registration.installing && !registration.waiting && active?.state === "activated" &&
-        active.scriptURL === self && (sw.controller === active || sw.controller?.scriptURL !== self)) return;
+    // Activation is sufficient for the next navigation; do not depend on
+    // ServiceWorker wrapper identity or clients.claim reaching this document.
+    if (!registration.installing && !registration.waiting &&
+        active?.state === "activated" && active.scriptURL === self) return;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw Error("The isolation service worker did not take control. Check browser site permissions and reload.");
