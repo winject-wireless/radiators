@@ -66,21 +66,19 @@ export function defaultProbe(record, radius) {
   return [r * Math.sin(t) * Math.cos(p), r * Math.sin(t) * Math.sin(p), r * Math.cos(t)];
 }
 
-// Edges of the sampled theta/phi grid, not the diagonals of the render triangles.
-// A grid with an explicit 360-degree endpoint already closes the azimuth seam.
-export function quadMeshIndices(thetaCount, phi) {
-  const n = phi.length, edges = [];
-  if (!n || !thetaCount) return edges;
+// Angular grid coordinates for each render-triangle corner. Unwrap only
+// triangles crossing the azimuth seam so interpolation never spans the globe.
+export function quadGridCoordinates(indices, phi) {
+  const n = phi.length, coords = [];
+  if (!n) return coords;
   const closed = n > 1 && Math.abs(phi[n - 1] - phi[0] - 360) < 1e-6;
-  for (let i = 0; i < thetaCount; i++) {
-    for (let j = 0; j < n; j++) {
-      const a = i * n + j;
-      if (j + 1 < n) edges.push(a, a + 1);
-      else if (!closed && n > 2) edges.push(a, i * n);
-      if (i + 1 < thetaCount && !(closed && j === n - 1)) edges.push(a, a + n);
-    }
+  for (let k = 0; k < indices.length; k += 3) {
+    const js = [indices[k] % n, indices[k + 1] % n, indices[k + 2] % n];
+    const seam = n > 2 && Math.max(...js) - Math.min(...js) > 1;
+    for (let v = 0; v < 3; v++)
+      coords.push(Math.floor(indices[k + v] / n), seam && js[v] === 0 ? (closed ? n - 1 : n) : js[v]);
   }
-  return edges;
+  return coords;
 }
 
 // Intersect each surface triangle with an axis-aligned plane. Unique edges are

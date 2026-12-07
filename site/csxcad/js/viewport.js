@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement } from "./geometry.js";
-import { planeSegments, quadMeshIndices } from "./sim/radiation.js";
+import { planeSegments, quadGridCoordinates } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -295,6 +295,7 @@ export class Viewport {
         }
         this.updateDiagnosticLabels();
         this.updateOutlineStyle();
+        this._renderRadiationDepth();
         this.renderer.render(this.scene, this.camera);
       }
       requestAnimationFrame(loop);
@@ -477,7 +478,7 @@ export class Viewport {
   applyTheme() {
     this._dirty = true;
     this.scene.background = null;
-    if (this.radiationQuad) this.radiationQuad.material.color.set(css("--text") || "#64748b");
+    if (this.radiationQuad) this.radiationQuad.material.uniforms.lineColor.value.set(css("--text") || "#64748b");
     if (this.grid) this._makeGrid(this.gridSize);
   }
 
@@ -730,6 +731,11 @@ export class Viewport {
       this.radiationQuad.geometry.dispose();
       this.radiationQuad.material.dispose();
       this.radiationQuad = null;
+      this._radiationDepthTarget.dispose();
+      this._radiationDepthTarget = null;
+      this._radiationDepthScene.children[0].material.dispose();
+      this._radiationDepthScene.clear();
+      this._radiationDepthScene = null;
     }
     for (const o of this.radiation.children) {
       o.geometry.dispose();
@@ -779,21 +785,96 @@ export class Viewport {
       return;
     }
     if (!this.radiationQuad) {
-      const { theta_deg, phi_deg } = this._radiationRecord;
-      const geo = new THREE.BufferGeometry();
-      // Identical positions to the colored surface; no radial offset or resampling.
-      geo.setAttribute("position", surface.geometry.attributes.position.clone());
-      geo.setIndex(quadMeshIndices(theta_deg.length, phi_deg));
-      const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-        color: css("--text") || "#64748b", transparent: true, opacity: 0.38,
-        depthWrite: false, depthTest: true, toneMapped: false,
-      }));
-      line.renderOrder = 3;
-      line.name = "Radiation quad mesh";
-      surface.add(line);
-      this.radiationQuad = line;
+      const { phi_deg } = this._radiationRecord;
+      // Rasterize the grid on the exact existing triangles. Interpolated
+      // angular coordinates draw quads, never the triangulation diagonals.
+      const geo = surface.geometry.toNonIndexed();
+      geo.deleteAttribute("normal");
+      geo.deleteAttribute("color");
+      geo.setAttribute("gridCoord", new THREE.Float32BufferAttribute(
+        quadGridCoordinates(surface.geometry.index.array, phi_deg), 2));
+      // Separate depth buffer: hide rear grid fragments without making the
+      // translucent radiation surface occlude CAD, cuts or probe handles.
+      const target = new THREE.WebGLRenderTarget(1, 1, {
+        minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+        depthBuffer: true, stencilBuffer: false,
+      });
+      target.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+      target.depthTexture.minFilter = target.depthTexture.magFilter = THREE.NearestFilter;
+      this._radiationDepthTarget = target;
+      this._radiationDepthScene = new THREE.Scene();
+      this._radiationDepthScene.add(new THREE.Mesh(surface.geometry, new THREE.MeshBasicMaterial({
+        colorWrite: false, side: THREE.DoubleSide,
+      })));
+      const material = new THREE.ShaderMaterial({
+        uniforms: {
+          lineColor: { value: new THREE.Color(css("--text") || "#64748b") },
+          patternDepth: { value: target.depthTexture },
+          bufferSize: { value: new THREE.Vector2(1, 1) },
+          pixelRatio: { value: this.renderer.getPixelRatio() },
+        },
+        vertexShader: `
+          attribute vec2 gridCoord;
+          varying vec2 vGrid;
+          void main() {
+            vGrid = gridCoord;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 lineColor;
+          uniform sampler2D patternDepth;
+          uniform vec2 bufferSize;
+          uniform float pixelRatio;
+          varying vec2 vGrid;
+          // The derivative gives angular cells per CSS pixel. Fade crowded
+          // minor lines, preserving coarser lines on actual sample boundaries.
+          vec2 gridLevel(float stepSize, vec2 rate) {
+            vec2 dist = abs(fract(vGrid / stepSize + 0.5) - 0.5) * stepSize / rate;
+            vec2 stroke = 1.0 - smoothstep(vec2(0.18), vec2(0.85), dist);
+            vec2 density = 1.0 - smoothstep(vec2(1.0/14.0), vec2(1.0/6.0), rate / stepSize);
+            return stroke * density;
+          }
+          void main() {
+            vec2 rate = max(fwidth(vGrid) * pixelRatio, vec2(0.00001));
+            vec2 grid = max(max(gridLevel(1.0, rate), gridLevel(2.0, rate)),
+                            max(gridLevel(4.0, rate), gridLevel(8.0, rate)));
+            float nearest = texture2D(patternDepth, gl_FragCoord.xy / bufferSize).r;
+            float tolerance = max(0.0000005, fwidth(gl_FragCoord.z) * 0.75);
+            if (gl_FragCoord.z > nearest + tolerance) discard;
+            float alpha = max(grid.x, grid.y) * 0.25;
+            if (alpha < 0.005) discard;
+            gl_FragColor = vec4(lineColor, alpha);
+            #include <colorspace_fragment>
+          }
+        `,
+        transparent: true, depthWrite: false, depthTest: true,
+        side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false,
+      });
+      const overlay = new THREE.Mesh(geo, material);
+      overlay.renderOrder = 3;
+      overlay.name = "Radiation quad mesh";
+      surface.add(overlay);
+      this.radiationQuad = overlay;
     }
     this.radiationQuad.visible = true;
+  }
+
+  _renderRadiationDepth() {
+    if (!this.radiationQuad?.visible) return;
+    const renderer = this.renderer, target = this._radiationDepthTarget;
+    const uniforms = this.radiationQuad.material.uniforms;
+    renderer.getDrawingBufferSize(uniforms.bufferSize.value);
+    uniforms.pixelRatio.value = renderer.getPixelRatio();
+    target.setSize(uniforms.bufferSize.value.x, uniforms.bufferSize.value.y);
+    this.camera.updateMatrixWorld();
+    const previous = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(target);
+      renderer.render(this._radiationDepthScene, this.camera);
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
   }
 
   _clearSections() {
@@ -1288,6 +1369,7 @@ export class Viewport {
     this.scene.background = new THREE.Color(css("--viewport-bg") || "#0e1726");
     this._updateClipPlanes();
     this.updateOutlineStyle();
+    this._renderRadiationDepth();
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL("image/png");
     this.scene.background = null;

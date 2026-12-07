@@ -1205,12 +1205,19 @@ try {
   assert.equal(await quad.getAttribute("aria-pressed"), "true");
   assert.ok(await page.evaluate(() => {
     const v = window.__csxcad.viewport, q = v.radiationQuad;
-    return q?.visible && q.isLineSegments && q.parent === v.radiation.children[0] &&
-      q.geometry.index.count > 0 && q.geometry.attributes.position.count === q.parent.geometry.attributes.position.count;
+    return q?.visible && q.isMesh && q.parent === v.radiation.children[0] &&
+      q.geometry.attributes.gridCoord.count === q.geometry.attributes.position.count &&
+      q.geometry.attributes.position.count === q.parent.geometry.index.count &&
+      !!v._radiationDepthTarget?.depthTexture;
   }));
+  await page.waitForFunction(() => {
+    const v = window.__csxcad.viewport;
+    return v._radiationDepthTarget?.width > 1 && v.renderer.getRenderTarget() === null;
+  });
   await pattern.selectOption("-1");
   assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiation.children.length), 0);
   assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiationQuad), null);
+  assert.equal(await page.evaluate(() => window.__csxcad.viewport._radiationDepthTarget), null);
   await pattern.selectOption(selected);
   assert.equal(await page.evaluate(() => window.__csxcad.viewport.radiation.children.length), 1);
   assert.ok(await page.evaluate(() => window.__csxcad.viewport.radiationQuad?.visible));

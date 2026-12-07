@@ -18,7 +18,7 @@ import { checkCase } from "./js/checks.js";
 import { STARTER, SHAPES } from "./js/schema.js";
 import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/scriptcore.js";
 import { buildModel } from "./js/sim/model.js";
-import { sampleDirection, angularValue, defaultProbe, planeSegments, quadMeshIndices } from "./js/sim/radiation.js";
+import { sampleDirection, angularValue, defaultProbe, planeSegments, quadGridCoordinates } from "./js/sim/radiation.js";
 
 // Camera clipping must enclose the visible mesh and preserve target scale.
 {
@@ -622,10 +622,13 @@ const MONOPOLE_FIXTURE = {
   near(sampleDirection(record,defaultProbe(record,100)).directivity,10);
   assert.equal(angularValue(record,[[null,null,null,null],[null,10,0,10],[0,0,0,0]],90,0),null);
   near(angularValue(record,[[null,null,null,null],[null,10,0,10],[0,0,0,0]],90,90),10);
-  // Two angular rings: four edges around each ring, four meridians, no diagonals.
-  assert.deepEqual(quadMeshIndices(2,[0,90,180,270]), [0,1,0,4,1,2,1,5,2,3,2,6,3,0,3,7,4,5,5,6,6,7,7,4]);
-  assert.deepEqual(quadMeshIndices(2,[0,180,360]), [0,1,0,3,1,2,1,4,3,4,4,5]);
-  assert.deepEqual(quadMeshIndices(0,[0,90]), []);
+  // Angular coordinates interpolate within each cell, including the seam.
+  assert.deepEqual(quadGridCoordinates([0,1,4,1,5,4],[0,90,180,270]),
+    [0,0,0,1,1,0,0,1,1,1,1,0]);
+  assert.deepEqual(quadGridCoordinates([3,0,7,0,4,7],[0,90,180,270]),
+    [0,3,0,4,1,3,0,4,1,4,1,3]);
+  assert.deepEqual(quadGridCoordinates([2,0,5],[0,180,360]), [0,2,0,2,1,2]);
+  assert.deepEqual(quadGridCoordinates([],[]), []);
   const positions = [-1,-1,0, 1,-1,0, 1,1,0, -1,1,0];
   const triangles = [0,1,2,0,2,3];
   const cut = planeSegments(positions,triangles,0,0.25);
