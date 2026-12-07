@@ -796,7 +796,7 @@ try {
   await pecBrowserToggle.uncheck();
   await page.locator('[data-dock="sim"]').click();
   assert.equal(await page.getByRole("button",{name:"Validate mesh / export PEC"}).isEnabled(),true);
-  await page.locator('[data-dock="model"]').click();
+  await page.locator('[data-dock="params"]').click();
   // Exercise the real WASM PEC dump, its decoder and indexed viewport geometry.
   await page.locator("#meshToggle").click();
   assert.equal(await page.locator("#pecGenerate").isEnabled(),true);
@@ -837,7 +837,7 @@ try {
   await page.locator("#meshToggle").click();
   await page.locator('[data-dock="runners"]').click();
   await pecBrowserToggle.check();
-  await page.locator('[data-dock="model"]').click();
+  await page.locator('[data-dock="params"]').click();
   console.log("Native PEC preview with browser scheduling disabled and CAD/PEC display modes: PASS");
   // Switching projection must retain the orbit pose and scale at the target.
   const cameraPose = () => page.evaluate(() => {
