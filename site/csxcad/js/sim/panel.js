@@ -746,9 +746,12 @@ async function recoverRemote(ctx){
       if(current.get(c.id)!==key||sim.active.has(c.id)||sim.batch?.starting.has(c.id))continue;
       for(const source of validSources){
         const state=caseStates.get(c.id);
-        const job=source.jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&["queued","starting","running","done"].includes(j.state)&&!(state?.key===key&&state.recoveryJobId===j.id))
+        const job=source.jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&["queued","starting","running","done"].includes(j.state))
           .sort((a,b)=>Number(b.state!=="done")-Number(a.state!=="done")||b.created_at-a.created_at)[0];
         if(!job)continue;
+        // An already processed high-priority copy must not make a lower
+        // priority duplicate eligible on the next polling cycle.
+        if(state?.key===key&&state.recoveryJobId===job.id)break;
         if(job.state==="done"){
           const cached=projectRuns.get(c.id)?.key===key?projectRuns.get(c.id):await cacheGet(key).catch(()=>null);
           if(cached?.remoteJobId===job.id)break;
