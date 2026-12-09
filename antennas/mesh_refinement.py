@@ -100,6 +100,148 @@ def grade_mesh_axes(axes, growth, max_cells, max_intervals=2500):
     return out
 
 
+def grading_partition(base, hard, regions, resolution):
+    base = list(map(float,base))
+    targets = [min([resolution]+[step for lo,hi,step in regions
+                               if hi>lo and lo<b and hi>a])
+               for a,b in zip(base,base[1:])]
+    return sorted(set(list(map(float,hard))+[v for i,v in enumerate(base)
+                  if 0<i<len(base)-1 and targets[i]!=targets[i-1]]))
+
+
+def rebuild_graded_axis(hard, regions, resolution, growth, original, limit=2500):
+    """Mirror rebuildGradedAxis; preserve fixed planes and original minimum."""
+    hard = sorted(set(map(float,hard)))
+    lengths = [b-a for a,b in zip(hard,hard[1:])]
+    n = len(lengths)
+    original = list(map(float,original))
+    floor = min(b-a for a,b in zip(original,original[1:]))
+    if not floor>0 or any(v<floor*(1-1e-8) for v in lengths):
+        return None
+    targets = [min([resolution]+[step for lo,hi,step in regions
+                               if hi>lo and lo<b and hi>a])
+               for a,b in zip(hard,hard[1:])]
+    caps = [min(v,t) for v,t in zip(lengths,targets)]
+    left = [min(v,caps[i-1] if i else v) for i,v in enumerate(caps)]
+    right = [min(v,caps[i+1] if i+1<n else v) for i,v in enumerate(caps)]
+    def span(i):
+        L,T,a,b=lengths[i],targets[i],left[i],right[i]
+        if L<=min(T,a,b)*(1+1e-10):
+            return [L]
+        if L<2*floor*(1-1e-9):
+            return [L] if L<=T*(1+1e-9) else None
+        max_n=min(limit,math.floor(L/floor*(1+1e-9)))
+        min_n=max(2,math.ceil(L/T*(1-1e-12)))
+        if max_n<min_n or T<floor*(1-1e-9):
+            return None
+        # Cap the exponent before evaluating to avoid overflow for long spans.
+        def ramp(v,j):
+            return T if v>=T or j>=math.log(T/v)/math.log(growth) else v*growth**j
+        def upper(k):
+            return [max(floor,min(T,ramp(a,j),ramp(b,k-j-1))) for j in range(k)]
+        # Use sequential summation, matching JS (including Python 3.12+).
+        def total(u):
+            s=0.0
+            for v in u:
+                s+=v
+            return s
+        if total(upper(max_n))<L*(1-1e-10):
+            return None
+        lo,hi=min_n,max_n
+        while lo<hi:
+            mid=(lo+hi)//2
+            if total(upper(mid))>=L*(1-1e-10):
+                hi=mid
+            else:
+                lo=mid+1
+        u=upper(lo)
+        s,base=total(u),lo*floor
+        if base>L*(1+1e-10):
+            return None
+        fraction=min(1,max(0,(L-base)/(s-base))) if s>base else 0
+        return [floor+fraction*(x-floor) for x in u]
+    widths=[span(i) for i in range(n)]
+    if any(w is None for w in widths):
+        return None
+    for _ in range(80):
+        changed=False
+        for i in range(n-1):
+            a,b=widths[i][-1],widths[i+1][0]
+            if a>b*growth*(1+1e-8):
+                cap=max(floor,b*growth)
+                if cap<right[i]*(1-1e-10):
+                    old=right[i]
+                    right[i]=cap
+                    w=span(i)
+                    if w is not None:
+                        widths[i]=w
+                        changed=True
+                    else:
+                        right[i]=old
+            elif b>a*growth*(1+1e-8):
+                cap=max(floor,a*growth)
+                if cap<left[i+1]*(1-1e-10):
+                    old=left[i+1]
+                    left[i+1]=cap
+                    w=span(i+1)
+                    if w is not None:
+                        widths[i+1]=w
+                        changed=True
+                    else:
+                        left[i+1]=old
+        if not changed:
+            break
+        if sum(map(len,widths))>limit:
+            return None
+    if sum(map(len,widths))>limit:
+        return None
+    out=[hard[0]]
+    for i,w in enumerate(widths):
+        v=hard[i]
+        for x in w[:-1]:
+            v+=x
+            out.append(v)
+        out.append(hard[i+1])
+    k=0
+    for i,w in enumerate(widths):
+        for _ in w:
+            step=out[k+1]-out[k]
+            if step<floor*(1-1e-8) or step>targets[i]*(1+1e-8):
+                return None
+            k+=1
+    return out
+
+
+def max_adjacent_growth(axes):
+    worst=1.0
+    for axis in axes:
+        w=[b-a for a,b in zip(axis,axis[1:])]
+        for a,b in zip(w,w[1:]):
+            worst=max(worst,a/b,b/a)
+    return worst
+
+
+def improve_graded_axes(original,partitions,resolution,growth,max_cells):
+    best=grade_mesh_axes(original,growth,max_cells)
+    worst=max_adjacent_growth(best)
+    if worst<=max(growth,math.sqrt(2))*(1+1e-8):
+        return best
+    for trial in range(17):
+        target=growth+trial*0.1
+        if target>=worst*(1+1e-8):
+            break
+        candidate=[rebuild_graded_axis(p["hard"],p["regions"],resolution,target,a)
+                   for a,p in zip(original,partitions)]
+        if any(a is None for a in candidate) or math.prod(len(a)-1 for a in candidate)>max_cells:
+            continue
+        q=max_adjacent_growth(candidate)
+        if q<worst*(1-1e-8):
+            best,worst=candidate,q
+        if q<=target*(1+1e-8):
+            break
+    return best
+
+
 def optional_wire_planes(hard, candidates, regions, resolution):
     """Keep wire endpoint hints unless they create a sub-half-target interval.
 

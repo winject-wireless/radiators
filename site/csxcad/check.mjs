@@ -1113,6 +1113,36 @@ print(json.dumps([grade_mesh_axes(*args) for args in json.load(sys.stdin)]))
   console.log("Global mesh grading budget and native/browser parity: PASS");
 }
 
+// Redistribute generated cells while retaining hard material planes.
+// Test true 1.4 grading and fallback under a tight global cell budget.
+{
+  const {rebuildGradedAxis,improveGradedAxes,gradeMeshAxes,maxAdjacentGrowth}=await import("./js/sim/mesh.js");
+  const hard=[0,1,21,41,42],original=[0,1,11,21,31,41,42],regions=[];
+  const rebuilt=rebuildGradedAxis(hard,regions,20,1.4,original);
+  assert.ok(rebuilt&&hard.every(v=>rebuilt.includes(v)));
+  assert.ok(maxAdjacentGrowth([rebuilt])<=1.4+1e-8);
+  assert.ok(rebuilt.slice(1).every((v,i)=>v-rebuilt[i]>=1-1e-8));
+  const axes=[original,original,original],partitions=axes.map(()=>({hard,regions}));
+  const cases=[216,1000,4000,20000].map(budget=>[axes,partitions,20,1.4,budget]);
+  const native=py(`
+import json,sys
+sys.path.insert(0,"antennas")
+from mesh_refinement import improve_graded_axes
+print(json.dumps([improve_graded_axes(*args) for args in json.load(sys.stdin)]))
+`,cases);
+  cases.forEach((args,i)=>{
+    const out=improveGradedAxes(...args);
+    assert.ok(out.reduce((p,a)=>p*(a.length-1),1)<=args[4]);
+    assert.ok(maxAdjacentGrowth(out)<=maxAdjacentGrowth(gradeMeshAxes(axes,1.4,args[4]))+1e-8);
+    out.forEach((a,j)=>{
+      assert.equal(a.length,native[i][j].length);
+      a.forEach((v,k)=>assert.ok(Math.abs(v-native[i][j][k])<1e-8));
+      assert.ok(hard.every(v=>a.includes(v)));
+    });
+  });
+  console.log("Fixed-plane interval grading, budget fallback and native/browser parity: PASS");
+}
+
 // 10. feed audit and power balance: JS/Python parity -------------------
 {
   const {portDiscretization,conductorAt,powerBalance,losslessMaterials}=await import("./js/sim/port-audit.js");

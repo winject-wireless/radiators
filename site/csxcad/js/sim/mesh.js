@@ -285,6 +285,119 @@ export function gradeMeshAxes(axes,growth,maxCells,maxIntervals=2500){
   return out;
 }
 
+// Partition by actual fixed features and local-spacing changes, not by
+// intermediate cells created by the initial global smoothing pass.
+export function gradingPartition(base,hard,regions,resolution){
+  const targets=diff(base).map((_,i)=>Math.min(resolution,...regions.filter(([lo,hi])=>hi>lo&&lo<base[i+1]&&hi>base[i]).map(r=>r[2])));
+  return uniqueSorted([...hard,...base.filter((_,i)=>i>0&&i<base.length-1&&targets[i]!==targets[i-1])]);
+}
+
+// Rebuild the freely movable cells between fixed planes. An interval uses
+// an envelope growing geometrically from both ends, capped by the local
+// resolution, and is scaled to its exact length without going below the
+// original minimum. Return null rather than violate a fixed constraint.
+export function rebuildGradedAxis(hard,regions,resolution,growth,original,limit=2500){
+  hard=uniqueSorted(hard);
+  const lengths=diff(hard),n=lengths.length,floor=Math.min(...diff(original));
+  if(!(floor>0)||lengths.some(v=>v<floor*(1-1e-8)))return null;
+  const targets=lengths.map((_,i)=>Math.min(resolution,...regions.filter(([lo,hi])=>hi>lo&&lo<hard[i+1]&&hi>hard[i]).map(r=>r[2])));
+  const caps=lengths.map((v,i)=>Math.min(v,targets[i]));
+  const left=caps.map((v,i)=>Math.min(v,i?caps[i-1]:v));
+  const right=caps.map((v,i)=>Math.min(v,i+1<n?caps[i+1]:v));
+  function span(i){
+    const L=lengths[i],T=targets[i],a=left[i],b=right[i];
+    if(L<=Math.min(T,a,b)*(1+1e-10))return [L];
+    if(L<2*floor*(1-1e-9))return L<=T*(1+1e-9)?[L]:null;
+    const maxN=Math.min(limit,Math.floor(L/floor*(1+1e-9)));
+    const minN=Math.max(2,Math.ceil(L/T*(1-1e-12)));
+    if(maxN<minN||T<floor*(1-1e-9))return null;
+    const ramp=(v,j)=>v>=T||j>=Math.log(T/v)/Math.log(growth)?T:v*growth**j;
+    const upper=k=>Array.from({length:k},(_,j)=>Math.max(floor,Math.min(T,ramp(a,j),ramp(b,k-j-1))));
+    const sum=u=>u.reduce((s,x)=>s+x,0);
+    // The envelope sum is nondecreasing in the cell count.
+    if(sum(upper(maxN))<L*(1-1e-10))return null;
+    let lo=minN,hi=maxN;
+    while(lo<hi){
+      const mid=Math.floor((lo+hi)/2);
+      if(sum(upper(mid))>=L*(1-1e-10))hi=mid;else lo=mid+1;
+    }
+    const u=upper(lo),total=sum(u),base=lo*floor;
+    if(base>L*(1+1e-10))return null;
+    const fraction=total>base?Math.min(1,Math.max(0,(L-base)/(total-base))):0;
+    return u.map(x=>floor+fraction*(x-floor));
+  }
+  const widths=lengths.map((_,i)=>span(i));
+  if(widths.some(w=>!w))return null;
+  // Tighten the larger neighboring edge cell until no further change
+  // is possible. Some short, mandatory intervals cannot be split.
+  for(let iter=0;iter<80;iter++){
+    let changed=false;
+    for(let i=0;i<n-1;i++){
+      const a=widths[i][widths[i].length-1],b=widths[i+1][0];
+      if(a>b*growth*(1+1e-8)){
+        const cap=Math.max(floor,b*growth);
+        if(cap<right[i]*(1-1e-10)){
+          const old=right[i];right[i]=cap;
+          const w=span(i);if(w){widths[i]=w;changed=true;}else right[i]=old;
+        }
+      }else if(b>a*growth*(1+1e-8)){
+        const cap=Math.max(floor,a*growth);
+        if(cap<left[i+1]*(1-1e-10)){
+          const old=left[i+1];left[i+1]=cap;
+          const w=span(i+1);if(w){widths[i+1]=w;changed=true;}else left[i+1]=old;
+        }
+      }
+    }
+    if(!changed)break;
+    if(widths.reduce((s,w)=>s+w.length,0)>limit)return null;
+  }
+  if(widths.reduce((s,w)=>s+w.length,0)>limit)return null;
+  const out=[hard[0]];
+  for(let i=0;i<n;i++){
+    let v=hard[i];
+    for(let j=0;j<widths[i].length-1;j++){v+=widths[i][j];out.push(v);}
+    out.push(hard[i+1]);
+  }
+  // Check actual emitted coordinates, including rounding at the hard plane.
+  let k=0;
+  for(let i=0;i<n;i++)for(let j=0;j<widths[i].length;j++,k++){
+    const w=out[k+1]-out[k];
+    if(w<floor*(1-1e-8)||w>targets[i]*(1+1e-8))return null;
+  }
+  return out;
+}
+
+export function maxAdjacentGrowth(axes){
+  let worst=1;
+  for(const axis of axes){
+    const w=diff(axis);
+    for(let j=1;j<w.length;j++)worst=Math.max(worst,w[j]/w[j-1],w[j-1]/w[j]);
+  }
+  return worst;
+}
+
+// Prefer a rebuilt grid only when it actually improves the worst ratio
+// and fits the total cell budget. The existing split-only result is a
+// fallback for tight or inconsistent hard constraints.
+export function improveGradedAxes(original,partitions,resolution,growth,maxCells){
+  const baseline=gradeMeshAxes(original,growth,maxCells);
+  const cells=a=>a.reduce((n,v)=>n*(v.length-1),1);
+  let best=baseline,worst=maxAdjacentGrowth(best);
+  if(worst<=Math.max(growth,Math.SQRT2)*(1+1e-8))return best;
+  // Try the requested ratio first, then relax in small deterministic
+  // increments. Never exceed the quality of the split-only grid.
+  for(let trial=0;trial<=16;trial++){
+    const target=growth+trial*0.1;
+    if(target>=worst*(1+1e-8))break;
+    const candidate=original.map((a,i)=>rebuildGradedAxis(partitions[i].hard,partitions[i].regions,resolution,target,a));
+    if(candidate.some(a=>!a)||cells(candidate)>maxCells)continue;
+    const q=maxAdjacentGrowth(candidate);
+    if(q<worst*(1-1e-8)){best=candidate;worst=q;}
+    if(q<=target*(1+1e-8))break;
+  }
+  return best;
+}
+
 // Boundary: openEMS type (0 PEC, 1 PMC, 2 MUR, 3 PML) and CreateNF2FFBox size
 export function boundaryInfo(bc) {
   if (bc === "PEC") return { type: 0, size: 0, mirror: 1 };
@@ -445,6 +558,7 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
   for(let i=0;i<3;i++)grid.add(i,fixed[i].filter(v=>ds[i]<v&&v<de[i]));
   const boundary = cfg.domain.boundary ?? Array(6).fill("PML_8");
   const bounds = [...geometryBounds, ...sourceBounds];
+  const partitions=[];
   for (let i = 0; i < 3; i++) {
     const axisRegions=[...regions.map(([lo,hi,step])=>[lo[i],hi[i],step]),...objectRegions[i]];
     const seeds=optionalWirePlanes(grid.lines[i],wirePlanes[i],axisRegions,resolution);
@@ -474,14 +588,14 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
       parts.forEach((n, k) => seeds.push(...linspace(margin[k], margin[k + 1], n + 1).slice(1, -1)));
     }
     const baseLines=seeds.length===grid.lines[i].length?lines:SmoothMeshLines(seeds,resolution,growth);
-    if(!axisRegions.length){grid.set(i,baseLines);continue;}
     // Retain enough outer grid planes for the NF2FF surface to remain clear
     // of geometry even if the coarse interior grid is rebuilt.
     const low=boundaryInfo(boundary[2*i]).size,high=boundaryInfo(boundary[2*i+1]).size;
     const hard=[...seeds,...baseLines.slice(0,low+1),...baseLines.slice(baseLines.length-high-1)];
-    grid.set(i,refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(2500,maxCells)));
+    partitions[i]={hard:gradingPartition(baseLines,hard,axisRegions,resolution),regions:axisRegions};
+    grid.set(i,axisRegions.length?refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(2500,maxCells)):baseLines);
   }
-  const graded=gradeMeshAxes(grid.lines,growth,maxCells);
+  const graded=improveGradedAxes(grid.lines,partitions,resolution,growth,maxCells);
   for(let i=0;i<3;i++)grid.set(i,graded[i]);
   const counts = grid.lines.map(l => l.length - 1);
   const cells = counts[0] * counts[1] * counts[2];

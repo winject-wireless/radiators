@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
-from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, grade_mesh_axes, rod_sections
+from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, improve_graded_axes, grading_partition, rod_sections
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -307,6 +307,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
                 mesh.AddLine(axis,line)
     boundary = cfg["domain"].get("boundary", ["PML_8"] * 6)
     bounds = geometry_bounds + source_bounds
+    partitions=[]
     for i, axis in enumerate("xyz"):
         axis_regions=[(lo[i],hi[i],step) for lo,hi,step in regions]+object_regions[i]
         seeds = optional_wire_planes(mesh.GetLines(axis),wire_planes[i],axis_regions,resolution)
@@ -339,12 +340,13 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
         if added:
             mesh.SetLines(axis, sorted(seeds))
             mesh.SmoothMeshLines(axis, resolution, growth)
+        base_lines=list(mesh.GetLines(axis))
+        def boundary_offset(bc):
+            return int(bc[4:])+1 if bc.startswith("PML_") else 2 if bc=="MUR" else 0
+        low,high=boundary_offset(boundary[2*i]),boundary_offset(boundary[2*i+1])
+        hard=seeds+base_lines[:low+1]+base_lines[-high-1:]
+        partitions.append({"hard":grading_partition(base_lines,hard,axis_regions,resolution),"regions":axis_regions})
         if axis_regions:
-            base_lines=list(mesh.GetLines(axis))
-            def boundary_offset(bc):
-                return int(bc[4:])+1 if bc.startswith("PML_") else 2 if bc=="MUR" else 0
-            low,high=boundary_offset(boundary[2*i]),boundary_offset(boundary[2*i+1])
-            hard=seeds+base_lines[:low+1]+base_lines[-high-1:]
             limit=min(2500,int(mesh_cfg.get("max_cells",5000000)))
             refined=refinement_seeds(base_lines,hard,
                        axis_regions,resolution,limit)
@@ -354,7 +356,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
                 require(len(mesh.GetLines(axis))-1<=max(len(base_lines)-1,limit),
                         "Refined mesh axis exceeds cell budget")
     max_cells=int(mesh_cfg.get("max_cells",5000000))
-    graded=grade_mesh_axes([mesh.GetLines(axis) for axis in "xyz"],growth,max_cells)
+    graded=improve_graded_axes([mesh.GetLines(axis) for axis in "xyz"],partitions,resolution,growth,max_cells)
     for axis,lines in zip("xyz",graded):
         mesh.SetLines(axis,lines)
     counts=[len(mesh.GetLines(axis))-1 for axis in "xyz"]
