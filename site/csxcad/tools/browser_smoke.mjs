@@ -259,6 +259,10 @@ try {
         assert.equal(await first.getByLabel("Remote runner URL").isVisible(),false,"collapsed state persists");
         await first.getByRole("button",{name:"Expand OpenEMS 3"}).click();
         assert.equal(await first.getByLabel("Remote runner URL").isVisible(),true);
+        // Use compact cards so the adjacent drop target fits inside the dock.
+        await first.getByRole("button",{name:"Collapse OpenEMS 3"}).click();
+        await freshPage.locator(".runner-card").nth(1).getByRole("button",{name:"Collapse Browser"}).click();
+        await first.getByRole("button",{name:"Reorder OpenEMS 3"}).scrollIntoViewIfNeeded();
         const grab=await first.getByRole("button",{name:"Reorder OpenEMS 3"}).boundingBox();
         const next=await freshPage.locator(".runner-card").nth(1).boundingBox();
         await freshPage.mouse.move(grab.x+grab.width/2,grab.y+grab.height/2);
@@ -266,7 +270,7 @@ try {
         await freshPage.mouse.move(grab.x+grab.width/2,next.y+next.height*.75,{steps:8});
         await freshPage.mouse.up();
         assert.equal(await freshPage.locator(".runner-card .runner-name").nth(1).inputValue(),"OpenEMS 3","pointer drag changes priority");
-        assert.ok(Number(await freshPage.locator(".runner-card").first().getByRole("spinbutton",{name:"Priority"}).inputValue())>Number(await freshPage.locator(".runner-card").nth(1).getByRole("spinbutton",{name:"Priority"}).inputValue()));
+        assert.ok(Number(await freshPage.locator(".runner-card").first().locator('input[aria-label="Priority"]').inputValue())>Number(await freshPage.locator(".runner-card").nth(1).locator('input[aria-label="Priority"]').inputValue()));
       }finally{await fresh.close();}
       console.log("Fresh profile: browser runner plus the three default remote runners: PASS");
     }
