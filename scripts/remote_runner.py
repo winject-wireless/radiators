@@ -60,6 +60,30 @@ def detect_gpus():
     return gpus
 
 
+def failure_reason(log, fallback):
+    """Prefer the final Python exception or an explicit solver error over an exit code."""
+    lines = log.splitlines()
+    # Python prints the exception after its stack frames; searching from the end
+    # reports the last of a chain.
+    for pattern in (r"^(?:[\w.]*\.)?(?:[A-Za-z_]\w*(?:Error|Exception)|Error|Exception|SystemExit|KeyboardInterrupt):\s*(.+)$",
+                    r"(?i)^\s*(?:fatal(?: error)?|error|docker: Error response from daemon)\s*:\s*(.+)$"):
+        for line in reversed(lines):
+            match = re.match(pattern, line)
+            if match:
+                return match.group(1).strip()[:1000]
+    return fallback
+
+
+def log_tail(path):
+    """The last 64 KiB of a job log, or "" before the log exists."""
+    try:
+        with path.open("rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))
+            return f.read(65536).decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+
+
 def checked_number(x, lo, hi, label, integer=False):
     if type(x) not in (int, float) or not math.isfinite(x) or not lo <= x <= hi or (integer and int(x) != x):
         raise ValueError("Invalid " + label)
@@ -464,7 +488,10 @@ class Runner:
             elif proc.returncode == 0 and (path / "out/result.json").is_file():
                 state, error = "done", None
             else:
-                error = f"Native openEMS exited with code {proc.returncode}; inspect log (the solver field data is deleted; start the runner with --keep-field-data to keep it)"
+                outcome = ("completed without a result file" if proc.returncode == 0
+                           else f"exited with code {proc.returncode}")
+                error = failure_reason(log_tail(path / "runner.log"),
+                    f"Native openEMS {outcome}; inspect log (the solver field data is deleted; start the runner with --keep-field-data to keep it)")
         except Exception as exc:
             error = str(exc)
         finally:
@@ -492,13 +519,7 @@ class Runner:
             out = {k: j[k] for k in ("id", "state", "error")}
             out["gpu"] = j.get("gpu")
             out["seconds"] = j.get("seconds", time.monotonic()-j["created"])
-        log = j["path"] / "runner.log"
-        try:
-            with log.open("rb") as f:
-                f.seek(max(0, os.fstat(f.fileno()).st_size-65536))
-                out["log"] = f.read(65536).decode("utf-8", errors="replace")
-        except FileNotFoundError:
-            out["log"] = ""
+        out["log"] = log_tail(j["path"] / "runner.log")
         return out
 
     def result(self, j):
