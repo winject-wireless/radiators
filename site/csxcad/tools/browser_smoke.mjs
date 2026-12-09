@@ -1474,6 +1474,20 @@ try {
   assert.match(await page.locator("#sim .sim-case-hint").textContent(),/#1.*smoke_case=1.*2 cases/);
   const axis=await page.locator(".sweep-axis").first().boundingBox();
   assert.ok(axis.height<52,"Sweep axis is not compact: "+axis.height);
+  const simCollapse=page.getByRole("button",{name:"Collapse Simulation",exact:true});
+  await simCollapse.click();
+  assert.equal(await page.locator("#simRunContent").isVisible(),false);
+  assert.equal(await page.locator("#sim .sim-case-hint").isVisible(),true);
+  await page.getByRole("button",{name:"Expand Simulation",exact:true}).click();
+  assert.equal(await page.locator("#simRunContent").isVisible(),true);
+  const sweepCard=page.locator("#sim .sim-sweep-card");
+  await sweepCard.locator("summary").click();
+  assert.equal(await sweepCard.locator(".sweep-axis").first().isVisible(),false);
+  await page.locator('.mobile-nav [data-sheet="params"]').click();
+  await page.getByRole("button",{name:"Open sweep",exact:true}).click();
+  await sweepCard.locator(".sweep-axis").first().waitFor({state:"visible"});
+  assert.equal(await page.locator("#sim").getByText("Advanced · native CI resources",{exact:true}).count(),0);
+
   assert.deepEqual(errors, []);
   // Real mobile emulation (touch, DPR, mobile viewport), not just a resized
   // desktop window. Compare computed text sizes across form roles.
