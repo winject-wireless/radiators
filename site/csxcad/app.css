@@ -1005,7 +1005,9 @@ dialog .example-list > button { padding:7px 9px; gap:3px; }
 @media (max-width:760px),(max-height:520px) and (max-width:1000px) {
   html { overflow:hidden; }
   body { position:fixed;inset:0 0 auto;height:100vh;height:min(100dvh,var(--app-height,100dvh));max-height:100%;grid-template-rows:auto minmax(0,1fr) auto; }
-  .workspace { min-height:0;overflow:hidden; }
+  /* Offscreen translated sheets must not create a scrollable workspace.
+     overflow:hidden still permits focus/programmatic scrolling into them. */
+  .workspace { min-height:0;overflow:hidden;overflow:clip; }
   .mobile-nav { min-height:0;align-self:end; }
   .panel,.dock-panel,.dock .panel { max-height:100%; }
   body.sheet-peek .panel { max-height:min(46dvh,100%); }
