@@ -2373,8 +2373,15 @@ function renderParams() {
         swept.size ? h("button", { type: "button", title: "Edit swept parameters in Simulation", onclick: () => {
           openSheet("sim");
           requestAnimationFrame(() => {
-            const sweep=document.querySelector("#sim .sim-sweep-card");
-            if(sweep){sweep.open=true;simDisclosure.set("Sweep",true);sweep.scrollIntoView({block:"nearest"});}
+            const panel=$("sim"), sweep=panel.querySelector(".sim-sweep-card");
+            if(sweep){
+              sweep.open=true;
+              simDisclosure.set("Sweep",true);
+              // Scroll only the panel body. scrollIntoView also scrolls the
+              // clipped workspace while a mobile sheet is transitioning.
+              const top=sweep.getBoundingClientRect().top-panel.getBoundingClientRect().top;
+              panel.scrollTop+=top;
+            }
           });
         } }, "Open sweep") : null),
       h("details", { class: "param-help" }, h("summary", { text: "Expression syntax" }),

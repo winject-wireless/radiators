@@ -1492,6 +1492,18 @@ try {
   await page.locator('.mobile-nav [data-sheet="params"]').click();
   await page.getByRole("button",{name:"Open sweep",exact:true}).click();
   await sweepCard.locator(".sweep-axis").first().waitFor({state:"visible"});
+  // The shortcut must scroll the panel, never its clipped workspace.
+  await page.waitForFunction(()=>{
+    const workspace=document.querySelector(".workspace"), panel=document.querySelector("#panelSim");
+    return document.body.dataset.sheet==="sim" &&
+      Math.abs(panel.getBoundingClientRect().bottom-workspace.getBoundingClientRect().bottom)<2;
+  });
+  const sweepLayout=await page.evaluate(()=>{
+    const workspace=document.querySelector(".workspace"),body=document.querySelector("#sim");
+    const summary=body.querySelector(".sim-sweep-card > summary").getBoundingClientRect(),r=body.getBoundingClientRect();
+    return {workspaceScroll:workspace.scrollTop,pageScroll:window.scrollY,summaryVisible:summary.top>=r.top-2&&summary.bottom<=r.bottom+2};
+  });
+  assert.deepEqual(sweepLayout,{workspaceScroll:0,pageScroll:0,summaryVisible:true},"Params → Open sweep must preserve mobile sheet layout");
   assert.equal(await page.locator("#sim").getByText("Advanced · native CI resources",{exact:true}).count(),0);
 
   assert.deepEqual(errors, []);
