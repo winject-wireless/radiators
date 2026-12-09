@@ -115,6 +115,19 @@ export class RunnerRegistry {
   }
   // Priority order: highest first, otherwise the order the runners were added.
   sort() { this.list.sort((a, b) => b.priority - a.priority); }
+  // A deliberate drag establishes strict priorities in displayed order.
+  // Ordinary numeric edits can still create ties for load sharing.
+  move(id, index) {
+    const from = this.list.findIndex(r => r.id === id);
+    if (from < 0 || !Number.isInteger(index) || this.list.length > 199) return false;
+    const to = Math.max(0, Math.min(this.list.length - 1, index));
+    if (from === to) return false;
+    const [runner] = this.list.splice(from, 1);
+    this.list.splice(to, 0, runner);
+    const top = Math.min(99, this.list.length - 1);
+    this.list = this.list.map((rec, i) => ({ ...rec, priority: top - i }));
+    this.save(); this.emit(); return true;
+  }
   save() { this.local.set(LIST_KEY, this.list); }
   loadTokens() {
     let stored = {};

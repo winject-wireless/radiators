@@ -10,6 +10,13 @@ export function renderRunnersPanel(box, ctx, d) {
   if (box.__runners) return box.__runners;
   const { registry, h } = d;
   const refs = new Map();
+  const collapsedKey = "radiators.runners.collapsed";
+  let collapsed = new Set();
+  try { const saved=JSON.parse(localStorage.getItem(collapsedKey)); if(Array.isArray(saved))collapsed=new Set(saved); } catch { /* storage unavailable */ }
+  function saveCollapsed() {
+    try { localStorage.setItem(collapsedKey, JSON.stringify([...collapsed])); } catch { /* storage unavailable */ }
+  }
+  let drag = null;
   const list = h("div", { class: "runner-list" });
   const empty = h("p", { class: "hint", text: "No runners. Add the browser runner or a remote runner to run simulations." });
   const addRemote = h("button", { type: "button", onclick: () => { registry.add("remote"); changed(); } }, "Add remote runner");
@@ -26,13 +33,85 @@ export function renderRunnersPanel(box, ctx, d) {
     input.addEventListener("change", () => onchange(input));
     return input;
   }
-  const PRIORITY_HINT = "Higher runs first; equal priorities share the queue. The list is sorted by priority.";
+  const PRIORITY_HINT = "Higher runs first; equal priorities share the queue.";
+  function syncOrder() {
+    registry.list.forEach((rec, i) => {
+      const card = refs.get(rec.id);
+      if(card && card.el !== list.children[i])list.insertBefore(card.el,list.children[i]||null);
+      const priority = card?.el.querySelector('input[aria-label="Priority"]');
+      if(priority)priority.value=rec.priority;
+      if(card)card.rank.textContent=String(i+1);
+    });
+  }
+  function moveRunner(id, index) {
+    if(d.running() || !registry.move(id,index))return;
+    syncOrder(); update(); d.schedulePoll(); ctx.refresh();
+  }
+  function clearDrag() {
+    if(!drag)return;
+    for(const card of refs.values())card.el.classList.remove("runner-dragging","runner-drop-before","runner-drop-after");
+    drag=null;
+  }
+  function decorate(r, el, details, summary) {
+    const head=el.querySelector(".runner-head");
+    const rank=h("span",{class:"runner-rank",text:String(registry.list.findIndex(x=>x.id===r.id)+1)});
+    const grip=h("button",{type:"button",class:"runner-grip","aria-label":"Reorder "+r.name,title:"Drag to change priority; use arrow keys to move"},"⠿");
+    const toggle=h("button",{type:"button",class:"runner-collapse","aria-controls":details.id});
+    const setCollapsed=value=>{
+      if(value)collapsed.add(r.id);else collapsed.delete(r.id);
+      details.hidden=value;
+      toggle.textContent=value?"▸":"▾";
+      toggle.setAttribute("aria-expanded",String(!value));
+      toggle.setAttribute("aria-label",(value?"Expand ":"Collapse ")+(registry.get(r.id)?.name||r.name));
+      el.classList.toggle("runner-collapsed",value);
+    };
+    toggle.addEventListener("click",()=>{setCollapsed(!collapsed.has(r.id));saveCollapsed();});
+    grip.addEventListener("keydown",e=>{
+      if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key)||d.running())return;
+      e.preventDefault();
+      const i=registry.list.findIndex(x=>x.id===r.id);
+      moveRunner(r.id,e.key==="Home"?0:e.key==="End"?registry.list.length-1:i+(e.key==="ArrowUp"?-1:1));
+      grip.focus();
+    });
+    grip.addEventListener("pointerdown",e=>{
+      if(e.button!==0||d.running()||drag)return;
+      drag={id:r.id,pointer:e.pointerId,startY:e.clientY,index:registry.list.findIndex(x=>x.id===r.id),moved:false};
+      grip.setPointerCapture(e.pointerId);
+    });
+    grip.addEventListener("pointermove",e=>{
+      if(!drag||drag.id!==r.id||drag.pointer!==e.pointerId)return;
+      if(!drag.moved&&Math.abs(e.clientY-drag.startY)<5)return;
+      drag.moved=true;
+      el.classList.add("runner-dragging");
+      const from=registry.list.findIndex(x=>x.id===r.id);
+      let target=from;
+      const others=registry.list.filter(x=>x.id!==r.id);
+      target=others.findIndex(x=>{const rect=refs.get(x.id).el.getBoundingClientRect();return e.clientY<rect.top+rect.height/2;});
+      if(target<0)target=others.length;
+      drag.index=target;
+      for(const card of refs.values())card.el.classList.remove("runner-drop-before","runner-drop-after");
+      if(target!==from){
+        const other=others[target]||others.at(-1);
+        refs.get(other?.id)?.el.classList.add(target===others.length?"runner-drop-after":"runner-drop-before");
+      }
+    });
+    grip.addEventListener("pointerup",e=>{
+      if(!drag||drag.id!==r.id||drag.pointer!==e.pointerId)return;
+      const {index,moved}=drag;clearDrag();
+      if(moved)moveRunner(r.id,index);
+    });
+    grip.addEventListener("pointercancel",clearDrag);
+    grip.addEventListener("lostpointercapture",clearDrag);
+    head.prepend(grip,rank,toggle);
+    el.append(summary,details);
+    setCollapsed(collapsed.has(r.id));
+    return {rank,grip,toggle};
+  }
   function priorityInput(r) {
     const input = numberInput("Priority", r.priority, -99, 99, () => {
       const next = registry.update(r.id, { priority: input.value });
       input.value = next.priority;
-      for (const rec of registry.list) { const card = refs.get(rec.id); if (card && card.el !== list.children[registry.list.indexOf(rec)]) list.insertBefore(card.el, list.children[registry.list.indexOf(rec)]); }
-      d.schedulePoll(); ctx.refresh();
+      syncOrder(); d.schedulePoll(); ctx.refresh();
     });
     input.title = PRIORITY_HINT;
     return field("Priority", input);
@@ -42,7 +121,11 @@ export function renderRunnersPanel(box, ctx, d) {
     input.addEventListener("change", () => {
       const next = registry.update(r.id, { name: input.value.trim() || (r.kind === "browser" ? "Browser" : "Remote") });
       input.value = next.name;
-      input.closest(".runner-card")?.querySelector("button.danger")?.setAttribute("aria-label", "Remove " + next.name);
+      const card=input.closest(".runner-card");
+      card?.querySelector("button.danger")?.setAttribute("aria-label", "Remove " + next.name);
+      card?.querySelector(".runner-grip")?.setAttribute("aria-label","Reorder "+next.name);
+      const toggle=card?.querySelector(".runner-collapse");
+      if(toggle)toggle.setAttribute("aria-label",(collapsed.has(r.id)?"Expand ":"Collapse ")+next.name);
       ctx.refresh();
     });
     return input;
@@ -54,7 +137,7 @@ export function renderRunnersPanel(box, ctx, d) {
   }
   const removeButton = r => h("button", { type: "button", class: "small danger", "aria-label": "Remove " + r.name, onclick: () => {
     if (!confirm("Remove runner “" + (registry.get(r.id)?.name ?? r.name) + "”? Cases assigned to it go back to Auto.")) return;
-    registry.remove(r.id); changed();
+    registry.remove(r.id); collapsed.delete(r.id); saveCollapsed(); changed();
   } }, "Remove");
 
   function browserCard(r) {
@@ -81,16 +164,17 @@ export function renderRunnersPanel(box, ctx, d) {
     const direct = h("a", { href: location.href, target: "_blank", rel: "noopener noreferrer" }, "Open editor directly (new tab)");
     banner.append(bannerText, retry, direct);
     const el = h("div", { class: "runner-card", "data-runner-id": r.id, "data-kind": "browser" },
-      h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Browser" }), nameInput(r), enabledInput(r), status, removeButton(r)),
+      h("div", { class: "runner-head" }, nameInput(r), h("span", { class: "runner-kind", text: "Browser" }), enabledInput(r), status));
+    const details=h("div",{class:"runner-details",id:"runner-details-"+r.id},
       h("div", { class: "runner-fields" }, field("Engine", engine), field("ncpu_pool", pool), field("ncpu_per_job", perJob), priorityInput(r)),
-      detail, banner,
-      h("p", { class: "hint", text: "Runs openEMS WebAssembly in this tab; closing the page stops these cases." }));
-    return { el, inputs: [engine, pool, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input, .runner-enable input")], update() {
+      banner,h("div",{class:"runner-detail-actions"},removeButton(r)));
+    const chrome=decorate(r,el,details,h("div",{class:"runner-summary"},detail));
+    return { el, ...chrome, inputs: [chrome.grip,engine, pool, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input, .runner-enable input")], update() {
       const rec = registry.get(r.id) ?? r;
       const st = d.runnerState(rec);
       status.textContent = rec.enabled === false ? "Disabled" : st.ready ? "Ready" : "Unavailable";
       status.dataset.state = rec.enabled === false ? "disabled" : st.ready ? "ok" : "bad";
-      detail.textContent = st.ready ? st.slots + " concurrent case(s) maximum" : st.note;
+      detail.textContent = st.ready ? rec.engine.toUpperCase()+" · "+rec.pool+" CPU pool · "+st.slots+" concurrent case(s) maximum" : st.note;
       const blockedByIsolation = !st.ready && !!isolationUnavailableReason();
       banner.hidden = rec.enabled === false || st.ready;
       bannerText.textContent = isolationUnavailableReason() || "Browser simulation needs cross-origin isolation. The editor is preparing the service worker; it will reload once when ready.";
@@ -125,10 +209,11 @@ export function renderRunnersPanel(box, ctx, d) {
     } }, "Test connection");
     const specs = h("p", { class: "hint" });
     const el = h("div", { class: "runner-card", "data-runner-id": r.id, "data-kind": "remote" },
-      h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Remote" }), nameInput(r), enabledInput(r), status, removeButton(r)),
+      h("div", { class: "runner-head" }, nameInput(r), h("span", { class: "runner-kind", text: "Remote" }), enabledInput(r), status));
+    const details=h("div",{class:"runner-details",id:"runner-details-"+r.id},
       h("div", { class: "runner-fields" }, field("Runner URL", url), field("Access token", token), perJobField, priorityInput(r)),
-      h("div", { class: "sim-remote-actions" }, test, connection, capacity),
-      specs);
+      specs,h("div",{class:"runner-detail-actions"},test,removeButton(r)));
+    const chrome=decorate(r,el,details,h("div",{class:"runner-summary"},connection,capacity));
     function update() {
       const rec = registry.get(r.id) ?? r;
       const st = d.runnerState(rec), info = registry.info(r.id);
@@ -153,11 +238,11 @@ export function renderRunnersPanel(box, ctx, d) {
       if (info && !st.ready) connection.textContent = st.note;
       test.disabled = d.running();
     }
-    return { el, inputs: [url, token, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input, .runner-enable input")], update };
+    return { el, ...chrome, inputs: [chrome.grip,url, token, perJob, ...el.querySelectorAll(".runner-name, button.danger, .runner-field input, .runner-enable input")], update };
   }
 
   function rebuild() {
-    list.replaceChildren(); refs.clear();
+    clearDrag(); list.replaceChildren(); refs.clear();
     for (const r of registry.list) {
       const card = r.kind === "browser" ? browserCard(r) : remoteCard(r);
       refs.set(r.id, card); list.append(card.el);
@@ -166,6 +251,7 @@ export function renderRunnersPanel(box, ctx, d) {
   }
   function update() {
     const running = d.running();
+    if(running)clearDrag();
     for (const r of registry.list) {
       const card = refs.get(r.id);
       if (!card) continue;
@@ -179,7 +265,7 @@ export function renderRunnersPanel(box, ctx, d) {
   }
   box.append(h("div", { class: "form-section runners" },
     h("div", { class: "sim-run-head" }, h("h3", { text: "Runners" }),
-      h("span", { class: "hint sim-case-hint", text: "Where simulations run. Cases set to Auto use any enabled, ready runner; disabled runners keep their settings and existing jobs. Runners are sorted by priority (higher first); equal priorities share the queue." })),
+      h("span", { class: "hint sim-case-hint", text: "Highest priority first" })),
     h("div", { class: "sim-run-actions" }, addRemote, addBrowser), lock, empty, list));
   const api = { box, update, rebuild };
   box.__runners = api;

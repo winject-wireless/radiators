@@ -245,6 +245,28 @@ try {
         assert.deepEqual(urls,[1,2,3].map(n=>"https://therooftoppri.nz/openems-"+n));
         await freshPage.locator('.runner-card[data-kind="remote"]').last().getByText("Connected · Detached jobs · Demo runner, no token").waitFor();
         assert.deepEqual([...seen].sort(),["openems-1/v1","openems-2/v1","openems-3/v1"],"every default runner is probed without a token");
+        const last=freshPage.locator('.runner-card[data-kind="remote"]').last();
+        await last.getByRole("button",{name:"Collapse OpenEMS 3"}).click();
+        assert.equal(await last.getByLabel("Remote runner URL").isVisible(),false);
+        assert.equal(await last.getByText(/free CPU:/).isVisible(),true,"capacity stays visible when collapsed");
+        const grip=last.getByRole("button",{name:"Reorder OpenEMS 3"});
+        await grip.press("Home");
+        assert.equal(await freshPage.locator(".runner-card .runner-name").first().inputValue(),"OpenEMS 3");
+        await freshPage.reload();
+        await freshPage.locator('[data-dock="runners"]').click();
+        const first=freshPage.locator(".runner-card").first();
+        assert.equal(await first.locator(".runner-name").inputValue(),"OpenEMS 3","drag priority persists");
+        assert.equal(await first.getByLabel("Remote runner URL").isVisible(),false,"collapsed state persists");
+        await first.getByRole("button",{name:"Expand OpenEMS 3"}).click();
+        assert.equal(await first.getByLabel("Remote runner URL").isVisible(),true);
+        const grab=await first.getByRole("button",{name:"Reorder OpenEMS 3"}).boundingBox();
+        const next=await freshPage.locator(".runner-card").nth(1).boundingBox();
+        await freshPage.mouse.move(grab.x+grab.width/2,grab.y+grab.height/2);
+        await freshPage.mouse.down();
+        await freshPage.mouse.move(grab.x+grab.width/2,next.y+next.height*.75,{steps:8});
+        await freshPage.mouse.up();
+        assert.equal(await freshPage.locator(".runner-card .runner-name").nth(1).inputValue(),"OpenEMS 3","pointer drag changes priority");
+        assert.ok(Number(await freshPage.locator(".runner-card").first().getByRole("spinbutton",{name:"Priority"}).inputValue())>Number(await freshPage.locator(".runner-card").nth(1).getByRole("spinbutton",{name:"Priority"}).inputValue()));
       }finally{await fresh.close();}
       console.log("Fresh profile: browser runner plus the three default remote runners: PASS");
     }
