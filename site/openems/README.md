@@ -78,4 +78,5 @@ lines for this reason).
 (GPLv3 / LGPLv3) and are distributed under the **GPLv3**. Their corresponding
 source is the upstream commits pinned in `wasm/openems/versions.env`, plus
 `wasm/openems/patches/`, `wasm/openems/glue/` and the build scripts. The
-JavaScript files in this directory are MIT, like the rest of radiators.
+JavaScript files in this directory are GPL-3.0-or-later, like the rest of
+radiators.
