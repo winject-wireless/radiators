@@ -855,6 +855,11 @@ for (const [shape, def] of Object.entries(SHAPES)) assert.ok(tessellate({ shape,
   resolved.mesh.refinements=[{start:[-3,-3,-2],stop:[3,3,5],resolution_mm:.5}];
   assert.ok(!feedWarnings(resolved).some(x=>x.includes("point/tip")),
     "resolving the shell wall restores a sound contact");
+  // The threshold is half a cell: the 0.5 mm wall survives 0.8 mm cells (more
+  // than half a cell of metal, less than a whole one) but not 1.2 mm cells.
+  const cells=mm=>{const c=structuredClone(test);c.mesh.refinements=[{start:[-3,-3,-2],stop:[3,3,5],resolution_mm:mm}];return feedWarnings(c).some(x=>x.includes("point/tip"));};
+  assert.equal(cells(.8),false,"metal past half a cell keeps the contact");
+  assert.equal(cells(1.2),true,"metal short of half a cell may lose it");
   // Exact user's hemispherical shell with a missing lower terminal.
   const dome=expandScripts({materials:[{name:"pec-metal",type:"pec"}],geometry:[{name:"d_cap",script:"hemisphere",args:{center:[0,0,4],axis:[0,0,-1],radius:2,thickness:.5,rings:10,segments:32,material:"pec-metal"}}]},editorRun).geometry[0];
   test.geometry[1]=dome;
