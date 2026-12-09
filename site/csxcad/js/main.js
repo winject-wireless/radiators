@@ -1192,13 +1192,33 @@ function renderSim() {
   renderRunnersTab($("runners"),simContext);
   const max=h("button", {type:"button",class:"icon head-btn sim-max-btn",title:"Maximize (Esc to restore)","aria-label":"Maximize simulation panel",
     onclick:()=>setSimMax(!state.simMax)},icon(state.simMax?"minimize":"maximize"));
-  runArea.querySelector(".sim-run-head")?.append(max);
+  const runHead=runArea.querySelector(".sim-run-head");
+  if(runHead){
+    const body=h("div",{id:"simRunContent"});
+    while(runHead.nextSibling)body.append(runHead.nextSibling);
+    runHead.parentElement.append(body);
+    const toggle=h("button",{type:"button",class:"icon head-btn sim-run-collapse","aria-controls":body.id});
+    const setOpen=open=>{
+      body.hidden=!open;
+      simDisclosure.set("Simulation",open);
+      toggle.setAttribute("aria-expanded",String(open));
+      const label=open?"Collapse Simulation":"Expand Simulation";
+      toggle.setAttribute("aria-label",label);
+      toggle.title=label;
+      toggle.textContent=open?"▾":"▸";
+    };
+    toggle.addEventListener("click",()=>setOpen(body.hidden));
+    setOpen(simDisclosure.get("Simulation")??true);
+    runHead.prepend(toggle);
+    runHead.append(max);
+  }
   const settings=h("div",{class:"sim-settings"});
   inspectSim(settings,h("span"));
   renderMeshSettings();
   const grid=h("div",{class:"sim-layout"});
   const sweep=renderSweep(d,new Set(Object.keys(state.doc.sweep?.parameters||{})));
   sweep.classList.add("sim-setup-card","sim-sweep-card");
+  sweep.open=simDisclosure.get("Sweep")??true;
   grid.append(sweep);
   for(const el of [...settings.children]){
     if(el.matches("details")){
@@ -2188,11 +2208,7 @@ function inspectSim(box, title) {
     h("details", { class: "form-section" }, h("summary", { text: "Solver settings" }),
       row("Max timesteps", numField(["solver", "max_timesteps"], { optional: true, def: 20000, int: true, aria: "Max timesteps" })),
       row("End criteria", endCriteriaField()),
-      h("p", { class: "hint", text: "Enter a linear ratio (0.0001) or append dB (−40 dB). JSON stores the linear ratio; lower is stricter." })),
-    h("details", { class: "form-section" }, h("summary", { text: "Advanced · native CI resources" }),
-      h("p", { class: "hint", text: "Native CI / exported JSON only. Browser and remote execution use the CPU controls above; the updated remote runner has no RAM cap." }),
-      row("CPUs", numField(["solver", "resources", "cpus"], { optional: true, aria: "CPUs" })),
-      row("Memory", numField(["solver", "resources", "memory_gib"], { optional: true, unit: "GiB", aria: "Memory" }))));
+      h("p", { class: "hint", text: "Enter a linear ratio (0.0001) or append dB (−40 dB). JSON stores the linear ratio; lower is stricter." })));
 }
 
 function fitDomain() {
@@ -2363,7 +2379,10 @@ function renderParams() {
         h("button", { type: "button", onclick: () => edit(dd => { dd.parameters ??= {}; dd.parameters[uniqueParam(dd, "p")] = 1; }) }, "+ Parameter"),
         swept.size ? h("button", { type: "button", title: "Edit swept parameters in Simulation", onclick: () => {
           openSheet("sim");
-          requestAnimationFrame(() => document.querySelector("#sim .sim-sweep-card")?.scrollIntoView({block:"nearest"}));
+          requestAnimationFrame(() => {
+            const sweep=document.querySelector("#sim .sim-sweep-card");
+            if(sweep){sweep.open=true;simDisclosure.set("Sweep",true);sweep.scrollIntoView({block:"nearest"});}
+          });
         } }, "Open sweep") : null),
       h("details", { class: "param-help" }, h("summary", { text: "Expression syntax" }),
         h("p", { class: "hint" }, "Enter a number ", h("code",{text:"2.45"}), ", parameter ", h("code",{text:"gap"}), ", or expression ", h("code",{text:"2*gap + 1"}), "."),
@@ -2430,7 +2449,7 @@ const niceStep = x => { const p = Math.pow(10, Math.floor(Math.log10(x))); retur
 
 function renderSweep(d, swept) {
   const doc = state.doc;
-  const sec = h("div", { class: "form-section" }, h("h3", { text: "Sweep" }));
+  const sec = h("details", { class: "form-section", "data-sim-section":"Sweep" }, h("summary", { text: "Sweep" }));
   const on = h("input", { type: "checkbox" });
   on.checked = !!doc.sweep;
   on.addEventListener("change", () => edit(dd => {
