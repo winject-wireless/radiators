@@ -1,6 +1,5 @@
 // Runners tab: the list of places simulations can run. Each card edits one
 // runner of the registry (runners.js); the Simulation tab only picks among them.
-import { RemoteRunner } from "./remote.js";
 import { remoteGPUs, isGpuRunner, remoteJobsAvailable } from "./runners.js";
 import { registerServiceWorker, isolationUnavailableReason } from "../platform.js";
 
@@ -120,51 +119,17 @@ export function renderRunnersPanel(box, ctx, d) {
     token.addEventListener("input", () => { registry.setToken(r.id, token.value); update(); soon(); });
     const test = h("button", { type: "button", onclick: async () => {
       test.disabled = true;
-      try { await d.refreshHealth(r.id, { force: true }); update(); ctx.refresh(); if (registry.info(r.id)) await d.recover(r.id); }
+      try { await d.refreshHealth(r.id, { force: true }); update(); ctx.refresh(); if (registry.info(r.id)) await d.recover(); }
       catch (e) { ctx.notify(e.message, true); }
       finally { test.disabled = d.running(); }
     } }, "Test connection");
-    const serverJobs = h("div", { class: "sim-case-list" });
-    const manage = h("details", { class: "result-case-log" }, h("summary", { text: "Server jobs / recovery" }), serverJobs);
-    const refreshJobs = async () => {
-      serverJobs.replaceChildren(h("p", { class: "hint", text: "Loading server jobs…" }));
-      if (!registry.token(r.id).trim() && !registry.info(r.id)?.demo) { serverJobs.replaceChildren(h("p", { class: "hint", text: "Enter the runner's access token first." })); return; }
-      try {
-        const rec = registry.get(r.id);
-        const client = new RemoteRunner(rec.url, registry.token(r.id));
-        const data = await client.jobs();
-        serverJobs.replaceChildren();
-        if (!data.jobs.length) serverJobs.append(h("p", { class: "hint", text: "No retained server jobs." }));
-        for (const job of data.jobs) {
-          const terminal = ["done", "failed", "cancelled"].includes(job.state);
-          const cancel = h("button", { type: "button", class: "small danger", disabled: !terminal && job.cancel_requested, onclick: async () => {
-            if (terminal && !confirm("Delete this server job and its stored results?")) return;
-            cancel.disabled = true;
-            try { if (terminal) await client.purgeJob(job.id); else await client.cancelJob(job.id); await refreshJobs(); }
-            catch (e) { cancel.disabled = false; ctx.notify(e.message, true); }
-          } }, terminal ? "Delete" : job.cancel_requested ? "Cancelling…" : "Cancel");
-          const download = job.state === "done" ? h("button", { type: "button", class: "small", onclick: async () => {
-            try {
-              const result = await client.request("/v1/jobs/" + job.id + "/result", "GET", undefined, { timeout: 600000 });
-              const href = URL.createObjectURL(new Blob([JSON.stringify(result)], { type: "application/json" }));
-              const a = h("a", { href, download: job.id + ".result.json" }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(href), 4000);
-            } catch (e) { ctx.notify(e.message, true); }
-          } }, "Download raw result") : null;
-          serverJobs.append(h("div", { class: "sim-case-row" },
-            h("div", { class: "sim-case-top" }, h("strong", { class: "sim-case-name", text: job.name || job.id.slice(0, 8) }), h("span", { text: job.state }), download, cancel),
-            h("div", { class: "hint", text: job.id.slice(0, 8) + " · " + (Number.isInteger(job.gpu) ? "GPU " + job.gpu : job.cpus + " CPUs") + " · last poll " + job.last_contact_seconds + " s ago" })));
-        }
-      } catch (e) { serverJobs.replaceChildren(h("p", { class: "note warn", text: e.message + " — update runner if job listing is unsupported." })); }
-    };
-    manage.append(h("button", { type: "button", class: "small", onclick: refreshJobs }, "Refresh jobs"),
-      h("button", { type: "button", class: "small", onclick: async () => { try { await d.recover(r.id); } catch (e) { ctx.notify(e.message, true); } } }, "Recover matching jobs"));
-    manage.addEventListener("toggle", () => { if (manage.open) void refreshJobs(); });
+    const specs = h("p", { class: "hint" });
     const el = h("div", { class: "runner-card", "data-runner-id": r.id, "data-kind": "remote" },
       h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Remote" }), nameInput(r), enabledInput(r), status, removeButton(r)),
       h("div", { class: "runner-fields" }, field("Runner URL", url), field("Access token", token), perJobField, priorityInput(r)),
       h("div", { class: "sim-remote-actions" }, test, connection, capacity),
-      h("p", { class: "hint", text: "Remote jobs continue when this page closes. Token survives refresh in this tab; test the connection to recover matching jobs. No per-job RAM cap." }),
-      manage);
+      specs,
+      h("p", { class: "hint", text: "Matching jobs recover automatically. Stored results are managed on the runner host." }));
     function update() {
       const rec = registry.get(r.id) ?? r;
       const st = d.runnerState(rec), info = registry.info(r.id);
@@ -180,6 +145,12 @@ export function renderRunnersPanel(box, ctx, d) {
       capacity.textContent = rec.enabled === false ? "Not accepting new cases" : !info ? "Capacity unavailable"
         : gpus.length ? gpuLabel.replace(/ · $/, "")
         : "ncpu: " + info.ncpu + " · free CPU: " + info.free_cpu + " · " + remoteJobsAvailable(info, rec.perJob) + " job(s) available";
+      const host=info?.host;
+      const gib=n=>Number.isFinite(n)?(n/1073741824).toFixed(1)+" GiB":null;
+      specs.textContent=info ? [info.engine,host?.cpu_model,host?.logical_cpus?host.logical_cpus+" logical CPUs":null,
+        host?.memory_total_bytes?("RAM "+(gib(host.memory_available_bytes)||"—")+" free / "+gib(host.memory_total_bytes)):null,
+        ...gpus.filter(g=>Number.isFinite(g.memory_total_mib)).map(g=>(g.name||"GPU "+g.index)+": "+(Number.isFinite(g.memory_free_mib)?(g.memory_free_mib/1024).toFixed(1):"—")+"/"+(g.memory_total_mib/1024).toFixed(1)+" GiB VRAM free"),
+        Number.isInteger(info.active_jobs)?info.active_jobs+" active · "+(info.queued_jobs??0)+" queued":null].filter(Boolean).join(" · ") : "";
       if (info && !st.ready) connection.textContent = st.note;
       test.disabled = d.running();
     }

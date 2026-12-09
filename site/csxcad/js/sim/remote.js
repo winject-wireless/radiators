@@ -46,7 +46,16 @@ export class RemoteRunner {
     return response.json();
   }
   health(timeout){return this.request("/v1/health","GET",undefined,timeout?{timeout}:undefined);}
-  jobs(){return this.request("/v1/jobs");}
+  async jobs(caseKeys=null){
+    if(caseKeys===null)return this.request("/v1/jobs");
+    const keys=[...new Set(caseKeys)], jobs=new Map();
+    for(let i=0;i<keys.length;i+=48){
+      const q=new URLSearchParams(keys.slice(i,i+48).map(key=>["case_key",key]));
+      const data=await this.request("/v1/jobs?"+q);
+      for(const job of data.jobs||[])if(keys.includes(job.case_key))jobs.set(job.id,job);
+    }
+    return {jobs:[...jobs.values()]};
+  }
   async submitBatch(id,pool,jobs){
     // Repeating the same IDs is safe if the HTTP response was lost.
     for(let attempt=0;;attempt++){

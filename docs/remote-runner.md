@@ -80,6 +80,23 @@ Do not commit or share the token. The token gives access to all jobs.
 
 ## Run artifacts
 
+The Runners tab displays host specifications and available resources; matching
+queued, running and completed cases recover automatically across enabled,
+connected runners, using the highest priority for duplicates. Finished jobs
+do not consume queue capacity and have no automatic age/count retention limit.
+The job directory is the cache: the runner keeps only live scheduling state
+in memory and reads completed metadata from each job directory. Successful
+reruns replace older stored copies of the same exact resolved case on that host.
+Failed or cancelled reruns do not erase a previous successful result.
+
+For manual cleanup on the deployment, inspect the configured `work_dir`
+(default `~/.local/state/radiators-runner/jobs`). Each job is a directory with
+`state.json`, input and artifacts. Remove only completed/failed/cancelled
+directories; stop the runner first if cleaning up active work. No database or
+browser server-job management page is required. Older runner builds should be
+updated to obtain the new cache behavior.
+
+
 A finished job keeps only what the editor reads: `result.json`, the `pattern_*Hz.json`
 files, `geometry.xml` and `runner.log` (about 150 KB for a small helix). The solver's
 own working directory `out/fdtd` is deleted as soon as the results are written: it

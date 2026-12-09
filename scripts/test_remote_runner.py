@@ -196,7 +196,7 @@ class RemoteTests(unittest.TestCase):
                     cfg["solver"]["resources"]["memory_gib"]=24
                     self.runner.submit({"id":ident,"config":cfg})
                 wait_for(lambda:len(entered)==2)
-                self.assertEqual(self.runner.jobs["3"*32]["state"],"queued")
+                self.assertEqual(self.runner.get_job("3"*32)["state"],"queued")
                 gate.set()
                 wait_for(lambda:len(entered)==3 and all(j["state"]=="done" for j in self.runner.jobs.values()))
             finally: gate.set()
@@ -239,23 +239,23 @@ class RemoteTests(unittest.TestCase):
             try:
                 self.runner.submit({"id":"1"*32,"config":cfg})
                 self.runner.submit({"id":"2"*32,"config":copy.deepcopy(cfg)})
-                self.assertEqual(self.runner.jobs["2"*32]["state"],"queued")
-                self.assertFalse(self.runner.release_queued(self.runner.jobs["1"*32]))
-                self.assertFalse(self.runner.jobs["1"*32]["cancel"].is_set())
-                self.assertTrue(self.runner.release_queued(self.runner.jobs["2"*32]))
-                self.assertTrue(self.runner.release_queued(self.runner.jobs["2"*32]))
-                self.assertEqual(self.runner.jobs["2"*32]["state"],"cancelled")
-                self.assertEqual(self.runner.jobs["2"*32]["error"],"Released for rebalancing")
+                self.assertEqual(self.runner.get_job("2"*32)["state"],"queued")
+                self.assertFalse(self.runner.release_queued(self.runner.get_job("1"*32)))
+                self.assertFalse(self.runner.get_job("1"*32)["cancel"].is_set())
+                self.assertTrue(self.runner.release_queued(self.runner.get_job("2"*32)))
+                self.assertTrue(self.runner.release_queued(self.runner.get_job("2"*32)))
+                self.assertEqual(self.runner.get_job("2"*32)["state"],"cancelled")
+                self.assertEqual(self.runner.get_job("2"*32)["error"],"Released for rebalancing")
                 self.assertEqual(self.runner.queue_status()["queued_jobs"],0)
                 self.runner.submit({"id":"3"*32,"config":copy.deepcopy(cfg)})
-                self.runner.cancel(self.runner.jobs["3"*32])
-                self.assertEqual(self.runner.jobs["3"*32]["state"],"cancelled")
+                self.runner.cancel(self.runner.get_job("3"*32))
+                self.assertEqual(self.runner.get_job("3"*32)["state"],"cancelled")
                 gate.set()
                 for _ in range(200):
-                    if self.runner.jobs["1"*32]["state"]=="done":break
+                    if self.runner.get_job("1"*32)["state"]=="done":break
                     time.sleep(.01)
                 self.assertEqual(entered,["1"*32])
-                self.assertEqual(self.runner.jobs["1"*32]["state"],"done")
+                self.assertEqual(self.runner.get_job("1"*32)["state"],"done")
             finally:gate.set()
 
     def test_detached_batch_survives_missing_polls_and_respects_pool(self):
@@ -277,8 +277,8 @@ class RemoteTests(unittest.TestCase):
                     for j in self.runner.jobs.values():
                         j["last_contact"] -= 86400
                     self.runner.dispatch_locked()
-                self.assertEqual(self.runner.jobs["2"*32]["state"], "queued")
-                self.assertFalse(self.runner.jobs[ID]["cancel"].is_set())
+                self.assertEqual(self.runner.get_job("2"*32)["state"], "queued")
+                self.assertFalse(self.runner.get_job(ID)["cancel"].is_set())
                 gate.set()
                 for _ in range(200):
                     if len(entered)==3 and all("finished_at" in j for j in self.runner.jobs.values()):break
@@ -301,10 +301,10 @@ class RemoteTests(unittest.TestCase):
         with patch.object(restored, "execute", side_effect=lambda j, cpus: j.update(state="done", seconds=.01)):
             with restored.lock: restored.dispatch_locked()
             for _ in range(200):
-                if "finished_at" in restored.jobs[ID]: break
+                if "finished_at" in restored.get_job(ID): break
                 time.sleep(.01)
-            self.assertEqual(restored.jobs[ID]["state"], "done")
-            restored.purge(restored.jobs[ID])
+            self.assertEqual(restored.get_job(ID)["state"], "done")
+            restored.purge(restored.get_job(ID))
         self.assertEqual(Runner(self.args, [], Path(self.temp.name)).list_jobs(), [])
 
     def test_batch_rejects_all_on_invalid_case(self):
@@ -358,8 +358,8 @@ class RemoteTests(unittest.TestCase):
                 wait_for(lambda:sum(j["state"]=="running" for j in runner.jobs.values())==2)
                 running={j["gpu"] for j in runner.jobs.values() if j["state"]=="running"}
                 self.assertEqual(running,{0,1})
-                self.assertEqual(runner.jobs["3"*32]["state"],"queued")
-                self.assertIsNone(runner.jobs["3"*32].get("gpu"))
+                self.assertEqual(runner.get_job("3"*32)["state"],"queued")
+                self.assertIsNone(runner.get_job("3"*32).get("gpu"))
                 self.assertEqual([d["free_slots"] for d in runner.gpu_status()],[0,0])
                 gate.set()
                 wait_for(lambda:all(j["state"]=="done" for j in runner.jobs.values()))
@@ -407,7 +407,7 @@ class RemoteTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"GPU capacity unavailable"):
                     runner.submit({"id":"2"*32,"config":copy.deepcopy(cfg),"require_capacity":True})
                 runner.submit({"id":"3"*32,"config":copy.deepcopy(cfg)})  # queues for the device
-                self.assertEqual(runner.jobs["3"*32]["state"],"queued")
+                self.assertEqual(runner.get_job("3"*32)["state"],"queued")
             finally:
                 gate.set()
                 for _ in range(300):
@@ -421,7 +421,7 @@ class RemoteTests(unittest.TestCase):
         cfg["solver"]["resources"]["cpus"]=64   # far above max_cpus: ignored on a GPU runner
         with patch.object(runner,"execute"):
             runner.submit({"id":"1"*32,"config":cfg},)
-            self.assertEqual(runner.jobs["1"*32]["cpus"],0)
+            self.assertEqual(runner.get_job("1"*32)["cpus"],0)
         cap=runner.capacity()
         self.assertEqual(cap,{"slots":2,"free_slots":2-sum(j.get("gpu") is not None and j["state"] in ("starting","running") for j in runner.jobs.values())})
         self.assertNotIn("ncpu",cap)
@@ -442,10 +442,10 @@ class RemoteTests(unittest.TestCase):
         gpu=self.gpu_runner(devices=1)
         with patch.object(gpu,"dispatch_locked"):
             gpu.submit({"id":"1"*32,"config":copy.deepcopy(CONFIG)})
-        self.assertEqual(gpu.jobs["1"*32]["state"],"queued")
+        self.assertEqual(gpu.get_job("1"*32)["state"],"queued")
         args=SimpleNamespace(**{**vars(self.args),"engine":"cpu","executor":"docker"})
         cpu=Runner(args,[],gpu.work)
-        job=cpu.jobs["1"*32]
+        job=cpu.get_job("1"*32)
         self.assertEqual(job["state"],"failed")
         self.assertIn("GPU runner",job["error"])
 
@@ -651,7 +651,7 @@ class RemoteTests(unittest.TestCase):
             self.assertTrue(r["patterns"][0]["record"]["radiation_valid"])
             self.assertEqual(request("/v1/jobs")["jobs"][0]["state"], "done")
             for _ in range(200):
-                if "finished_at" in self.runner.jobs[ID]: break
+                if "finished_at" in self.runner.get_job(ID): break
                 time.sleep(.01)
             self.assertEqual(request("/v1/jobs/"+ID+"/result","DELETE")["deleted"], True)
             self.assertEqual(request("/v1/jobs"), {"jobs":[]})

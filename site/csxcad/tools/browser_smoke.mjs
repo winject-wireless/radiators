@@ -331,9 +331,7 @@ try {
       recoveryJobs.a=[{id:recoveredJob.id,case_id:recoveredJob.case_id,case_key:recoveredJob.case_key,state:"running",created_at:Date.now()/1000}];
       submitted.a.length=submitted.b.length=0;holdJobs=true;
       await blockedPage.locator('[data-dock="runners"]').click();
-      const recoveryCard=cards.first();
-      await recoveryCard.getByText("Server jobs / recovery",{exact:true}).click();
-      await recoveryCard.getByRole("button",{name:"Recover matching jobs"}).click();
+      assert.equal(await cards.first().getByText("Server jobs / recovery",{exact:true}).count(),0);
       await blockedPage.locator('[data-dock="sim"]').click();
       await rows.nth(recoveredIndex).getByRole("button",{name:"Stop "+ids[recoveredIndex],exact:true}).waitFor();
       assert.equal(await rows.nth(recoveredIndex).getByRole("button",{name:"Start "+ids[recoveredIndex],exact:true}).isHidden(),true,"recovered job cannot be duplicated");
@@ -343,9 +341,7 @@ try {
       // Recover another runner while the first recovered job and new case are active.
       recoveryJobs.b=[{id:secondRecoveredJob.id,case_id:secondRecoveredJob.case_id,case_key:secondRecoveredJob.case_key,state:"running",created_at:Date.now()/1000}];
       await blockedPage.locator('[data-dock="runners"]').click();
-      const secondCard=cards.nth(1);
-      await secondCard.getByText("Server jobs / recovery",{exact:true}).click();
-      await secondCard.getByRole("button",{name:"Recover matching jobs"}).click();
+
       await blockedPage.locator('[data-dock="sim"]').click();
       await rows.nth(secondRecoveredIndex).getByRole("button",{name:"Stop "+ids[secondRecoveredIndex],exact:true}).waitFor();
       holdJobs=false;recoveryJobs.a=[];recoveryJobs.b=[];

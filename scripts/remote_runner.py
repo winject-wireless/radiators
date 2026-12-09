@@ -21,7 +21,7 @@ import fcntl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from restore_openems_image import docker_command
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,6 @@ ID = re.compile(r"[a-f0-9]{32}")
 PATTERN = re.compile(r"pattern_[0-9]+Hz\.json")
 MAX_BODY = 2 * 1024**2
 MAX_BATCH_BODY = 32 * 1024**2
-MAX_JOBS = 256
 MAX_ACTIVE = 64
 ENGINES = ('cpu', 'gpu', 'gpu-reference')
 TERMINAL = {"done", "failed", "cancelled"}
@@ -131,7 +130,7 @@ class Runner:
         self.executor = getattr(args, "executor", "docker")
         self.gpu_slots = max(1, getattr(args, "gpu_slots", 1))
         self.gpu_devices = self.discover_gpus()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.jobs = {}
         self.closing = False
         self.work.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -183,21 +182,43 @@ class Runner:
         tmp.write_text(json.dumps(data, allow_nan=False))
         tmp.replace(target)
 
+    def stored_job(self, path):
+        """Read job metadata directly from its directory, without a separate index."""
+        try:
+            if not ID.fullmatch(path.name) or not path.is_dir() or path.is_symlink():
+                return None
+            data = json.loads((path / "state.json").read_text())
+            if (data["id"] != path.name or type(data["cpus"]) is not int or data["cpus"] < 0 or
+                    data["state"] not in TERMINAL | {"queued", "starting", "running"}):
+                return None
+            j = dict(data, path=path, cancel=threading.Event(), created=time.monotonic(),
+                     last_contact=time.monotonic(), gpu=data.get("gpu"))
+            if j.get("seconds") is None:
+                j.pop("seconds", None)
+            if j["state"] in TERMINAL:
+                j["finished_at"] = time.monotonic()
+            return j
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
+    def get_job(self, ident):
+        with self.lock:
+            job = self.jobs.get(ident)
+            if job is not None:
+                return job
+            if not ID.fullmatch(ident):
+                return None
+            job = self.stored_job(self.work / ident)
+            return job if job and job["state"] in TERMINAL else None
+
     def restore(self):
         # Do not pretend an interrupted FDTD process can resume from a checkpoint.
         # Completed results and queued inputs survive a runner restart.
         for path in self.work.iterdir():
-            if not ID.fullmatch(path.name) or not (path / "state.json").is_file():
+            j = self.stored_job(path)
+            if not j or j["state"] in TERMINAL:
                 continue
-            data = json.loads((path / "state.json").read_text())
-            ident, cpus = path.name, data["cpus"]
-            data["gpu"] = data.get("gpu")
-            if data["id"] != ident or type(cpus) is not int or cpus < 0 or data["state"] not in TERMINAL | {"queued", "starting", "running"}:
-                raise ValueError("Invalid stored job " + ident)
-            j = dict(data, path=path, cancel=threading.Event(), created=time.monotonic(),
-                     last_contact=time.monotonic(), cpus=cpus)
-            if j.get("seconds") is None:
-                j.pop("seconds", None)
+            ident, cpus = j["id"], j["cpus"]
             if j["state"] in ("starting", "running"):
                 if self.executor == "docker":
                     self.remove_container("radiators-remote-" + ident)
@@ -213,9 +234,8 @@ class Runner:
                 except (ValueError, OSError) as exc:
                     j.update(state="failed", seconds=0, error="Stored job exceeds current runner limits or is invalid: " + str(exc))
                     self.persist(j)
-            if j["state"] in TERMINAL:
-                j["finished_at"] = time.monotonic()
-            self.jobs[ident] = j
+            if j["state"] not in TERMINAL:
+                self.jobs[ident] = j
         self.jobs = dict(sorted(self.jobs.items(), key=lambda item: item[1]["created_at"]))
 
     def cpu_capacity(self):
@@ -234,12 +254,29 @@ class Runner:
             return self.gpu_capacity()
         return {**self.cpu_capacity(), "max_cpus": self.args.max_cpus, "ncpu_pool": self.args.max_cpus}
 
+    def host_specs(self):
+        specs = {"logical_cpus": os.cpu_count(), "executor": self.executor}
+        try:
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                if line.startswith("model name"):
+                    specs["cpu_model"] = line.split(":", 1)[1].strip()
+                    break
+            mem = {}
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                name, value = line.split(":", 1)
+                if name in ("MemTotal", "MemAvailable"):
+                    mem[name] = int(value.split()[0]) * 1024
+            specs.update(memory_total_bytes=mem.get("MemTotal"), memory_available_bytes=mem.get("MemAvailable"))
+        except (OSError, ValueError, IndexError):
+            pass
+        return specs
+
     def queue_status(self):
         with self.lock:
             queued = [j for j in self.jobs.values() if j["state"] == "queued"]
             active = sum(j["state"] not in TERMINAL for j in self.jobs.values())
             return {"queued_jobs": len(queued), "queued_cpus": sum(j["cpus"] for j in queued),
-                    "active_jobs": active, "queue_capacity": max(0, min(MAX_ACTIVE-active, MAX_JOBS-len(self.jobs)))}
+                    "active_jobs": active, "queue_capacity": max(0, MAX_ACTIVE-active)}
 
     def submit(self, payload):
         return self.submit_many([payload])[0]
@@ -274,7 +311,7 @@ class Runner:
                 raise RuntimeError("Runner is shutting down")
             new = []
             for ident, cfg, cpus, case_key, case_id, immediate in prepared:
-                old = self.jobs.get(ident)
+                old = self.get_job(ident)
                 if old is not None:
                     if (json.loads((old["path"] / "config.json").read_text()) != cfg or
                         any(old.get(k) != v for k, v in (("batch_id", batch_id), ("pool", pool),
@@ -284,8 +321,8 @@ class Runner:
                     new.append((ident, cfg, cpus, case_key, case_id, immediate))
             if not new:
                 return ids
-            if len(self.jobs) + len(new) > MAX_JOBS or sum(j["state"] not in TERMINAL for j in self.jobs.values()) + len(new) > MAX_ACTIVE:
-                raise RuntimeError("Runner job queue full; delete unneeded completed jobs")
+            if len(self.jobs) + len(new) > MAX_ACTIVE:
+                raise RuntimeError("Runner job queue full; wait for an active job to finish")
             if any(p[-1] for p in new):
                 self.dispatch_locked()
                 if self.gpu_devices:
@@ -324,12 +361,13 @@ class Runner:
             return
         active = [j for j in self.jobs.values() if j["state"] in ("starting", "running")]
         free_cpu = self.args.max_cpus - sum(j["cpus"] for j in active)
-        for j in self.jobs.values():
+        for j in list(self.jobs.values()):
             if j["state"] != "queued":
                 continue
             if j["cancel"].is_set():
                 j.update(state="cancelled", seconds=0, finished_at=time.monotonic())
                 self.persist(j)
+                self.jobs.pop(j["id"], None)
                 continue
             if self.gpu_devices:
                 # One slot per device by default: FDTD is memory-bandwidth bound,
@@ -357,7 +395,25 @@ class Runner:
                     j.update(state="failed", error="Job executor exited without result", seconds=0)
                 j["finished_at"] = time.monotonic()
                 self.persist(j)
+                self.jobs.pop(j["id"], None)
+                if j["state"] == "done":
+                    self.replace_cached_result(j)
                 self.dispatch_locked()
+
+    def replace_cached_result(self, job):
+        # A successful rerun replaces the earlier cache for the exact resolved
+        # case. Never remove running work, or the last good result on failure.
+        if not job.get("case_key") or not (job["path"] / "out/result.json").is_file():
+            return
+        for path in self.work.iterdir():
+            if path.name == job["id"] or path.name in self.jobs:
+                continue
+            old = self.stored_job(path)
+            if (old and old["state"] in TERMINAL and
+                    old.get("case_key") == job["case_key"] and
+                    old.get("case_id") == job.get("case_id") and
+                    old.get("created_at", 0) < job.get("created_at", 0)):
+                shutil.rmtree(path, ignore_errors=True)
 
     def cancel(self, j, reason=None):
         with self.lock:
@@ -371,6 +427,7 @@ class Runner:
             if j["state"] == "queued":
                 j.update(state="cancelled", seconds=0, finished_at=time.monotonic())
                 self.persist(j)
+                self.jobs.pop(j["id"], None)
 
     def release_queued(self, j):
         """Atomically release only a job that has never acquired a solver slot."""
@@ -390,14 +447,21 @@ class Runner:
             shutil.rmtree(j["path"])
             self.jobs.pop(j["id"], None)
 
-    def list_jobs(self):
+    def list_jobs(self, case_keys=None):
         with self.lock:
             now = time.monotonic()
+            jobs = list(self.jobs.values())
+            for path in self.work.iterdir():
+                if path.name in self.jobs:
+                    continue
+                job = self.stored_job(path)
+                if job and job["state"] in TERMINAL:
+                    jobs.append(job)
             return [{**{k: j.get(k) for k in ("id", "state", "name", "cpus", "case_key", "case_id",
                      "batch_id", "created_at", "error", "gpu")},
                      "last_contact_seconds": round(now-j["last_contact"]),
                      "cancel_requested": j["cancel"].is_set()}
-                    for j in self.jobs.values()]
+                    for j in jobs if case_keys is None or j.get("case_key") in case_keys]
 
     def keep_field_data(self):
         """--keep-field-data or RADIATORS_KEEP_FIELD_DATA in the runner's own environment."""
@@ -637,12 +701,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"api_version": 1,
                     "engine": "native openEMS" + ("" if runner.engine == "cpu" else " (GPU)"),
                     "engine_type": runner.engine, "devices": runner.gpu_status(), "demo": bool(getattr(runner.args, "demo", False)),
-                    **runner.capacity(), **runner.queue_status(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
+                    **runner.capacity(), **runner.queue_status(), "host": runner.host_specs(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
                     "detached_jobs": True, "batch_submission": True, "persistent_jobs": True, "release_queued": True})
             if method == "GET" and path == "/v1/jobs":
-                return self.reply(200, {"jobs": runner.list_jobs()})
+                keys = parse_qs(urlsplit(self.path).query).get("case_key")
+                return self.reply(200, {"jobs": runner.list_jobs(set(keys) if keys else None)})
             if method == "POST" and path == "/v1/batches":
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= MAX_BATCH_BODY:
@@ -661,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
             release = re.fullmatch(r"/v1/jobs/([a-f0-9]{32})/release-queued", path)
             if method == "POST" and release:
                 with runner.lock:
-                    j = runner.jobs.get(release[1])
+                    j = runner.get_job(release[1])
                 if not j:
                     return self.reply(404, {"error": "Unknown or expired job"})
                 if not runner.release_queued(j):
@@ -671,7 +736,7 @@ class Handler(BaseHTTPRequestHandler):
             if not m:
                 return self.reply(404, {"error": "Unknown endpoint"})
             with runner.lock:
-                j = runner.jobs.get(m[1])
+                j = runner.get_job(m[1])
             if not j:
                 return self.reply(404, {"error": "Unknown or expired job"})
             if method == "GET" and m[2]:

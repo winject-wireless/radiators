@@ -383,7 +383,7 @@ export async function restoreResults(ctx) {
 
 // ---- runners: configured in the Runners tab (runners.js), used here to place cases
 const healthNote = new Map(), healthAt = new Map(), needsToken = new Map();
-let currentSlug = "", nextPoll = 0, pollTimer = 0, runnersUI = null;
+let currentSlug = "", nextPoll = 0, pollTimer = 0, runnersUI = null, recoveryCtx = null;
 function runnerState(r) {
   if (r.enabled === false) return { ready: false, slots: 0, note: "Runner disabled in the Runners tab" };
   if (r.kind === "browser") {
@@ -436,6 +436,7 @@ function schedulePoll() {
     nextPoll = Date.now() + 3000;
     await Promise.all(registry.list.filter(r => r.kind === "remote" && r.enabled !== false).map(r => refreshHealth(r.id)));
     updateProgress(); runnersUI?.update();
+    if(recoveryCtx)void recoverRemote(recoveryCtx).catch(()=>{});
     schedulePoll();
   }, Math.max(0, nextPoll - Date.now()));
 }
@@ -458,6 +459,7 @@ export function renderRunPanel(box, ctx) {
   const sweep = cases.length > 1;
   const pending = cases.some(x=>x.pending);
   currentSlug = ctx.slug();
+  recoveryCtx = ctx;
   ctx.onBadge(simStatus());
   const states = registry.list.map(r => runnerState(r));
   const readyCount = states.filter(s => s.ready).length;
@@ -530,8 +532,9 @@ export function renderRunPanel(box, ctx) {
 // Runners tab (the list itself is built once; later calls only refresh it).
 export function renderRunnersTab(box, ctx) {
   currentSlug = ctx.slug();
+  recoveryCtx = ctx;
   runnersUI = renderRunnersPanel(box, ctx, { registry, h, runnerState, refreshHealth,
-    recover: id => recoverRemote(ctx, id), running: () => sim.running, schedulePoll, setError: e => { sim.error = e; } });
+    recover: () => recoverRemote(ctx), running: () => sim.running, schedulePoll, setError: e => { sim.error = e; } });
   runnersUI.update();
   schedulePoll();
 }
@@ -712,46 +715,60 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
 // The server is the authoritative job registry. A digest of the unmodified
 // resolved input plus the case ID permits reattachment after reload without
 // relying on browser storage for job IDs.
-const recovering=new Set();
-async function recoverRemote(ctx,runnerId){
-  const rec=registry.get(runnerId),token=registry.token(runnerId).trim();
-  if(recovering.has(runnerId))return;
-  if(rec?.kind!=="remote"||(!token&&!registry.info(runnerId)?.demo))throw Error("Connect to the runner before recovering jobs.");
-  if(sim.aborting||(sim.running&&!sim.batch))throw Error("Recovery is unavailable while stopping or validating the mesh.");
+let recovering=false;
+async function recoverRemote(ctx){
+  if(recovering||sim.aborting||(sim.running&&!sim.batch))return;
   const projectRuns=runs, slug=ctx.slug();
-  recovering.add(runnerId);
+  const cases=ctx.getCases().filter(c=>c.config&&!c.pending);
+  const remotes=registry.list.filter(r=>r.kind==="remote"&&r.enabled!==false&&registry.info(r.id));
+  if(!cases.length||!remotes.length)return;
+  recovering=true;
   try{
-    const client=new RemoteRunner(rec.url,token);
-    const {jobs}=await client.jobs();
-    const matches=[];
-    for(const c of ctx.getCases()){
-      if(!c.config||c.pending)continue;
-      const key=JSON.stringify(c.config),hash=await digest(key);
-      const job=jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&!(j.state==="cancelled"&&j.error==="Released for rebalancing"))
-        .sort((a,b)=>Number(["queued","starting","running"].includes(b.state))-Number(["queued","starting","running"].includes(a.state))||b.created_at-a.created_at)[0];
-      if(!job)continue;
-      if(job.state==="done"){
-        const cached=await cacheGet(key).catch(()=>null);
-        if(cached?.remoteJobId===job.id)continue;
-      }
-      matches.push({...c,remoteId:job.id,runnerId,recovered:true});
-    }
-    const now=registry.get(runnerId);
-    if(runs!==projectRuns||ctx.slug()!==slug||now?.kind!=="remote"||remoteEndpoint(now.url)!==client.url||registry.token(runnerId).trim()!==client.token)throw Error("Project or runner changed during recovery.");
+    const inputs=await Promise.all(cases.map(async c=>({c,key:JSON.stringify(c.config),hash:await digest(JSON.stringify(c.config))})));
+    // Query all connected runners before selecting; registry order is priority
+    // descending. Do not let whichever HTTP response returns first win.
+    const sources=await Promise.all(remotes.map(async rec=>{
+      try{
+        const client=new RemoteRunner(rec.url,registry.token(rec.id));
+        const {jobs}=await client.jobs(inputs.map(i=>i.hash));
+        return {rec,client,jobs};
+      }catch{return null;}
+    }));
+    if(runs!==projectRuns||ctx.slug()!==slug)return;
+    const validSources=sources.filter(source=>{
+      if(!source)return false;
+      const now=registry.get(source.rec.id);
+      try{return now?.kind==="remote"&&now.enabled!==false&&remoteEndpoint(now.url)===source.client.url&&registry.token(now.id).trim()===source.client.token;}catch{return false;}
+    }).sort((a,b)=>registry.get(b.rec.id).priority-registry.get(a.rec.id).priority);
     const current=new Map(ctx.getCases().filter(c=>c.config&&!c.pending).map(c=>[c.id,JSON.stringify(c.config)]));
-    const valid=matches.filter(c=>current.get(c.id)===JSON.stringify(c.config));
-    if(!valid.length){ctx.notify("No new matching jobs on "+rec.name);return;}
-    if(sim.running&&sim.batch)await sim.batch.initialized;
-    if(runs!==projectRuns||ctx.slug()!==slug)throw Error("Project changed during recovery.");
-    if(sim.running){
-      if(!sim.batch?.attachRecovered||sim.aborting)throw Error("The current operation cannot attach recovered jobs.");
-      const attached=sim.batch.attachRecovered(valid,client);
-      ctx.notify(attached?`Recovered ${attached} job(s) from ${rec.name}`:"Matching jobs are already tracked or their cases are busy.");
-    }else{
-      void start(ctx,false,valid[0].id,valid);
-      ctx.notify(`Recovering ${valid.length} job(s) from ${rec.name}`);
+    const matches=[];
+    for(const {c,key,hash} of inputs){
+      if(current.get(c.id)!==key||sim.active.has(c.id)||sim.batch?.starting.has(c.id))continue;
+      for(const source of validSources){
+        const job=source.jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&["queued","starting","running","done"].includes(j.state))
+          .sort((a,b)=>Number(b.state!=="done")-Number(a.state!=="done")||b.created_at-a.created_at)[0];
+        if(!job)continue;
+        if(job.state==="done"){
+          const cached=projectRuns.get(c.id)?.key===key?projectRuns.get(c.id):await cacheGet(key).catch(()=>null);
+          if(cached?.remoteJobId===job.id)break;
+        }
+        matches.push({...c,remoteId:job.id,runnerId:source.rec.id,recovered:true});
+        break;
+      }
     }
-  }finally{recovering.delete(runnerId);}
+    if(!matches.length||runs!==projectRuns||ctx.slug()!==slug||sim.aborting)return;
+    if(sim.running&&sim.batch)await sim.batch.initialized;
+    if(runs!==projectRuns||ctx.slug()!==slug||sim.aborting)return;
+    if(sim.running){
+      if(!sim.batch?.attachRecovered)return;
+      for(const source of validSources){
+        const group=matches.filter(c=>c.runnerId===source.rec.id);
+        if(group.length)sim.batch.attachRecovered(group,source.client);
+      }
+    }else{
+      void start(ctx,false,matches[0].id,matches);
+    }
+  }finally{recovering=false;}
 }
 async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
   const chosen=ctx.getCases().find(c=>c.id===id);
