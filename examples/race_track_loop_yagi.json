@@ -1,0 +1,320 @@
+{
+  "schema_version": 2,
+  "name": "Race Track Loop Yagi",
+  "description": "A broadband 2.45 GHz Yagi-Uda antenna featuring a racetrack-shaped driven loop, 15 directors, and a single reflector. Its closely spaced first director provides strong parasitic coupling for OWA-like impedance matching without a separate matching network. Optimized using Radiators and openEMS, the antenna achieves a simulated realized gain of 14.98 dBi and S11 below −19.4 dB across the 2.40–2.50 GHz band.",
+  "units": "mm",
+  "parameters": {
+    "N": 15,
+    "L_dir": 50,
+    "L_ref": 66,
+    "S_dir": 30,
+    "S_feed": 14,
+    "S_ref": 40,
+    "H": 46,
+    "W": 36,
+    "gap": 4,
+    "arc_segments": 48,
+    "feed_segments": 6,
+    "back_segments": 16
+  },
+  "domain": {
+    "start": [
+      {
+        "$expr": "-(N)*S_dir-S_feed-75"
+      },
+      {
+        "$expr": "-(max(W/2,8)+75)"
+      },
+      {
+        "$expr": "-(max(H/2,L_dir/2,L_ref/2,8)+75)"
+      }
+    ],
+    "stop": [
+      {
+        "$expr": "S_ref*2+75"
+      },
+      {
+        "$expr": "max(W/2,8)+75"
+      },
+      {
+        "$expr": "max(H/2,L_dir/2,L_ref/2,8)+75"
+      }
+    ],
+    "boundary": [
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8",
+      "PML_8"
+    ]
+  },
+  "mesh": {
+    "grid_mode": "feature",
+    "max_cell_mm": 1,
+    "max_cells": 80000000,
+    "growth_ratio": 1.35,
+    "refinements": []
+  },
+  "solver": {
+    "max_timesteps": 1000000,
+    "end_criteria": 0.0001,
+    "resources": {
+      "cpus": 16,
+      "memory_gib": 8
+    }
+  },
+  "excitation": {
+    "center_hz": 2500000000,
+    "bandwidth_hz": 1500000000
+  },
+  "materials": [
+    {
+      "name": "aluminum-pec-surrogate",
+      "type": "pec"
+    },
+    {
+      "name": "loop-pec-surrogate",
+      "type": "pec"
+    }
+  ],
+  "scripts": {
+    "director_array": {
+      "source": "const args = {\n  count: { type: \"int\", default: 15, min: 1, max: 128, label: \"Director count\" },\n  spacing: { type: \"length\", default: 24, label: \"Director pitch\" },\n  length: { type: \"length\", default: 51.6, label: \"Director length\" },\n  radius: { type: \"length\", default: 3.95, label: \"Element radius\" },\n  material: { type: \"material\" },\n};\nfunction generate(a) {\n  if (!(a.spacing > 2*a.radius && a.length > 0 && a.radius > 0)) throw Error(\"Invalid director dimensions or overlapping directors\");\n  return Array.from({length: a.count}, (_, i) => ({\n    name: \"director-\" + String(i+1).padStart(2,\"0\"), shape: \"cylinder\",\n    start: [i*a.spacing, 0, -a.length/2], stop: [i*a.spacing, 0, a.length/2], radius: a.radius\n  }));\n}"
+    },
+    "racetrack_loop": {
+      "source": "// Radiators CSXCAD geometry script: racetrack centered at [0,0,0], in YZ.\n// H and W are OUTER dimensions. Feed gap is centered on the +Y straight.\nconst args = {\n  H: { type: \"length\", default: 57.9, label: \"Outer height (Z)\", step: 0.1 },\n  W: { type: \"length\", default: 33.4, label: \"Outer width (Y)\", step: 0.1 },\n  r: { type: \"length\", default: 2, label: \"Wire radius\", step: 0.1 },\n  gap: { type: \"length\", default: 4, label: \"Clear feed gap\", step: 0.1 },\n  arc_segments: { type: \"int\", default: 48, min: 4, max: 512, label: \"Segments per semicircle\" },\n  feed_segments: { type: \"int\", default: 6, min: 1, max: 256, label: \"Segments per feed-side straight\" },\n  back_segments: { type: \"int\", default: 16, min: 1, max: 256, label: \"Segments on opposite straight\" },\n  boom: { type: \"length\", default: 0, min: 0, label: \"Square boom width (0 disables clearance check)\", more: true },\n  feed_offset: { type: \"length\", default: 0.3, min: 0, label: \"Feed inward offset\", more: true },\n  material: { type: \"material\" }\n};\nfunction generate(a) {\n  const R = a.W/2-a.r, h = (a.H-a.W)/2, g = a.gap/2+a.r;\n  if (!(a.r>0 && a.gap>0 && R>a.r && h>g)) throw Error(\"Require W > 4*r and H-W > gap+2*r, with positive r and gap\");\n  if (!(a.feed_offset>=0 && a.feed_offset<a.r && a.boom>=0)) throw Error(\"Invalid feed offset or boom width\");\n  if (![a.arc_segments,a.feed_segments,a.back_segments].every(n=>Number.isInteger(n)&&n>0) || a.arc_segments<4 || a.arc_segments%2) throw Error(\"Use positive integer segment counts and even arc_segments >=4\");\n  const points=[], rnd=v=>Math.round(v*1e5)/1e5;\n  const add=(y,z)=>points.push([0,rnd(y),rnd(z)]);\n  const line=(y,z0,z1,n)=>{for(let i=1;i<=n;i++)add(y,z0+(z1-z0)*i/n);};\n  add(R,g); line(R,g,h,a.feed_segments);\n  for(let i=1;i<=a.arc_segments;i++){const t=Math.PI*i/a.arc_segments;add(R*Math.cos(t),h+R*Math.sin(t));}\n  line(-R,h,-h,a.back_segments);\n  for(let i=1;i<=a.arc_segments;i++){const t=Math.PI*i/a.arc_segments;add(-R*Math.cos(t),-h-R*Math.sin(t));}\n  line(R,-h,-g,a.feed_segments);\n  if(a.boom>0){\n    const half=a.boom/2;\n    if(R-a.feed_offset<=half)throw Error(\"Feed overlaps the boom\");\n    const dist=(y,z)=>Math.hypot(Math.max(Math.abs(y)-half,0),Math.max(Math.abs(z)-half,0));\n    for(let i=1;i<points.length;i++){\n      const p=points[i-1],q=points[i];\n      const f=t=>dist(p[1]+t*(q[1]-p[1]),p[2]+t*(q[2]-p[2]));\n      let lo=0,hi=1;\n      for(let k=0;k<40;k++){const u=(2*lo+hi)/3,v=(lo+2*hi)/3;if(f(u)<f(v))hi=v;else lo=u;}\n      if(Math.min(f(0),f(1),f((lo+hi)/2))<=a.r)throw Error(\"Loop conductor touches the bonded boom\");\n    }\n  }\n  return [{name:\"racetrack\",shape:\"wire\",material:a.material,points,wire_diameter:2*a.r,priority:10}];\n}\n"
+    }
+  },
+  "geometry": [
+    {
+      "name": "square-aluminum-boom-bonded",
+      "shape": "box",
+      "material": "aluminum-pec-surrogate",
+      "start": [
+        {
+          "$expr": "-(N)*S_dir-S_feed"
+        },
+        -8,
+        -8
+      ],
+      "stop": [
+        {
+          "$expr": "S_ref*2"
+        },
+        8,
+        8
+      ],
+      "priority": 10
+    },
+    {
+      "name": "directors",
+      "script": "director_array",
+      "args": {
+        "count": {
+          "$param": "N"
+        },
+        "spacing": {
+          "$param": "S_dir"
+        },
+        "length": {
+          "$param": "L_dir"
+        },
+        "radius": 4,
+        "material": "aluminum-pec-surrogate"
+      },
+      "transform": {
+        "translate": [
+          {
+            "$expr": "-(N-1)*S_dir-S_feed"
+          },
+          0,
+          0
+        ]
+      },
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.5,
+          0.5,
+          null
+        ]
+      }
+    },
+    {
+      "name": "driven-loop",
+      "script": "racetrack_loop",
+      "args": {
+        "H": {
+          "$param": "H"
+        },
+        "W": {
+          "$param": "W"
+        },
+        "r": 2,
+        "gap": {
+          "$param": "gap"
+        },
+        "arc_segments": {
+          "$param": "arc_segments"
+        },
+        "feed_segments": {
+          "$param": "feed_segments"
+        },
+        "back_segments": {
+          "$param": "back_segments"
+        },
+        "feed_offset": 0,
+        "boom": 16,
+        "material": "loop-pec-surrogate"
+      },
+      "priority": 10,
+      "mesh_overrides": {
+        "racetrack": {
+          "resolution_xyz_mm": [
+            0.25,
+            0.25,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "reflector-01",
+      "shape": "cylinder",
+      "material": "aluminum-pec-surrogate",
+      "start": [
+        0,
+        0,
+        {
+          "$expr": "-L_ref/2"
+        }
+      ],
+      "stop": [
+        0,
+        0,
+        {
+          "$expr": "L_ref/2"
+        }
+      ],
+      "radius": 4,
+      "priority": 10,
+      "mesh": {
+        "resolution_xyz_mm": [
+          0.5,
+          0.5,
+          null
+        ]
+      },
+      "transform": {
+        "translate": [
+          {
+            "$param": "S_ref"
+          },
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "feedcap",
+      "shape": "cylinder",
+      "material": "aluminum-pec-surrogate",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "stop": [
+        0,
+        0,
+        4
+      ],
+      "radius": 2,
+      "transform": {
+        "translate": [
+          0,
+          {
+            "$expr": "W/2-2"
+          },
+          {
+            "$expr": "gap/2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "feedcap-gnd",
+      "shape": "cylinder",
+      "material": "aluminum-pec-surrogate",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "stop": [
+        0,
+        0,
+        -4
+      ],
+      "radius": 2,
+      "transform": {
+        "translate": [
+          0,
+          {
+            "$expr": "W/2-2"
+          },
+          {
+            "$expr": "-gap/2"
+          }
+        ]
+      }
+    }
+  ],
+  "ports": [
+    {
+      "id": 1,
+      "name": "centered-air-gap-feed-50ohm",
+      "type": "lumped",
+      "start": [
+        -0.5,
+        {
+          "$expr": "W/2-2-0.5"
+        },
+        {
+          "$expr": "-gap/2"
+        }
+      ],
+      "stop": [
+        0.5,
+        {
+          "$expr": "W/2-2+0.5"
+        },
+        {
+          "$expr": "gap/2"
+        }
+      ],
+      "direction": "z",
+      "impedance_ohm": 50,
+      "excite": true
+    }
+  ],
+  "outputs": {
+    "s11": [
+      {
+        "start": 1000000000,
+        "step": 5000000,
+        "end": 4000000000
+      }
+    ],
+    "radiation_frequencies_hz": [
+      2450000000
+    ],
+    "include_polarization": false,
+    "include_impedance": true,
+    "include_realized_gain": true,
+    "radiation_grid": {
+      "theta_step_deg": 5,
+      "phi_step_deg": 5
+    }
+  }
+}
