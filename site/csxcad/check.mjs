@@ -1084,6 +1084,35 @@ print(json.dumps([refinement_seeds(*args) for args in json.load(sys.stdin)]))
   console.log("Priority refinement JS/Python partition parity: PASS");
 }
 
+// The global cell budget belongs to all three axes. A severe Z transition
+// must receive the first available plane even if X can also be refined.
+{
+  const {gradeMeshAxes}=await import("./js/sim/mesh.js");
+  const axes=[[0,1,5,9],[0,1,9,17],[0,1,21,41]];
+  const cases=[27,36,48,64,120,300,1000,100000].map(budget=>[axes,1.4,budget]);
+  cases.push([axes,1.8,120],[axes,1.4,1000,4]);
+  const native=py(`
+import sys,json
+sys.path.insert(0,"antennas")
+from mesh_refinement import grade_mesh_axes
+print(json.dumps([grade_mesh_axes(*args) for args in json.load(sys.stdin)]))
+`,cases);
+  cases.forEach((args,k)=>{
+    const graded=gradeMeshAxes(...args);
+    const cells=graded.reduce((n,a)=>n*(a.length-1),1);
+    assert.ok(cells<=args[2]);
+    graded.forEach((a,i)=>{
+      assert.equal(a.length,native[k][i].length);
+      a.forEach((v,j)=>assert.ok(Math.abs(v-native[k][i][j])<1e-10));
+      assert.ok(axes[i].every(v=>a.includes(v)));
+      assert.ok(a.slice(1).every((v,j)=>v-a[j]>=1-1e-9));
+    });
+  });
+  assert.deepEqual(gradeMeshAxes(axes,1.4,36).map(a=>a.length-1),[3,3,4]);
+  assert.deepEqual(gradeMeshAxes([axes[2],axes[0],axes[1]],1.4,36).map(a=>a.length-1),[4,3,3]);
+  console.log("Global mesh grading budget and native/browser parity: PASS");
+}
+
 // 10. feed audit and power balance: JS/Python parity -------------------
 {
   const {portDiscretization,conductorAt,powerBalance,losslessMaterials}=await import("./js/sim/port-audit.js");

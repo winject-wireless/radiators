@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
-from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, grade_mesh_lines, rod_sections
+from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, grade_mesh_axes, rod_sections
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -354,9 +354,9 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
                 require(len(mesh.GetLines(axis))-1<=max(len(base_lines)-1,limit),
                         "Refined mesh axis exceeds cell budget")
     max_cells=int(mesh_cfg.get("max_cells",5000000))
-    for axis in "xyz":
-        other=math.prod(len(mesh.GetLines(k))-1 for k in "xyz" if k!=axis)
-        mesh.SetLines(axis,grade_mesh_lines(mesh.GetLines(axis),growth,min(2500,max_cells//other)))
+    graded=grade_mesh_axes([mesh.GetLines(axis) for axis in "xyz"],growth,max_cells)
+    for axis,lines in zip("xyz",graded):
+        mesh.SetLines(axis,lines)
     counts=[len(mesh.GetLines(axis))-1 for axis in "xyz"]
     cells=math.prod(counts)
     require(cells<=max_cells,f"Mesh exceeds cell budget: {cells} > {max_cells}")

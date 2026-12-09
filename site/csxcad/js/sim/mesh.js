@@ -228,26 +228,59 @@ export function refineAxis(lines, protectedLines, regions, resolution, growth, m
 }
 
 // Grade abrupt transitions without moving fixed planes or creating cells
-// smaller than the original minimum. Report residual violations in Checks.
+// smaller than the original minimum. The same candidate policy is used by
+// the single-axis helper and the globally budgeted three-axis scheduler.
+function gradingCandidate(lines,floor,threshold){
+  const widths=diff(lines);
+  let best=-1,ratio=threshold,smallOnLeft=false;
+  for(let i=0;i<widths.length-1;i++){
+    const a=widths[i],b=widths[i+1],big=Math.max(a,b),small=Math.min(a,b);
+    if(!(small>0)||big/2<floor*(1-1e-9))continue;
+    if(big/small>ratio*(1+1e-9)){ratio=big/small;best=i;smallOnLeft=a<b;}
+  }
+  if(best<0)return null;
+  const i=smallOnLeft?best+1:best,small=widths[smallOnLeft?best:best+1];
+  const step=Math.min(widths[i]/2,Math.max(floor,small*threshold));
+  const value=smallOnLeft?lines[i]+step:lines[i+1]-step;
+  return value>lines[i]&&value<lines[i+1]?{index:i+1,value,ratio}:null;
+}
+
 export function gradeMeshLines(lines,growth,maxIntervals=2500){
   const out=[...lines];
   if(out.length<3)return out;
-  const floor=Math.min(...diff(out));
-  // Below sqrt(2), splitting a cell can make the opposite transition worse.
-  const threshold=Math.max(growth,Math.SQRT2);
+  const floor=Math.min(...diff(out)),threshold=Math.max(growth,Math.SQRT2);
   const limit=Math.max(out.length-1,maxIntervals);
   while(out.length-1<limit){
-    const widths=diff(out);
-    let best=-1,ratio=threshold,smallOnLeft=false;
-    for(let i=0;i<widths.length-1;i++){
-      const a=widths[i],b=widths[i+1],big=Math.max(a,b),small=Math.min(a,b);
-      if(!(small>0)||big/2<floor*(1-1e-9))continue;
-      if(big/small>ratio*(1+1e-9)){ratio=big/small;best=i;smallOnLeft=a<b;}
+    const c=gradingCandidate(out,floor,threshold);
+    if(!c)break;
+    out.splice(c.index,0,c.value);
+  }
+  return out;
+}
+
+// A new plane costs all cells in the two perpendicular dimensions.
+// Repeatedly repair the worst affordable transition on ANY axis rather
+// than letting X consume the entire shared cell budget before Y and Z.
+export function gradeMeshAxes(axes,growth,maxCells,maxIntervals=2500){
+  const out=axes.map(a=>[...a]);
+  const floors=out.map(a=>Math.min(...diff(a)));
+  const threshold=Math.max(growth,Math.SQRT2);
+  const candidates=out.map((a,i)=>gradingCandidate(a,floors[i],threshold));
+  const counts=out.map(a=>a.length-1);
+  let cells=counts.reduce((n,v)=>n*v,1);
+  while(cells<maxCells){
+    let best=-1,ratio=threshold;
+    for(let i=0;i<out.length;i++){
+      const c=candidates[i],cost=cells/counts[i];
+      if(!c||counts[i]>=maxIntervals||cells+cost>maxCells)continue;
+      if(c.ratio>ratio*(1+1e-9)){best=i;ratio=c.ratio;}
     }
     if(best<0)break;
-    const i=smallOnLeft?best+1:best,small=widths[smallOnLeft?best:best+1];
-    const step=Math.min(widths[i]/2,Math.max(floor,small*threshold));
-    out.splice(i+1,0,smallOnLeft?out[i]+step:out[i+1]-step);
+    const c=candidates[best];
+    cells+=cells/counts[best];
+    out[best].splice(c.index,0,c.value);
+    counts[best]++;
+    candidates[best]=gradingCandidate(out[best],floors[best],threshold);
   }
   return out;
 }
@@ -448,11 +481,8 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
     const hard=[...seeds,...baseLines.slice(0,low+1),...baseLines.slice(baseLines.length-high-1)];
     grid.set(i,refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(2500,maxCells)));
   }
-  // Grade only within the remaining total cell budget.
-  for(let i=0;i<3;i++){
-    const other=grid.lines.reduce((n,l,k)=>k===i?n:n*(l.length-1),1);
-    grid.set(i,gradeMeshLines(grid.lines[i],growth,Math.min(2500,Math.floor(maxCells/other))));
-  }
+  const graded=gradeMeshAxes(grid.lines,growth,maxCells);
+  for(let i=0;i<3;i++)grid.set(i,graded[i]);
   const counts = grid.lines.map(l => l.length - 1);
   const cells = counts[0] * counts[1] * counts[2];
   require(cells <= maxCells, `Mesh exceeds cell budget: ${cells} > ${maxCells}`);

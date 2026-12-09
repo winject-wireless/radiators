@@ -39,6 +39,24 @@ def refinement_seeds(lines, protected_lines, regions, resolution, max_intervals=
 
 
 
+def _grading_candidate(lines, floor, threshold):
+    widths = [b-a for a,b in zip(lines,lines[1:])]
+    best, ratio, small_on_left = -1, threshold, False
+    for i,(a,b) in enumerate(zip(widths,widths[1:])):
+        big,small = max(a,b),min(a,b)
+        if not small > 0 or big/2 < floor*(1-1e-9):
+            continue
+        if big/small > ratio*(1+1e-9):
+            best,ratio,small_on_left = i,big/small,a<b
+    if best < 0:
+        return None
+    i = best+1 if small_on_left else best
+    small = widths[best if small_on_left else best+1]
+    step = min(widths[i]/2,max(floor,small*threshold))
+    value = lines[i]+step if small_on_left else lines[i+1]-step
+    return (i+1,value,ratio) if lines[i]<value<lines[i+1] else None
+
+
 def grade_mesh_lines(lines, growth, max_intervals=2500):
     """Mirror gradeMeshLines: preserve fixed planes and minimum spacing."""
     out = list(map(float, lines))
@@ -48,20 +66,37 @@ def grade_mesh_lines(lines, growth, max_intervals=2500):
     threshold = max(growth, math.sqrt(2))
     limit = max(len(out)-1, max_intervals)
     while len(out)-1 < limit:
-        widths = [b-a for a,b in zip(out,out[1:])]
-        best, ratio, small_on_left = -1, threshold, False
-        for i,(a,b) in enumerate(zip(widths,widths[1:])):
-            big,small = max(a,b),min(a,b)
-            if not small > 0 or big/2 < floor*(1-1e-9):
-                continue
-            if big/small > ratio*(1+1e-9):
-                best,ratio,small_on_left = i,big/small,a<b
-        if best < 0:
+        candidate = _grading_candidate(out,floor,threshold)
+        if candidate is None:
             break
-        i = best+1 if small_on_left else best
-        small = widths[best if small_on_left else best+1]
-        step = min(widths[i]/2,max(floor,small*threshold))
-        out.insert(i+1,out[i]+step if small_on_left else out[i+1]-step)
+        i,value,_ = candidate
+        out.insert(i,value)
+    return out
+
+
+def grade_mesh_axes(axes, growth, max_cells, max_intervals=2500):
+    """Grade the worst affordable transition across all three axes."""
+    out = [list(map(float,axis)) for axis in axes]
+    floors = [min(b-a for a,b in zip(axis,axis[1:])) for axis in out]
+    threshold = max(growth,math.sqrt(2))
+    candidates = [_grading_candidate(axis,floors[i],threshold) for i,axis in enumerate(out)]
+    counts = [len(axis)-1 for axis in out]
+    cells = math.prod(counts)
+    while cells < max_cells:
+        best,ratio = -1,threshold
+        for i,c in enumerate(candidates):
+            cost = cells//counts[i]
+            if c is None or counts[i]>=max_intervals or cells+cost>max_cells:
+                continue
+            if c[2]>ratio*(1+1e-9):
+                best,ratio = i,c[2]
+        if best<0:
+            break
+        index,value,_ = candidates[best]
+        cells += cells//counts[best]
+        out[best].insert(index,value)
+        counts[best]+=1
+        candidates[best] = _grading_candidate(out[best],floors[best],threshold)
     return out
 
 
