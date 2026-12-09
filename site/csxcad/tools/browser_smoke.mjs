@@ -414,7 +414,9 @@ try {
       // Pin the first case to Runner B and run everything again.
       submitted.a.length=submitted.b.length=0;
       const select=rows.nth(0).locator("select.sim-case-runner");
-      assert.deepEqual(await select.locator("option").allTextContents(),["Auto","Browser (unsupported)","Runner A","Runner B"]);
+      // Resetting priority preserves the current order among ties; the browser
+      // may follow Runner A after the earlier priority-recovery test.
+      assert.deepEqual((await select.locator("option").allTextContents()).sort(),["Auto","Browser (unsupported)","Runner A","Runner B"].sort());
       await select.selectOption({label:"Runner B"});
       await blockedPage.reload();
       await blockedPage.locator('[data-dock="sim"]').click();
