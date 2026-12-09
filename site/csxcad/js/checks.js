@@ -399,9 +399,13 @@ export function checkCase(cfg) {
     const lambda0 = SPEED / (f0 + fc) * 1000;
     for (const part of parts) {
       const [lo, hi] = part.bounds;
-      const spacing = localSpacing(mesh, lo, hi);
       const eps = part.material?.type === "dielectric" ? Number(part.material.epsilon) : 1;
       if (eps > 1) {
+        const grid=getFeedGrid();
+        if(!grid)continue;
+        const widths=grid.lines.map((lines,i)=>lines.slice(1).reduce((worst,v,j)=>
+          lines[j]<hi[i]-EPS&&v>lo[i]+EPS?Math.max(worst,v-lines[j]):worst,0));
+        const spacing=Math.max(...widths);
         const limit = lambda0 / Math.sqrt(eps) / 10;
         if (spacing > limit) {
           warn("mesh", `${part.label}: ${Number(spacing.toPrecision(3))} mm cells exceed λ/10 = ${limit.toFixed(2)} mm inside ` +
@@ -409,10 +413,12 @@ export function checkCase(cfg) {
         }
         // Feature mode adds lines at the faces, so the slab always gets at
         // least one cell; quote the sizes, not a fractional cell count.
-        const thickness = Math.min(...hi.map((v, i) => v - lo[i]));
-        if (thickness > 0 && thickness / spacing < 3) {
+        const spans=hi.map((v,i)=>v-lo[i]);
+        const thickness=Math.min(...spans);
+        const transverse=widths[spans.indexOf(thickness)];
+        if(thickness>0&&transverse>0&&thickness/transverse<3-1e-9){
           warn("mesh", `${part.label}: ${Number(thickness.toPrecision(3))} mm of ${part.material.name} meshed at ` +
-            `${Number(spacing.toPrecision(3))} mm gives fewer than 3 cells through the slab. Refine to ` +
+            `${Number(transverse.toPrecision(3))} mm gives fewer than 3 cells through the slab. Refine to ` +
             `${Number((thickness / 3).toPrecision(3))} mm or less across its thickness.`, part.ref);
         }
       }
@@ -595,7 +601,22 @@ export function checkCase(cfg) {
   }
   // Cases with only planar/box geometry may not have needed a grid above.
   // Check the budget without requiring the mesh preview to be enabled.
-  if(!out.some(item=>item.level==="error"))getFeedGrid();
+  if(!out.some(item=>item.level==="error")){
+    const grid=getFeedGrid();
+    if(grid&&(mesh.grid_mode??"feature")==="feature"){
+      const growth=mesh.growth_ratio??1.4;
+      grid.lines.forEach((lines,i)=>{
+        const widths=lines.slice(1).map((v,j)=>v-lines[j]);
+        let worst=1,at=0;
+        for(let j=1;j<widths.length;j++){
+          const ratio=Math.max(widths[j]/widths[j-1],widths[j-1]/widths[j]);
+          if(ratio>worst){worst=ratio;at=lines[j];}
+        }
+        if(worst>growth*(1+1e-8))
+          warn("mesh",`Axis ${"XYZ"[i]}: adjacent cell growth ${Number(worst.toPrecision(3))} at ${Number(at.toPrecision(6))} mm exceeds target ${growth}. Fixed feature planes or mesh budget can limit grading.`);
+      });
+    }
+  }
   const res = cfg.solver?.resources;
   if (res && (!(res.cpus > 0) || !(res.memory_gib > 0))) warn("solver", "solver.resources needs positive cpus and memory_gib");
   return out;

@@ -227,8 +227,13 @@ def install_geometry(material, g):
                 raise ValueError("cylindrical_shell.thickness must be less than diameter")
             material.AddCylindricalShell(a.tolist(),b.tolist(),radius,width,priority=priority)
             preview["thickness"]=width
-        lower=np.minimum(a,b)-radius
-        upper=np.maximum(a,b)+radius
+        outer=radius+(width/2 if shape=="cylindrical_shell" else 0)
+        delta=b-a
+        length=np.linalg.norm(delta)
+        extent=np.array([outer*math.hypot(delta[(i+1)%3],delta[(i+2)%3])/length
+                         for i in range(3)])
+        lower=np.minimum(a,b)-extent
+        upper=np.maximum(a,b)+extent
         preview.update({"start":a.tolist(),"stop":b.tolist(),"radius":radius})
     elif shape in ("sphere","spherical_shell"):
         center=transformed([vec3(g["center"],"sphere.center")],g)[0]

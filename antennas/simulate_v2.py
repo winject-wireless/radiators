@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
-from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes
+from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, grade_mesh_lines, rod_sections
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -231,8 +231,7 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
                 if domain_start[i]<value<domain_stop[i]:
                     mesh.AddLine(axis,float(value))
 
-    # Insert exact cylinder/port end planes, not only their inflated
-    # bounding boxes. Otherwise a thin ground disk may disappear into the mesh.
+    # Keep cylinder centers, end planes and shell inner interfaces explicit.
     def add_point_planes(point):
         for i,axis in enumerate("xyz"):
             value=float(point[i])
@@ -243,6 +242,12 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
         if "start" in preview:
             add_point_planes(preview["start"])
             add_point_planes(preview["stop"])
+            if preview.get("thickness",0)>0:
+                for i,center,r in rod_sections(preview):
+                    inner=r-preview["thickness"]/2
+                    for value in (center-inner,center+inner):
+                        if domain_start[i]<value<domain_stop[i]:
+                            mesh.AddLine("xyz"[i],float(value))
         elif "center" in preview:
             add_point_planes(preview["center"])
         elif "points" in preview:
@@ -348,9 +353,12 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
                 mesh.SmoothMeshLines(axis,resolution,growth)
                 require(len(mesh.GetLines(axis))-1<=max(len(base_lines)-1,limit),
                         "Refined mesh axis exceeds cell budget")
+    max_cells=int(mesh_cfg.get("max_cells",5000000))
+    for axis in "xyz":
+        other=math.prod(len(mesh.GetLines(k))-1 for k in "xyz" if k!=axis)
+        mesh.SetLines(axis,grade_mesh_lines(mesh.GetLines(axis),growth,min(2500,max_cells//other)))
     counts=[len(mesh.GetLines(axis))-1 for axis in "xyz"]
     cells=math.prod(counts)
-    max_cells=int(mesh_cfg.get("max_cells",5000000))
     require(cells<=max_cells,f"Mesh exceeds cell budget: {cells} > {max_cells}")
     return counts,cells
 

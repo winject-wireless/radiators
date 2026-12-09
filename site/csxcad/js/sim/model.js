@@ -2,7 +2,7 @@
 // up to fdtd.Run(), using the same CSXCAD / openEMS python semantics (install_geometry,
 // ports.LumpedPort, CreateNF2FFBox), so the XML matches what the Python simulator writes.
 // Input: a resolved, script-expanded schema v2 config (see editor expandResolved()).
-import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds, worldPort } from "../geometry.js";
+import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds, worldPort, cylinderBounds } from "../geometry.js";
 import { setupMesh, boundaryInfo } from "./mesh.js";
 import { meshStatistics } from "./diagnostics.js";
 import { prepareDiagnostics, diagnosticXML } from "./wasm-diagnostics.js";
@@ -72,7 +72,9 @@ export function installGeometry(g) {
         require(w < 2 * r, "cylindrical_shell.thickness must be less than diameter");
         xml = `<CylindricalShell Priority="${priority}" Radius="${num(r)}" ShellWidth="${num(w)}">${P("P1", a)}${P("P2", b)}</CylindricalShell>`;
       }
-      return { xml, lo: minv([a, b]).map(v => v - r), hi: maxv([a, b]).map(v => v + r), preview: { start: a, stop: b, radius: r } };
+      const thickness=shape==="cylindrical_shell"?g.thickness:0;
+      const [lo,hi]=cylinderBounds(a,b,r+thickness/2);
+      return { xml, lo, hi, preview: { start:a, stop:b, radius:r, ...(thickness?{thickness}:{}) } };
     }
     case "sphere": case "spherical_shell": {
       const c = T(vec3(g.center, "sphere.center")), r = positive(g.radius, "sphere.radius");

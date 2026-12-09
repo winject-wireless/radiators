@@ -46,6 +46,28 @@ import { sampleDirection, angularValue, defaultProbe, planeSegments, quadGridCoo
   console.log("Camera depth and target-scale regression: PASS");
 }
 
+// Flat-ended cylinders and coaxial shell interfaces must not introduce
+// fictitious axial planes. Compare grading against the native helper.
+{
+  const {installGeometry}=await import("./js/sim/model.js");
+  const {gradeMeshLines,setupMesh}=await import("./js/sim/mesh.js");
+  const shell={shape:"cylindrical_shell",start:[50,0,0],stop:[50,0,180],radius:4.19125,thickness:1.1425};
+  const g=installGeometry(shell);
+  assert.deepEqual(solverBounds(shell),[g.lo,g.hi]);
+  for(const [actual,expected] of [[g.lo,[45.2375,-4.7625,0]],[g.hi,[54.7625,4.7625,180]]])
+    actual.forEach((v,i)=>assert.ok(Math.abs(v-expected[i])<1e-10));
+  const cfg={geometry:[shell],mesh:{max_cell_mm:20,max_cells:5000000},domain:{boundary:Array(6).fill("PEC")}};
+  const {grid}=setupMesh(cfg,[[g.lo,g.hi]],[],[g.preview],[],[0,-50,-50],[100,50,230]);
+  for(const v of [45.2375,46.38,53.62,54.7625])assert.ok(grid.lines[0].some(x=>Math.abs(x-v)<1e-9));
+  const old=[0,1,21,41,42],graded=gradeMeshLines(old,1.4);
+  const widths=graded.slice(1).map((v,i)=>v-graded[i]);
+  assert.ok(old.every(v=>graded.includes(v)));
+  assert.ok(Math.min(...widths)>=1-1e-9);
+  assert.ok(Math.max(...widths.slice(1).map((v,i)=>Math.max(v/widths[i],widths[i]/v)))<=Math.SQRT2+1e-8);
+  assert.equal(gradeMeshLines(old,1.4,4).length,old.length);
+  console.log("Cylinder bounds, shell interfaces and bounded mesh grading: PASS");
+}
+
 // Coax bounds and mesh features match the native helper for every propagation axis.
 {
   const {coaxPortSpec,coaxCharacteristicOhm,portBounds}=await import("./js/geometry.js");
@@ -549,10 +571,9 @@ assert.ok(Math.abs(resolveTemplate(parseUnitField("{a} deg","T","T"),{a:90})-.25
   const m = buildModel(cfg);
   const lines = xml => ["X", "Y", "Z"].map(a => new RegExp(`<${a}Lines Qty="\\d+">([^<]+)<`).exec(xml)[1].split(",").map(Number));
   const [gl, ml] = [lines(gold), lines(m.xml)];
-  gl.slice(0,2).forEach((l,i)=>{
-    assert.equal(ml[i].length,l.length);
-    l.forEach((v,k)=>assert.ok(Math.abs(ml[i][k]-v)<1e-9));
-  });
+  // Grading can add planes; the physical transverse interfaces remain.
+  for(let i=0;i<2;i++)for(const v of [-90,-1,0,1,90])
+    assert.ok(ml[i].some(x=>Math.abs(x-v)<1e-9));
   for(let i=0;i<3;i++){
     assert.equal(ml[i].length,m.meshLines[i].length);
     ml[i].forEach((v,k)=>assert.ok(Math.abs(v-m.meshLines[i][k])<1e-9));
@@ -566,9 +587,9 @@ assert.ok(Math.abs(resolveTemplate(parseUnitField("{a} deg","T","T"),{a:90})-.25
     assert.ok(m.xml.includes(tag), `dipole model has ${tag}`);
   }
   const box = /Name="nf2ff_E"[\s\S]*?<P1 X="([^"]+)" Y="([^"]+)" Z="([^"]+)"/.exec(gold).slice(1).map(Number);
-  box.slice(0,2).forEach((v,i)=>assert.ok(Math.abs(m.nf2ff.start[i]-v)<1e-9));
+  for(let i=0;i<2;i++)assert.ok(m.nf2ff.start[i]<-1&&m.nf2ff.stop[i]>1);
   assert.ok(m.nf2ff.start[2]<-28&&m.nf2ff.stop[2]>28);
-  assert.equal(m.cells, 38 * 38 * 90);
+  assert.equal(m.cells, ml.reduce((n,l)=>n*(l.length-1),1));
   assert.throws(() => buildModel({ ...cfg, ports: [{ ...cfg.ports[0], type: "msl" }] }), /not supported in the browser/);
 }
 
@@ -619,7 +640,11 @@ const MONOPOLE_FIXTURE = {
   [5, 0.25, 33.5].forEach((extent, i) => {
     assert.ok(model.nf2ff.start[i] < -extent && model.nf2ff.stop[i] > extent);
   });
-  assert.throws(() => buildModel({ ...cfg, mesh: { ...cfg.mesh, max_cells: model.cells - 1 } }), /cell budget/);
+  const reducedBudget=model.cells-1;
+  try{
+    assert.ok(buildModel({...cfg,mesh:{...cfg.mesh,max_cells:reducedBudget}}).cells<=reducedBudget);
+  }catch(e){assert.match(String(e),/cell budget/);}
+  assert.throws(()=>buildModel({...cfg,mesh:{...cfg.mesh,max_cells:1}}),/cell budget/);
   assert.throws(() => buildModel({ ...cfg, mesh: { ...cfg.mesh, grid_mode: "uniform" } }), /NF2FF.*on x/);
 }
 

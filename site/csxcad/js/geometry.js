@@ -402,8 +402,7 @@ export function tessellate(g, { hardCaps = false } = {}) {
   return { positions, indices: Uint32Array.from(mesh.i), flat };
 }
 
-// World-space bounds of the actual display mesh, not the conservative
-// solver envelope (which pads cylinders along their axial direction).
+// World-space bounds of the actual tessellated display mesh.
 export function displayBounds(parts) {
   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
   for(const g of Array.isArray(parts)?parts:[parts]){
@@ -414,6 +413,14 @@ export function displayBounds(parts) {
   }
   if(!lo.every(Number.isFinite))throw Error("No display geometry");
   return [lo,hi];
+}
+
+// Exact world AABB of a finite, flat-ended circular cylinder.
+export function cylinderBounds(a,b,outerRadius) {
+  const d=b.map((v,i)=>v-a[i]), length=Math.hypot(...d);
+  if(!(length>0))throw Error("cylinder start and stop must differ");
+  const ext=d.map((_,i)=>outerRadius*Math.hypot(d[(i+1)%3],d[(i+2)%3])/length);
+  return [a.map((v,i)=>Math.min(v,b[i])-ext[i]),a.map((v,i)=>Math.max(v,b[i])+ext[i])];
 }
 
 // Bounds exactly as install_geometry() reports them (used for domain checks).
@@ -431,8 +438,8 @@ export function solverBounds(g) {
       [a[0], a[1], b[2]], [b[0], a[1], b[2]], [a[0], b[1], b[2]], [b[0], b[1], a[2]]].map(T));
   }
   if (shape === "cylinder" || shape === "cylindrical_shell") {
-    const [lo, hi] = box([T(g.start), T(g.stop)]);
-    return [lo.map(x => x - g.radius), hi.map(x => x + g.radius)];
+    const outer=g.radius+(shape==="cylindrical_shell"?g.thickness/2:0);
+    return cylinderBounds(T(g.start),T(g.stop),outer);
   }
   if (shape === "sphere" || shape === "spherical_shell") {
     const c = T(g.center);

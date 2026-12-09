@@ -39,6 +39,32 @@ def refinement_seeds(lines, protected_lines, regions, resolution, max_intervals=
 
 
 
+def grade_mesh_lines(lines, growth, max_intervals=2500):
+    """Mirror gradeMeshLines: preserve fixed planes and minimum spacing."""
+    out = list(map(float, lines))
+    if len(out) < 3:
+        return out
+    floor = min(b-a for a,b in zip(out,out[1:]))
+    threshold = max(growth, math.sqrt(2))
+    limit = max(len(out)-1, max_intervals)
+    while len(out)-1 < limit:
+        widths = [b-a for a,b in zip(out,out[1:])]
+        best, ratio, small_on_left = -1, threshold, False
+        for i,(a,b) in enumerate(zip(widths,widths[1:])):
+            big,small = max(a,b),min(a,b)
+            if not small > 0 or big/2 < floor*(1-1e-9):
+                continue
+            if big/small > ratio*(1+1e-9):
+                best,ratio,small_on_left = i,big/small,a<b
+        if best < 0:
+            break
+        i = best+1 if small_on_left else best
+        small = widths[best if small_on_left else best+1]
+        step = min(widths[i]/2,max(floor,small*threshold))
+        out.insert(i+1,out[i]+step if small_on_left else out[i+1]-step)
+    return out
+
+
 def optional_wire_planes(hard, candidates, regions, resolution):
     """Keep wire endpoint hints unless they create a sub-half-target interval.
 

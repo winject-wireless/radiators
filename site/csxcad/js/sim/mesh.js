@@ -227,6 +227,31 @@ export function refineAxis(lines, protectedLines, regions, resolution, growth, m
   return out;
 }
 
+// Grade abrupt transitions without moving fixed planes or creating cells
+// smaller than the original minimum. Report residual violations in Checks.
+export function gradeMeshLines(lines,growth,maxIntervals=2500){
+  const out=[...lines];
+  if(out.length<3)return out;
+  const floor=Math.min(...diff(out));
+  // Below sqrt(2), splitting a cell can make the opposite transition worse.
+  const threshold=Math.max(growth,Math.SQRT2);
+  const limit=Math.max(out.length-1,maxIntervals);
+  while(out.length-1<limit){
+    const widths=diff(out);
+    let best=-1,ratio=threshold,smallOnLeft=false;
+    for(let i=0;i<widths.length-1;i++){
+      const a=widths[i],b=widths[i+1],big=Math.max(a,b),small=Math.min(a,b);
+      if(!(small>0)||big/2<floor*(1-1e-9))continue;
+      if(big/small>ratio*(1+1e-9)){ratio=big/small;best=i;smallOnLeft=a<b;}
+    }
+    if(best<0)break;
+    const i=smallOnLeft?best+1:best,small=widths[smallOnLeft?best:best+1];
+    const step=Math.min(widths[i]/2,Math.max(floor,small*threshold));
+    out.splice(i+1,0,smallOnLeft?out[i]+step:out[i+1]-step);
+  }
+  return out;
+}
+
 // Boundary: openEMS type (0 PEC, 1 PMC, 2 MUR, 3 PML) and CreateNF2FFBox size
 export function boundaryInfo(bc) {
   if (bc === "PEC") return { type: 0, size: 0, mirror: 1 };
@@ -339,7 +364,14 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
   const addPointPlanes = p => { for (let i = 0; i < 3; i++) { const v = Number(p[i]); if (ds[i] < v && v < de[i]) grid.add(i, v); } };
   const wirePlanes=[[],[],[]];
   for (const pv of previews) {
-    if (pv.start) { addPointPlanes(pv.start); addPointPlanes(pv.stop); }
+    if (pv.start) {
+      addPointPlanes(pv.start); addPointPlanes(pv.stop);
+      if(pv.thickness>0)for(const [axis,center,r] of rodSections(pv)){
+        const inner=r-pv.thickness/2;
+        for(const value of [center-inner,center+inner])
+          if(ds[axis]<value&&value<de[axis])grid.add(axis,value);
+      }
+    }
     else if (pv.center) addPointPlanes(pv.center);
     else if (pv.points) {
       for(const p of [pv.points[0],pv.points[pv.points.length-1]])
@@ -415,6 +447,11 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
     const low=boundaryInfo(boundary[2*i]).size,high=boundaryInfo(boundary[2*i+1]).size;
     const hard=[...seeds,...baseLines.slice(0,low+1),...baseLines.slice(baseLines.length-high-1)];
     grid.set(i,refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(2500,maxCells)));
+  }
+  // Grade only within the remaining total cell budget.
+  for(let i=0;i<3;i++){
+    const other=grid.lines.reduce((n,l,k)=>k===i?n:n*(l.length-1),1);
+    grid.set(i,gradeMeshLines(grid.lines[i],growth,Math.min(2500,Math.floor(maxCells/other))));
   }
   const counts = grid.lines.map(l => l.length - 1);
   const cells = counts[0] * counts[1] * counts[2];
