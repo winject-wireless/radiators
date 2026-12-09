@@ -307,6 +307,61 @@ class RemoteTests(unittest.TestCase):
             restored.purge(restored.get_job(ID))
         self.assertEqual(Runner(self.args, [], Path(self.temp.name)).list_jobs(), [])
 
+    def test_disk_cache_has_no_retained_job_limit_and_observes_manual_cleanup(self):
+        work = self.runner.work
+        for i in range(300):
+            ident = f"{i+100:032x}"
+            path = work / ident
+            path.mkdir()
+            (path / "state.json").write_text(json.dumps({
+                "id": ident, "state": "done", "cpus": 2, "created_at": i,
+                "seconds": 1, "case_key": "even" if i % 2 == 0 else "odd",
+                "case_id": str(i)
+            }))
+        self.assertEqual(self.runner.jobs, {})
+        self.assertEqual(len(self.runner.list_jobs()), 300)
+        self.assertEqual(len(self.runner.list_jobs({"even"})), 150)
+        self.assertEqual(self.runner.queue_status()["queue_capacity"], 64)
+        ident = f"{100:032x}"
+        cached = self.runner.get_job(ident)
+        self.assertIsNotNone(cached)
+        (cached["path"] / "state.json").unlink()
+        cached["path"].rmdir()
+        self.assertIsNone(self.runner.get_job(ident))
+        self.assertEqual(len(self.runner.list_jobs()), 299)
+        with patch.object(self.runner, "dispatch_locked"):
+            self.runner.submit({"id": ID, "config": copy.deepcopy(CONFIG)})
+        self.assertEqual(self.runner.queue_status()["queue_capacity"], 63)
+
+    def test_successful_rerun_replaces_disk_cache_without_erasing_other_cases(self):
+        ids = [f"{i:032x}" for i in (1, 2, 3, 4)]
+        def execute(job, cpus):
+            if job["id"] == ids[2]:
+                job.update(state="failed", seconds=1, error="test failure")
+                return
+            out = job["path"] / "out"
+            out.mkdir()
+            (out / "result.json").write_text("{}")
+            job.update(state="done", seconds=1)
+        with patch.object(self.runner, "execute", side_effect=execute):
+            for ident, key in zip(ids, ["same", "other", "same", "same"]):
+                self.runner.submit({"id": ident, "config": copy.deepcopy(CONFIG),
+                                    "case_key": key, "case_id": "default"})
+                for _ in range(200):
+                    with self.runner.lock:
+                        if ident not in self.runner.jobs:
+                            break
+                    time.sleep(.01)
+                self.assertIsNotNone(self.runner.get_job(ident))
+                if ident == ids[2]:
+                    self.assertIsNotNone(self.runner.get_job(ids[0]))
+        self.assertIsNone(self.runner.get_job(ids[0]))
+        self.assertIsNone(self.runner.get_job(ids[2]))
+        self.assertIsNotNone(self.runner.get_job(ids[1]))
+        self.assertEqual(self.runner.get_job(ids[3])["state"], "done")
+        self.assertEqual(self.runner.jobs, {})
+        self.assertEqual(len(self.runner.list_jobs({"same"})), 1)
+
     def test_batch_rejects_all_on_invalid_case(self):
         good = {"id": ID, "config": copy.deepcopy(CONFIG)}
         bad = {"id": "2"*32, "config": {}}

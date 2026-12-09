@@ -745,7 +745,8 @@ async function recoverRemote(ctx){
     for(const {c,key,hash} of inputs){
       if(current.get(c.id)!==key||sim.active.has(c.id)||sim.batch?.starting.has(c.id))continue;
       for(const source of validSources){
-        const job=source.jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&["queued","starting","running","done"].includes(j.state))
+        const state=caseStates.get(c.id);
+        const job=source.jobs.filter(j=>j.case_id===c.id&&j.case_key===hash&&["queued","starting","running","done"].includes(j.state)&&!(state?.key===key&&state.recoveryJobId===j.id))
           .sort((a,b)=>Number(b.state!=="done")-Number(a.state!=="done")||b.created_at-a.created_at)[0];
         if(!job)continue;
         if(job.state==="done"){
@@ -992,7 +993,8 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         job.ems?.terminate();
         job.ems=null;job.remote=null;
         const last=states.get(c.id);
-        if(last)states.set(c.id,{...last,log:job.log.slice(-2000),progress:job.progress?.fraction??0});
+        if(last)states.set(c.id,{...last,log:job.log.slice(-2000),progress:job.progress?.fraction??0,
+          ...(c.recovered&&!c.rebalanced?{recoveryJobId:c.remoteId}:{})});
         sim.active.delete(c.id);
         if(!c.rebalanced)sim.batch.finished++;
         job.progress=null;

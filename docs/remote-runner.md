@@ -47,7 +47,7 @@ origin check still applies to browsers (`origins` in the settings), but a
 non-browser client sends no origin, so **anyone who can reach the port can run
 simulations on the host and read every job's result**. Use it only on loopback,
 behind a firewall or a reverse proxy that does its own access control, and keep
-`retain` and the CPU or GPU limits modest. `--demo` applies to that run only and
+CPU or GPU limits modest and clean up finished job directories manually. `--demo` applies to that run only and
 is never written to the settings (`"demo": true` there is honoured if you add it
 by hand).
 `/v1/health` reports `"demo": true`. A runner that wants a token is tried once
@@ -249,7 +249,7 @@ does not stop the service.
 
 ## Limits and verification
 
-Remote jobs are detached from browser connections. The runner dispatches the entire accepted sweep within the aggregate CPU budget (legacy clients may supply a per-batch CPU pool). The authenticated GET /v1/jobs endpoint lists all retained jobs. POST /v1/batches accepts an ID and array of job submissions; legacy pool is optional. Repeating the same job IDs and inputs is idempotent. DELETE /v1/jobs/{id} cancels a job; DELETE /v1/jobs/{id}/result deletes a finished job and its stored data. Browser polling is observational only; legacy lease_timeout settings are ignored. Results, queued inputs and job metadata remain in ~/.local/state/radiators-runner/jobs (configurable via work_dir). Completed and queued jobs survive service restart; interrupted running jobs must be rerun. The runner accepts up to 64 outstanding jobs and 256 total retained records; explicitly delete unwanted finished jobs to reclaim space. An optional runner wall-clock timeout is separate from solver convergence and timestep limits; zero disables it. Native solver output is rendered
+Remote jobs are detached from browser connections. The runner dispatches the entire accepted sweep within the aggregate CPU budget (legacy clients may supply a per-batch CPU pool). The authenticated GET /v1/jobs endpoint lists jobs directly from the filesystem and live scheduler. The editor queries only matching resolved case keys with repeated `case_key` parameters. POST /v1/batches accepts an ID and array of job submissions; legacy pool is optional. Repeating the same job IDs and inputs is idempotent. DELETE /v1/jobs/{id} cancels a job; DELETE /v1/jobs/{id}/result deletes a finished job and its stored data. Browser polling is observational only; legacy lease_timeout settings are ignored. Results, queued inputs and job metadata remain in ~/.local/state/radiators-runner/jobs (configurable via work_dir). Completed and queued jobs survive service restart; interrupted running jobs must be rerun. The runner accepts up to 64 outstanding jobs, with no total retained-record limit. The legacy `retain` setting is ignored; manually delete unwanted finished directories to reclaim space. An optional runner wall-clock timeout is separate from solver convergence and timestep limits; zero disables it. Native solver output is rendered
 in the existing viewer; remote diagnostic plots and PEC export are not yet
 implemented. Docker enforces CPU quotas, but there is no per-job RAM cap or separate
 output-disk quota. Run on a trusted machine with sufficient disk space.
