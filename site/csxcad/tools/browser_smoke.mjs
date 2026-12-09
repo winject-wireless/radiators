@@ -1637,7 +1637,7 @@ try {
     await mobilePage.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event("resize"));});
     await mobilePage.waitForFunction(()=>Math.abs(document.body.getBoundingClientRect().height-innerHeight)<=1);
     await mobilePage.locator("#panelJson .sheet-close").click();
-    // Check the three bundled examples, then use
+    // Check the four bundled examples, then use
     // temporary test-only rows to keep regression coverage of long lists.
     await mobilePage.locator("#menuButton").click();
     await mobilePage.locator('[data-action="examples"]').click();
@@ -1654,7 +1654,8 @@ try {
         contained:rects.every(r=>r.contained),
         separated:rects.every((r,i)=>i===0||r.top>=rects[i-1].bottom+2)};
     });
-    assert.equal(layout.count,3,"The cantenna, Yagi and helical examples should be bundled");
+    assert.equal(layout.count,4,"Cantenna, Yagi, helical and race track loop examples should be bundled");
+    assert.match(await picker.innerText(),/Race Track Loop Yagi/);
     assert.match(await picker.innerText(),/Helical 2\.45 GHz/);
     assert.match(await picker.innerText(),/Yagi 2\.45 GHz/);
     assert.match(await picker.innerText(),/Cantenna 2\.45 GHz/);
