@@ -772,7 +772,7 @@ body.dock-collapsed .workspace {grid-template-rows:minmax(0,1fr) 48px;}
 .dock-tabs {padding:2px 5px 4px;gap:2px;}
 .dock-tabs [role=tab] {min-height:28px;padding:3px 9px;font-size:var(--ui-text);}
 #sim {container-type:inline-size;}
-.sim-run-area {margin-bottom:7px;}
+.sim-run-area {margin-bottom:6px;}
 .sim-run {margin:0!important;padding:6px 8px!important;}
 .sim-run-head {display:flex;align-items:center;gap:6px;margin-bottom:4px;min-width:0;}
 .sim-run-head h3 {margin:0;flex-shrink:0;color:var(--text);font-size:var(--ui-title);font-weight:600;}
@@ -785,7 +785,7 @@ body.dock-collapsed .workspace {grid-template-rows:minmax(0,1fr) 48px;}
 .sim-stats {margin-top:4px;overflow-wrap:anywhere;}
 .sim-log-box summary {margin-top:4px;}
 .sim-layout {grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:6px;align-items:start;}
-.sim-layout > .sim-setup-card {padding:7px!important;margin:0;border:1px solid var(--line)!important;border-radius:var(--r-sm);background:var(--panel);}
+.sim-layout > .sim-setup-card,.sim-run-area > .sim-setup-card {padding:7px!important;margin:0;border:1px solid var(--line)!important;border-radius:var(--r-sm);background:var(--panel);}
 .sim-setup-card > h3,.sim-setup-card > summary {margin:0 0 5px;font-weight:600;color:var(--text);font-size:var(--ui-text);}
 .sim-setup-card > summary {cursor:pointer;min-height:25px;padding:3px 0;overflow-wrap:anywhere;}
 .sim-setup-card:not([open]):is(details) > summary {margin-bottom:0;}
@@ -1153,3 +1153,24 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 /* Turn and phase inputs: numeric/expression field plus compact display-unit selector. */
 .angular-unit-control { display:grid; grid-template-columns:minmax(0,1fr) 68px; align-items:start; gap:4px; min-width:0; }
 .angular-unit-control > select { width:100%; min-width:0; }
+
+/* Shared disclosure headers: run and setup cards use the same geometry and marker. */
+#sim .sim-setup-card > summary {
+  display:flex;align-items:center;gap:6px;min-height:34px;padding:0;
+  list-style:none;color:var(--text);font-size:var(--ui-text);
+  font-weight:600;line-height:var(--ui-line);letter-spacing:.02em;
+}
+#sim .sim-setup-card > summary::-webkit-details-marker {display:none;}
+#sim .sim-setup-card > summary::before {
+  content:"";width:9px;height:9px;flex:0 0 9px;
+  background:currentColor;clip-path:polygon(15% 0,100% 50%,15% 100%);
+}
+#sim .sim-setup-card[open] > summary::before {transform:rotate(90deg);}
+#sim .sim-setup-card > summary:hover {color:var(--text);}
+#sim .sim-setup-card > summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+#sim .sim-run-title {flex:0 0 auto;}
+#sim .sim-run-head .sim-case-hint {
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-weight:400;letter-spacing:normal;
+}
+#sim .sim-run-head .sim-max-btn {flex:0 0 auto;margin:0;}

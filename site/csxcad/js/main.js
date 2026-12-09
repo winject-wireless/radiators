@@ -1194,23 +1194,16 @@ function renderSim() {
     onclick:()=>setSimMax(!state.simMax)},icon(state.simMax?"minimize":"maximize"));
   const runHead=runArea.querySelector(".sim-run-head");
   if(runHead){
+    const old=runHead.parentElement;
     const body=h("div",{id:"simRunContent"});
     while(runHead.nextSibling)body.append(runHead.nextSibling);
-    runHead.parentElement.append(body);
-    const toggle=h("button",{type:"button",class:"icon head-btn sim-run-collapse","aria-controls":body.id});
-    const setOpen=open=>{
-      body.hidden=!open;
-      simDisclosure.set("Simulation",open);
-      toggle.setAttribute("aria-expanded",String(open));
-      const label=open?"Collapse Simulation":"Expand Simulation";
-      toggle.setAttribute("aria-label",label);
-      toggle.title=label;
-      toggle.textContent=open?"▾":"▸";
-    };
-    toggle.addEventListener("click",()=>setOpen(body.hidden));
-    setOpen(simDisclosure.get("Simulation")??true);
-    runHead.prepend(toggle);
-    runHead.append(max);
+    const title=h("span",{class:"sim-run-title",text:runHead.querySelector("h3").textContent});
+    const hint=runHead.querySelector(".sim-case-hint");
+    max.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();});
+    const summary=h("summary",{class:"sim-run-head"},title,hint,max);
+    const card=h("details",{class:"form-section sim-run sim-setup-card","data-sim-section":"Simulation"},summary,body);
+    card.open=simDisclosure.get("Simulation")??true;
+    old.replaceWith(card);
   }
   const settings=h("div",{class:"sim-settings"});
   inspectSim(settings,h("span"));

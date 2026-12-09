@@ -1474,15 +1474,21 @@ try {
   assert.match(await page.locator("#sim .sim-case-hint").textContent(),/#1.*smoke_case=1.*2 cases/);
   const axis=await page.locator(".sweep-axis").first().boundingBox();
   assert.ok(axis.height<52,"Sweep axis is not compact: "+axis.height);
-  const simCollapse=page.getByRole("button",{name:"Collapse Simulation",exact:true});
+  const runCard=page.locator("#sim details.sim-run");
+  const simCollapse=runCard.locator("summary");
   await simCollapse.click();
   assert.equal(await page.locator("#simRunContent").isVisible(),false);
   assert.equal(await page.locator("#sim .sim-case-hint").isVisible(),true);
-  await page.getByRole("button",{name:"Expand Simulation",exact:true}).click();
-  assert.equal(await page.locator("#simRunContent").isVisible(),true);
   const sweepCard=page.locator("#sim .sim-sweep-card");
   await sweepCard.locator("summary").click();
   assert.equal(await sweepCard.locator(".sweep-axis").first().isVisible(),false);
+  const cardStyle=card=>card.evaluate(el=>{
+    const c=getComputedStyle(el),h=getComputedStyle(el.querySelector("summary")),m=getComputedStyle(el.querySelector("summary"),"::before");
+    return {background:c.backgroundColor,border:c.border,borderRadius:c.borderRadius,padding:c.padding,height:el.getBoundingClientRect().height,font:h.fontSize,weight:h.fontWeight,marker:m.clipPath};
+  });
+  assert.deepEqual(await cardStyle(runCard),await cardStyle(sweepCard),"Collapsed simulation and sweep styles match");
+  await simCollapse.click();
+  assert.equal(await page.locator("#simRunContent").isVisible(),true);
   await page.locator('.mobile-nav [data-sheet="params"]').click();
   await page.getByRole("button",{name:"Open sweep",exact:true}).click();
   await sweepCard.locator(".sweep-axis").first().waitFor({state:"visible"});
