@@ -61,7 +61,10 @@ let failure;
 let device, readback, fields, pipelines, groups, bytes;
 const coeffs = [];
 const signals = [];
-const BATCH = 64;
+const BATCH = 64; // upper bound; the uniform buffer holds this many steps
+// GPU watchdogs (Android, Windows TDR) reset the device when one submission
+// runs for seconds. Aim for short submissions, adapting to the device speed.
+const TARGET_SUBMIT_MS = 150;
 let uniforms, stride;
 function residentData(grid, memory, half, nx, ny, nz) {
   const n = nx * ny * nz;
@@ -109,11 +112,15 @@ async function init({ nx, ny, nz, grid }, memory) {
       maxBufferSize: Math.max(largest, 65536),
     },
   });
+  // Keep the first failure: the generic errors that follow a lost device
+  // ("[Device] is lost") hide why it was lost.
   device.lost.then((info) => {
-    failure = 'WebGPU device lost: ' + info.message;
+    failure ||= `WebGPU device lost (${info.reason || 'unknown'}): ${info.message || 'no details from the browser'}. ` +
+      'This usually means the GPU ran out of memory, a submission ran too long, or the browser suspended the page. ' +
+      'Keep the screen on, reduce the mesh or select CPU.';
   });
   device.onuncapturederror = (e) => {
-    failure = e.error.message;
+    failure ||= e.error.message;
   };
   device.pushErrorScope('out-of-memory');
   device.pushErrorScope('validation');
@@ -171,6 +178,7 @@ async function init({ nx, ny, nz, grid }, memory) {
 }
 
 const uploaded = [false, false];
+let batchSize = 4; // grows toward BATCH while submissions stay short
 async function step(args, memory, flag) {
   const { currents: half, volt, curr, selfCoeff, curlCoeff, nx, ny, nz } = args;
   if (!device) await init(args, memory);
@@ -183,8 +191,9 @@ async function step(args, memory, flag) {
       uploaded[0] = true;
     }
     const workgroups = Math.ceil((nx * ny * nz) / 64);
-    for (let start = 0; start < args.steps; start += BATCH) {
-      const size = Math.min(BATCH, args.steps - start);
+    let start = 0;
+    while (start < args.steps) {
+      const size = Math.min(batchSize, args.steps - start);
       const samples = new Float32Array((2 * size * stride) / 4);
       for (let j = 0; j < size; j++)
         for (let h = 0; h < 2; h++) {
@@ -201,8 +210,13 @@ async function step(args, memory, flag) {
           pass.dispatchWorkgroups(Math.min(65535, workgroups), Math.ceil(workgroups / 65535));
         }
       pass.end();
+      const began = performance.now();
       device.queue.submit([encoder.finish()]);
       await device.queue.onSubmittedWorkDone();
+      if (failure) throw Error(failure);
+      const elapsed = Math.max(1, performance.now() - began);
+      batchSize = Math.max(1, Math.min(BATCH, Math.round((size * TARGET_SUBMIT_MS) / elapsed)));
+      start += size;
       Atomics.sub(flag, 0, 2);
       Atomics.notify(flag, 0);
     }
@@ -211,7 +225,9 @@ async function step(args, memory, flag) {
     device.queue.submit([encoder.finish()]);
     await Promise.all(
       readback.map(async (buf, h) => {
-        await buf.mapAsync(GPUMapMode.READ);
+        await buf.mapAsync(GPUMapMode.READ).catch((error) => {
+          throw Error(failure || error.message);
+        });
         new Uint8Array(memory, (h ? curr : volt) >>> 0, bytes).set(new Uint8Array(buf.getMappedRange()));
         buf.unmap();
       }),
@@ -235,7 +251,9 @@ async function step(args, memory, flag) {
   pass.end();
   encoder.copyBufferToBuffer(fields[half], 0, readback[0], 0, bytes);
   device.queue.submit([encoder.finish()]);
-  await readback[0].mapAsync(GPUMapMode.READ);
+  await readback[0].mapAsync(GPUMapMode.READ).catch((error) => {
+    throw Error(failure || error.message);
+  });
   new Uint8Array(memory, (half ? curr : volt) >>> 0, bytes).set(new Uint8Array(readback[0].getMappedRange()));
   readback[0].unmap();
   if (failure) throw Error(failure);
@@ -250,7 +268,7 @@ async function execute(args, memory, reply) {
     await step(args, memory, flag);
   } catch (error) {
     const message = new Uint8Array(reply, 4);
-    message.set(new TextEncoder().encode(String(error.message || error)).subarray(0, message.length - 1));
+    message.set(new TextEncoder().encode(String(failure || error.message || error)).subarray(0, message.length - 1));
     status = -1;
   } finally {
     Atomics.store(flag, 0, status);

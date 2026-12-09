@@ -47,6 +47,25 @@ const fmt = (v, d = 2) => v === null || v === undefined || !Number.isFinite(v) ?
 // loaded. Field dumps keep a second team (one thread per 1024 face nodes), plus
 // a writer. The CPU engine also starts temporary gather/energy threads while
 // the engine and dump teams are still alive.
+// A suspended page loses its GPU device (Android Chrome does this when the
+// screen turns off), so keep the screen on while a browser simulation runs.
+// The browser releases the lock when the page is hidden; take it again when the
+// page returns, and give it up when the run ends.
+function keepAwake() {
+  let lock = null, done = false;
+  const take = async () => {
+    if (done || document.visibilityState !== "visible" || !navigator.wakeLock) return;
+    try {
+      const next = await navigator.wakeLock.request("screen");
+      // The run may have ended while the request was pending.
+      if (done) await next.release(); else lock = next;
+    } catch { /* denied or unsupported */ }
+  };
+  document.addEventListener("visibilitychange", take);
+  take();
+  return () => { done = true; document.removeEventListener("visibilitychange", take); lock?.release().catch(() => {}); };
+}
+
 function workerPoolSize(model, engine, requested) {
   const threads = Math.min(requested, navigator.hardwareConcurrency || requested);
   const [a, b] = model.counts.map(n => n + 1).sort((x, y) => y - x);
@@ -843,6 +862,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
       let retained=runCases.get(c.id);
       if(retained?.key!==key)retained=null;
       publish();
+      const releaseAwake=remote?()=>{}:keepAwake();
       try {
         if (!c.config) throw Error(c.error || "Case configuration unavailable");
         if(!retained){
@@ -950,6 +970,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         } else if(stopping){states.set(c.id,{status:"stopped",key});stopped++;}
         else {states.set(c.id,{status:"failed",key,error:e.message});sim.error=c.id+": "+e.message;failed++;ctx.notify(sim.error,true);}
       } finally {
+        releaseAwake();
         clearTimeout(job.stopTimer);
         job.ems?.terminate();
         job.ems=null;job.remote=null;
