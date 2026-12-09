@@ -46,6 +46,7 @@ jobs:
           python3 -m py_compile antennas/simulate_v2.py antennas/v2_validation.py
           python3 -m unittest discover -s scripts -p 'test_sweep.py' -v
           python3 -m unittest discover -s scripts -p 'test_remote_runner.py' -v
+          python3 -m unittest discover -s scripts -p 'test_v2_geometry.py' -v
           node site/csxcad/check.mjs
           for f in site/openems/*.js site/openems/openems.mjs; do node --check "$f"; done
           node wasm/openems/test/smoke.mjs
