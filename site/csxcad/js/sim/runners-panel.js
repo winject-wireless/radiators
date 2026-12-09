@@ -128,8 +128,7 @@ export function renderRunnersPanel(box, ctx, d) {
       h("div", { class: "runner-head" }, h("span", { class: "runner-kind", text: "Remote" }), nameInput(r), enabledInput(r), status, removeButton(r)),
       h("div", { class: "runner-fields" }, field("Runner URL", url), field("Access token", token), perJobField, priorityInput(r)),
       h("div", { class: "sim-remote-actions" }, test, connection, capacity),
-      specs,
-      h("p", { class: "hint", text: "Matching jobs recover automatically. Stored results are managed on the runner host." }));
+      specs);
     function update() {
       const rec = registry.get(r.id) ?? r;
       const st = d.runnerState(rec), info = registry.info(r.id);
