@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 
 from launch_remote_runner import apply_cli_overrides, load_config, save_config, server_command
-from remote_runner import Handler, RadiatorsHTTPServer, Runner, validate
+from remote_runner import Handler, RadiatorsHTTPServer, Runner, failure_reason, validate
 
 TOKEN = "a" * 32
 ORIGIN = "https://editor.example"
@@ -121,6 +121,35 @@ class RemoteTests(unittest.TestCase):
                          capture_output=True,text=True,env=env)
         self.assertEqual(r.returncode,2)
         self.assertIn("gpu-reference needs a solver build with the GPU engine",r.stderr)
+
+    def test_failure_reason(self):
+        fallback = "Native openEMS exited with code 1; inspect log"
+        message = "Mesh exceeds cell budget: 7932232 > 7500000"
+        log = 'Traceback (most recent call last):\n  File "simulate_v2.py", line 258\n    raise ValueError(message)\nValueError: ' + message + '\n'
+        self.assertEqual(failure_reason(log, fallback), message)
+        self.assertEqual(failure_reason("ValueError: first\nRuntimeError: final\n", fallback), "final")
+        self.assertEqual(failure_reason("ERROR: Invalid mesh\n", fallback), "Invalid mesh")
+        self.assertEqual(failure_reason("WARNING: mesh is coarse\n", fallback), fallback)
+        self.assertEqual(failure_reason("", fallback), fallback)
+
+    def test_failed_job_reports_the_cause(self):
+        self.args.image = "radiators-openems:ci"
+        for code, output, expected in (
+                (1, b"Traceback (most recent call last):\nValueError: Mesh too large\n", "Mesh too large"),
+                (1, b"killed\n", "Native openEMS exited with code 1; inspect log"),
+                (0, b"", "Native openEMS completed without a result file; inspect log")):
+            path = Path(self.temp.name) / f"job-{code}-{len(output)}"
+            path.mkdir()
+            j = {"id": ID, "path": path, "state": "starting", "cancel": threading.Event(),
+                 "created": time.monotonic(), "error": None}
+            def launch(*args, **kwargs):
+                kwargs["stdout"].write(output)
+                return SimpleNamespace(returncode=code, poll=lambda: code)
+            with patch("remote_runner.subprocess.Popen", side_effect=launch):
+                self.runner.execute(j, 2)
+            self.assertEqual(j["state"], "failed")
+            self.assertTrue(j["error"].startswith(expected), j["error"])
+            self.assertEqual(self.runner.snapshot(j)["log"], output.decode())
 
     def test_limits(self):
         cfg=copy.deepcopy(CONFIG)
