@@ -745,6 +745,30 @@ try {
     await examplePage.locator("#resultCharts").getByText("Best S11",{exact:true}).waitFor({state:"visible",timeout:30000});
     console.log("Bundled helix picker loads results even without IndexedDB: PASS");
   } finally { await exampleContext.close(); }
+  // Public URL round-trip: a fresh browser must import the result and original
+  // template without the example seeding path or running a new simulation.
+  const sharedContext=await browser.newContext({serviceWorkers:"block"});
+  try{
+    const sharedPage=await sharedContext.newPage();
+    const resultUrl=new URL("examples/examples__parametric_yagi.result.json",base).href;
+    const originalTemplateUrl=new URL("examples/examples__parametric_yagi.json",base).href;
+    const expected=await sharedPage.request.get(originalTemplateUrl).then(r=>r.json());
+    const url=new URL("?debug=1",base);url.searchParams.set("open",resultUrl);
+    await sharedPage.goto(url.href);
+    await sharedPage.waitForFunction(async()=>{
+      const {resultFor}=await import("./js/sim/panel.js");
+      const s=window.__csxcad?.state;
+      return s?.doc.name==="Yagi 2.45 GHz"&&s.dock==="results"&&resultFor(s.derived.case.id)?.result?.s11?.frequency_hz?.length>0;
+    },{}, {timeout:30000});
+    assert.deepEqual(await sharedPage.evaluate(()=>window.__csxcad.state.doc.parameters??null),expected.parameters??null);
+    await sharedPage.goto(new URL("?example=parametric_yagi&debug=1",base).href);
+    await sharedPage.waitForFunction(async()=>{
+      const {resultFor}=await import("./js/sim/panel.js");
+      const s=window.__csxcad?.state;
+      return s?.doc.name==="Yagi 2.45 GHz"&&s.dock==="results"&&resultFor(s.derived.case.id)?.result?.s11?.frequency_hz?.length>0;
+    },{}, {timeout:30000});
+    console.log("Shared result URL and short example link: PASS");
+  }finally{await sharedContext.close();}
   const original=structuredClone(dipoleFixture);
   const probeDoc={...original,probes:[{name:"current_driven",type:"current",start:[-5,-5,0],stop:[5,5,10]}]};
   const openConfig=doc=>page.locator("#openFile").setInputFiles({name:"probe-edit.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
