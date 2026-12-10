@@ -141,7 +141,9 @@ def collect_examples():
             if result.get("schema_version") != 2 or not result.get("input_config") or not result.get("s11"):
                 raise ValueError(f"Invalid bundled simulation result: {result_source}")
             result_name = "examples__" + result_source.name
-            copy2(result_source, target / result_name)
+            result.setdefault("editor_template_config", cfg)
+            result.setdefault("editor_case_index", 0)
+            (target / result_name).write_text(json.dumps(result, separators=(",", ":")))
             result_fields["result"] = result_name
         index.append({
             **result_fields,

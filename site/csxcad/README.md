@@ -255,3 +255,7 @@ API: GET /v1/health, POST /v1/jobs with id and config, GET /v1/jobs/{id},
 GET /v1/jobs/{id}/result, DELETE /v1/jobs/{id}. All except OPTIONS require
 Authorization: Bearer <token>. Results inline native pattern records for the
 editor. HTTPS termination is the operator's responsibility.
+
+### Shared projects and results
+
+Open a public HTTPS project JSON, result JSON or sweep ZIP with `?open=<encoded-url>`. GitHub file URLs (`github.com/owner/repo/blob/ref/path`) are converted to raw URLs; the server must allow CORS. Existing matching cached results are kept. Imported custom geometry scripts require confirmation. Single-result downloads and sweep entries include `editor_template_config`, `editor_resolved_config` and `editor_case_index`; older files open their resolved configuration. The example picker offers **Copy link**; e.g. `?example=parametric_yagi` loads the bundled project and result.

@@ -1355,6 +1355,10 @@ try {
   ]);
   const result = JSON.parse(await readFile(await download.path(), "utf8"));
   assert.equal(result.aborted, false);
+  assert.equal(result.editor_template_config.schema_version,2);
+  assert.ok(result.editor_template_config.sweep);
+  assert.equal(result.editor_resolved_config.schema_version,2);
+  assert.equal(result.editor_case_index,await page.evaluate(()=>window.__csxcad.state.caseIndex));
   assert.deepEqual(result.mesh_lines_mm.map(a=>a.length-1),result.mesh_cells);
   assert.ok(result.s11.logmag_db.some(Number.isFinite));
   assert.ok(result.impedance.real_ohm.some(Number.isFinite));

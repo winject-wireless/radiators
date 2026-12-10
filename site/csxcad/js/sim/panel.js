@@ -273,23 +273,32 @@ function importedConfig(cfg){
   const doc=structuredClone(cfg);doc.units??="mm";doc.ports??=[];
   return doc;
 }
+function importedTemplate(cfg){
+  if(cfg?.schema_version!==2||!Array.isArray(cfg.geometry)||!Array.isArray(cfg.materials))
+    throw Error("Result does not contain a supported schema v2 project template");
+  const doc=structuredClone(cfg);doc.units??="mm";doc.ports??=[];
+  return doc;
+}
 function decodeImportedResult(data){
-  const {editor_resolved_config,...result}=data??{};
-  const doc=importedConfig(editor_resolved_config??result.input_config);
+  const {editor_template_config,editor_resolved_config,editor_case_index,...result}=data??{};
+  const resolved=importedConfig(editor_resolved_config??result.input_config);
+  const doc=editor_template_config==null?resolved:importedTemplate(editor_template_config);
+  const caseIndex=editor_template_config==null?0:Math.max(0,Math.trunc(Number(editor_case_index)||0));
   if(!hasValidS11(result)||!Array.isArray(result.patterns)||!Array.isArray(result.s11.frequency_hz)||
       !["real","imag","phase_deg","vswr"].every(k=>Array.isArray(result.s11[k])&&result.s11[k].length===result.s11.frequency_hz.length))
     throw Error("Result has incomplete or invalid frequency response");
   importedConfig(result.input_config);
-  const key=JSON.stringify(resolveCase(doc,{}));
+  const key=JSON.stringify(resolveCase(resolved,{}));
   const run={result,frequency:result.patterns.findIndex(p=>p?.record?.radiation_valid),log:[]};
-  return {doc,key,run};
+  return {doc,resolved,caseIndex,key,run};
 }
-async function importOneResult(data,{overwrite=false}={}){
-  const {doc,key,run}=decodeImportedResult(data);
+async function importOneResult(data,{overwrite=false,approve=()=>true}={}){
+  const {doc,resolved,caseIndex,key,run}=decodeImportedResult(data);
+  if(!approve(doc)||(!sameResolvedInput(doc,resolved)&&!approve(resolved)))throw Error("Result import cancelled");
   const written=await cachePut(key,run,{overwrite});
-  return {doc,written};
+  return {doc,caseIndex,written};
 }
-export async function importResultArchive(file,{overwrite=false}={}){
+export async function importResultArchive(file,{overwrite=false,approve=()=>true}={}){
   const files=await openZip(file);
   const manifestFile=[...files.keys()].find(n=>n.split("/").pop()==="manifest.json");
   const manifest=manifestFile?await files.get(manifestFile)():null;
@@ -303,22 +312,23 @@ export async function importResultArchive(file,{overwrite=false}={}){
   // A source template may contain parameter expressions in excitation and geometry.
   if(project&&(project.schema_version!==2||!Array.isArray(project.geometry)||!Array.isArray(project.materials)))
     throw Error("ZIP project.json is not a supported schema v2 template");
-  let imported=0,kept=0,first=null;
+  if(project&&!approve(project))throw Error("Result import cancelled");
+  let imported=0,kept=0,first=null,firstCaseIndex=0;
   const errors=[];
   for(const entry of entries){
     try{
       const read=files.get(entry.name);if(!read)throw Error("Result file missing");
-      const {doc,written}=await importOneResult(await read(),{overwrite});
+      const {doc,caseIndex,written}=await importOneResult(await read(),{overwrite,approve});
       if(written)imported++;else kept++;
-      if(!first)first=doc;
+      if(!first){first=doc;firstCaseIndex=caseIndex;}
       // Legacy exports lack a source template. Save each resolved case as
       // its own project with an archive/case label for later review.
-      if(!project)await saveLocalProject(doc,0,(manifest?.simulation||file.name||"Sweep")+" · "+entry.label);
+      if(!project)await saveLocalProject(doc,caseIndex,(manifest?.simulation||file.name||"Sweep")+" · "+entry.label);
     }catch(e){errors.push(entry.name+": "+e.message);}
   }
   if(!first)throw Error(errors[0]||"No valid results in ZIP");
   if(project)await saveLocalProject(project);
-  return {doc:project??first,imported,kept,errors,grouped:!!project};
+  return {doc:project??first,caseIndex:firstCaseIndex,imported,kept,errors,grouped:!!project};
 }
 // Bundled results use the same exact resolved-input cache key and never replace local runs.
 export async function seedExampleResult(data){
@@ -329,9 +339,9 @@ export async function seedExampleResult(data){
   return {doc,written};
 }
 export async function importResultFile(data, options={}){
-  const {doc,written}=await importOneResult(data,options);
-  await saveLocalProject(doc);
-  return {doc,imported:written?1:0,kept:written?0:1,errors:[],grouped:false};
+  const {doc,caseIndex,written}=await importOneResult(data,options);
+  await saveLocalProject(doc,caseIndex);
+  return {doc,caseIndex,imported:written?1:0,kept:written?0:1,errors:[],grouped:false};
 }
 export function clearResults() {
   if (sim.running) stop();
@@ -1205,15 +1215,19 @@ function stop() {
 
 // The current sweep may have more results than the selected case. Snapshot only
 // exact resolved-config matches; never export results from a prior edit.
+function exportResult(run,project,caseIndex){
+  return {...run.result,editor_template_config:project,editor_case_index:caseIndex,
+    editor_resolved_config:JSON.parse(run.key)};
+}
 function sweepSnapshot(ctx){
-  return ctx.getCases().map(c=>{
+  return ctx.getCases().map((c,caseIndex)=>{
     const key=c.config?JSON.stringify(c.config):null;
     const run=key&&runs.get(c.id)?.key===key?runs.get(c.id):null;
     const state=caseStates.get(c.id);
     const status=state?.key===key?state.status:"not-run";
     const available=!!run?.result&&!run.result.postprocessing_pending&&
       !["queued","running"].includes(status);
-    return {id:c.id,label:c.label||c.id,status,run:available?run:null};
+    return {id:c.id,label:c.label||c.id,status,caseIndex,run:available?run:null};
   });
 }
 let exportingSweep=false;
@@ -1237,7 +1251,7 @@ export function syncSweepDownload(box,ctx){
         function* entries(){
           yield {name:"manifest.json",text:JSON.stringify(manifest,null,1)};
           if(project)yield {name:"project.json",text:JSON.stringify(project)};
-          for(const c of available)yield {name:slug+"__"+c.id+".result.json",text:JSON.stringify({...c.run.result,editor_resolved_config:JSON.parse(c.run.key)})};
+          for(const c of available)yield {name:slug+"__"+c.id+".result.json",text:JSON.stringify(exportResult(c.run,project,c.caseIndex))};
         }
         const blob=await makeZip(entries(),available.length+1+(project?1:0));
         const url=URL.createObjectURL(blob);
@@ -1292,7 +1306,8 @@ export function renderResults(box, ctx, run, caseId, stale) {
   const z0 = Number(driven?.impedance_ohm ?? 50);
   const smithFrequency = r.patterns[run.frequency]?.frequency_hz ?? r.patterns[0]?.frequency_hz ?? r.input_config.excitation.center_hz;
   const download = () => {
-    const blob = new Blob([JSON.stringify(r, null, 1)], { type: "application/json" });
+    const caseIndex=Math.max(0,ctx.getCases().findIndex(c=>c.id===caseId));
+    const blob = new Blob([JSON.stringify(exportResult(run,ctx.getTemplate?.(),caseIndex), null, 1)], { type: "application/json" });
     const a = h("a", { href: URL.createObjectURL(blob), download: `${ctx.slug()}__${caseId}.result.json` });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);

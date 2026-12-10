@@ -2906,6 +2906,15 @@ async function seedMatchingExample(doc){
   }catch { /* normal drafts remain usable offline */ }
 }
 
+function exampleShareUrl(file){
+  const url=new URL(location.href);url.search="";url.hash="";
+  url.searchParams.set("example",file);return url.href;
+}
+async function copyExampleLink(file){
+  const url=exampleShareUrl(file);
+  try{await navigator.clipboard.writeText(url);setStatus("Example link copied");}
+  catch{window.prompt("Copy example link",url);}
+}
 async function showExamples() {
   let index;
   try {
@@ -2918,14 +2927,14 @@ async function showExamples() {
         h("strong", { text: STARTER.name }), h("small", { text: "Built-in offline fallback" }))));
   }
   openDialog("Open example", h("div", { class: "example-list" },
-    index.map(e => h("button", { type: "button", onclick: async () => {
+    index.map(e => h("div",{class:"project-row"},h("button", { type: "button",class:"project-open", onclick: async () => {
       $("dialog").close();
       try {
         const {doc,resultMessage,hasResult}=await fetchExample(e.file,e);
         loadDoc(doc, `Loaded ${e.source}${resultMessage}`);
         if(hasResult){ showBundledResultsFor=state.doc; syncResults(); }
       } catch (err) { setStatus("Could not load example: " + err.message, true); }
-    } }, h("strong", { text: e.name }), h("small", { text: `${e.source}${e.sweep ? " · sweep" : ""}${e.generator ? " · Python generator" : ""}${e.result ? " · simulation included" : ""}${e.description ? " — " + e.description : ""}` })))));
+    } }, h("strong", { text: e.name }), h("small", { text: `${e.source}${e.sweep ? " · sweep" : ""}${e.generator ? " · Python generator" : ""}${e.result ? " · simulation included" : ""}${e.description ? " — " + e.description : ""}` })),h("button",{type:"button",class:"small",title:"Copy example link","aria-label":"Copy link for "+e.name,onclick:()=>void copyExampleLink(e.file)},"Copy link")))));
 }
 
 const slug = () => (state.doc?.name || "antenna").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "antenna";
@@ -2984,44 +2993,75 @@ async function save() {
   catch (e) { setStatus("Save failed: " + e.message, true); }
 }
 
-async function openResultFile(file) {
+async function openResultFile(file,{shared=false}={}) {
   try{
     setStatus("Importing "+file.name+"…");
     // Preserve existing results by default. Only an affirmative overwrite
     // choice permits replacing a stored result for the same resolved input.
-    const overwrite=confirm("Replace existing matching results? Choose Cancel to keep existing results and import only missing ones.");
-    const out=/\.zip$/i.test(file.name)?await importResultArchive(file,{overwrite}):await importResultFile(JSON.parse(await file.text()),{overwrite});
-    loadDoc(out.doc,"Imported "+out.imported+" results · "+out.kept+" existing kept"+(out.errors.length?" · "+out.errors.length+" skipped":""));
+    const overwrite=!shared&&confirm("Replace existing matching results? Choose Cancel to keep existing results and import only missing ones.");
+    const approved=new Set();
+    const approve=cfg=>{
+      const key=JSON.stringify(cfg.scripts??{});
+      if(approved.has(key))return true;
+      if(!approveDocumentScripts(cfg,file.name))return false;
+      approved.add(key);return true;
+    };
+    const out=/\.zip$/i.test(file.name)?await importResultArchive(file,{overwrite,approve}):await importResultFile(JSON.parse(await file.text()),{overwrite,approve});
+    loadDoc(out.doc,"Imported "+out.imported+" results · "+out.kept+" existing kept"+(out.errors.length?" · "+out.errors.length+" skipped":""),out.caseIndex??0);
     openSheet("results");
     if(out.errors.length)openDialog("Some ZIP entries could not be imported",h("div",{},...out.errors.map(error=>h("p",{class:"hint",text:error}))));
     else if(!out.grouped&&/\.zip$/i.test(file.name))setStatus("Imported "+out.imported+" results · "+out.kept+" kept · remaining cases in Local projects");
   }catch(e){setStatus("Result import failed: "+e.message,true);}
 }
-async function openFile(file){
-  if(/\.zip$|\.result\.json$/i.test(file.name))return openResultFile(file);
+async function openFile(file,options={}){
+  if(/\.zip$|\.result\.json$/i.test(file.name))return openResultFile(file,options);
   try{
     const text=await file.text(), data=JSON.parse(text);
-    if(data?.input_config&&data?.s11)return openResultFile(file);
+    if(data?.input_config&&data?.s11)return openResultFile(file,options);
     openFromText(text,file.name);
   }catch(e){setStatus("Open failed: "+e.message,true);}
 }
 // Geometry scripts in a document are code, and opening a file is not consent
 // to run someone else's code. Ask once per opened document; scripts written in
 // this editor go through the Scripts tab and never reach here.
-function openFromText(text, label) {
-  let cfg;
-  try { cfg = JSON.parse(text); }
-  catch (e) { setStatus("Open failed: " + e.message, true); return; }
+function approveDocumentScripts(cfg,label){
   const scripts = Object.keys(cfg?.scripts && typeof cfg.scripts === "object" && !Array.isArray(cfg.scripts) ? cfg.scripts : {})
     .filter(name => typeof cfg.scripts[name]?.source === "string");
   if (scripts.length && !window.confirm(
       `${label} contains ${scripts.length} geometry script(s): ${scripts.join(", ")}.\n\n` +
       "Geometry scripts run as code in this editor. Open and run them?")) {
     setStatus("Open cancelled — " + label + " contains geometry scripts", true);
-    return;
+    return false;
   }
+  return true;
+}
+function openFromText(text, label) {
+  let cfg;
+  try { cfg = JSON.parse(text); }
+  catch (e) { setStatus("Open failed: " + e.message, true); return; }
+  if(!approveDocumentScripts(cfg,label))return;
   try { loadDoc(cfg, "Opened " + label); }
   catch (e) { setStatus("Open failed: " + e.message, true); }
+}
+async function openSharedUrl(value){
+  try{
+    const url=new URL(value,location.href);
+    if(url.hostname==="github.com"){
+      const parts=url.pathname.split("/");
+      if(parts.length<6||!["blob","raw"].includes(parts[3]))throw Error("Use a GitHub file or raw URL");
+      url.hostname="raw.githubusercontent.com";
+      url.pathname=[...parts.slice(0,3),...parts.slice(4)].join("/");
+    }
+    if(url.username||url.password||!(url.protocol==="https:"||(url.protocol==="http:"&&url.origin===location.origin)))
+      throw Error("Use an HTTPS result URL");
+    const name=decodeURIComponent(url.pathname.split("/").pop()||"shared.json");
+    setStatus("Opening shared file…");
+    const response=await fetch(url.href,{credentials:"omit",referrerPolicy:"no-referrer",cache:"no-cache"});
+    if(!response.ok)throw Error("HTTP "+response.status);
+    const blob=await response.blob();
+    const zip=/\.zip$/i.test(name)||/application\/(?:x-)?zip/i.test(blob.type);
+    await openFile(new File([blob],zip&&!/\.zip$/i.test(name)?name+".zip":name,{type:blob.type}),{shared:true});
+  }catch(e){setStatus("Could not open shared file: "+e.message,true);}
 }
 
 function showWorkspaceUnits() {
@@ -3400,7 +3440,7 @@ async function boot() {
   pruneDrafts();
   const params = new URLSearchParams(location.search);
   let initial = STARTER, message = "2.45 GHz Dipole starter loaded", showInitialResult=false;
-  if (params.get("example")) {
+  if (params.get("example")&&!params.get("open")) {
     // A shared example link must not quietly discard the draft it replaces:
     // keep it as a local project revision the user can reopen.
     let kept = "";
@@ -3410,8 +3450,8 @@ async function boot() {
     }
     try {
       let entry;
-      try { const index=await fetch("./examples/index.json"); if(index.ok)entry=(await index.json()).find(e=>e.file===params.get("example")); } catch {}
-      const loaded=await fetchExample(params.get("example"),entry);
+      try { const index=await fetch("./examples/index.json"); if(index.ok)entry=(await index.json()).find(e=>e.file===params.get("example")||e.file==="examples__"+params.get("example")||e.file==="examples__"+params.get("example")+".json"); } catch {}
+      const loaded=await fetchExample(entry?.file??params.get("example"),entry);
       initial=loaded.doc;
       showInitialResult=loaded.hasResult;
       message = "Loaded example " + params.get("example") + loaded.resultMessage + kept;
@@ -3449,6 +3489,7 @@ async function boot() {
   renderScripts();
   refresh();
   setStatus(message);
+  if(params.get("open"))await openSharedUrl(params.get("open"));
   matchMedia("(max-width: 760px)").addEventListener("change", () => { closeSheet(); setDock(state.dock); refresh({ params: false }); });
 }
 
