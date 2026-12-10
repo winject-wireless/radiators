@@ -755,18 +755,18 @@ try {
     const expected=await sharedPage.request.get(originalTemplateUrl).then(r=>r.json());
     const url=new URL("?debug=1",base);url.searchParams.set("open",resultUrl);
     await sharedPage.goto(url.href);
-    await sharedPage.waitForFunction(async()=>{
-      const {resultFor}=await import("./js/sim/panel.js");
+    await sharedPage.waitForFunction(()=>{
       const s=window.__csxcad?.state;
-      return s?.doc.name==="Yagi 2.45 GHz"&&s.dock==="results"&&resultFor(s.derived.case.id)?.result?.s11?.frequency_hz?.length>0;
+      return s?.doc?.name==="Yagi 2.45 GHz"&&s.dock==="results";
     },{}, {timeout:30000});
-    assert.deepEqual(await sharedPage.evaluate(()=>window.__csxcad.state.doc.parameters??null),expected.parameters??null);
+    await sharedPage.locator("#resultCharts").getByText("Best S11",{exact:true}).waitFor({state:"visible",timeout:30000});
+    assert.deepEqual(await sharedPage.evaluate(()=>window.__csxcad?.state?.doc?.parameters??null),expected.parameters??null);
     await sharedPage.goto(new URL("?example=parametric_yagi&debug=1",base).href);
-    await sharedPage.waitForFunction(async()=>{
-      const {resultFor}=await import("./js/sim/panel.js");
+    await sharedPage.waitForFunction(()=>{
       const s=window.__csxcad?.state;
-      return s?.doc.name==="Yagi 2.45 GHz"&&s.dock==="results"&&resultFor(s.derived.case.id)?.result?.s11?.frequency_hz?.length>0;
+      return s?.doc?.name==="Yagi 2.45 GHz"&&s.dock==="results";
     },{}, {timeout:30000});
+    await sharedPage.locator("#resultCharts").getByText("Best S11",{exact:true}).waitFor({state:"visible",timeout:30000});
     console.log("Shared result URL and short example link: PASS");
   }finally{await sharedContext.close();}
   const original=structuredClone(dipoleFixture);
