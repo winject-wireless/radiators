@@ -211,7 +211,7 @@ async function cacheGet(key) {
 }
 async function cachePut(key, run, { overwrite=true }={}) {
   const db=await resultDB(),id=await cacheStorageKey(key);
-  const value={result:run.result,frequency:run.frequency,log:run.log,remoteJobId:run.remoteJobId,runnerName:run.runnerName,config:JSON.parse(key),savedAt:Date.now()};
+  const value={result:run.result,frequency:run.frequency,log:run.log,remoteJobId:run.remoteJobId,runnerId:run.runnerId,runnerUrl:run.runnerUrl,runnerName:run.runnerName,config:JSON.parse(key),savedAt:Date.now()};
   const bytes=JSON.stringify(value).length;
   const written=await new Promise((resolve,reject)=>{
     const tx=db.transaction(CACHE_STORE,"readwrite");
@@ -385,7 +385,7 @@ export async function restoreResults(ctx) {
     if(!entry?.result || current.get(id)!==key || attempts.get(id)!==key ||
       target.get(id)?.key===key || ["queued","running"].includes(states.get(id)?.status))continue;
     if(!hasValidS11(entry.result)){states.set(id,{status:"failed",key,error:"Cached simulation has no valid S11. Check feed excitation and rerun."});changed=true;continue;}
-    target.set(id,{result:entry.result,key,frequency:entry.frequency,log:entry.log,remoteJobId:entry.remoteJobId,runnerName:entry.runnerName,cached:true});
+    target.set(id,{result:entry.result,key,frequency:entry.frequency,log:entry.log,remoteJobId:entry.remoteJobId,runnerId:entry.runnerId,runnerUrl:entry.runnerUrl,runnerName:entry.runnerName,cached:true});
     states.set(id,{status:entry.result.postprocessing_incomplete?"partial":"done",key});changed=true;
   }
   if(changed)ctx.refresh();
@@ -962,7 +962,7 @@ async function start(ctx, all = false, id = ctx.getCase().id, recovery=null) {
         if(remote&&c.config.probes?.some(p=>p.enabled!==false)&&!Array.isArray(result.diagnostic_probes))throw Error("Runner did not return diagnostic data; update the native runner checkout");
         result.aborted=!!(result.aborted||(!remote&&(sim.aborting||c.stopRequested)));
         const firstValid=result.patterns.findIndex(p=>p.record.radiation_valid);
-        const run={...partialRun,result,key,remoteJobId:c.remoteId,runnerName:R.rec.name,log:job.log.slice(-2000),frequency:partialRun?.frequency>=0?partialRun.frequency:firstValid};
+        const run={...partialRun,result,key,remoteJobId:c.remoteId,runnerId:remote?R.rec.id:undefined,runnerUrl:remote?R.rec.url:undefined,runnerName:R.rec.name,log:job.log.slice(-2000),frequency:partialRun?.frequency>=0?partialRun.frequency:firstValid};
         const keepPrevious=!!retained&&(result.aborted||result.postprocessing_incomplete);
         if(!keepPrevious){runCases.set(c.id,run);publish();}
         job.stage="saving result";updateProgress();
@@ -1272,6 +1272,41 @@ export function syncSweepDownload(box,ctx){
   bar.lastChild.textContent=exportingSweep?"Preparing ZIP…":"Download sweep ZIP";
 }
 
+function shareControls(ctx,run,caseId){
+  if(!run.remoteJobId||run.result.aborted||run.result.postprocessing_pending)return null;
+  // Older cache entries know only the runner name; use it only if unambiguous.
+  const matches=registry.list.filter(rec=>rec.kind==="remote"&&
+    (run.runnerUrl?rec.url===run.runnerUrl:run.runnerId?rec.id===run.runnerId:rec.name===run.runnerName));
+  const rec=matches.find(r=>r.id===run.runnerId)??(matches.length===1?matches[0]:null);
+  if(!rec)return null;
+  let busy=false;
+  const client=()=>new RemoteRunner(rec.url,registry.token(rec.id));
+  const share=h("button",{type:"button",class:"small result-download",onclick:async()=>{
+    if(busy)return;
+    if(!confirm("Share this result and its editable project? Anyone with the link can view the geometry, parameters, scripts and results until sharing is revoked or the runner removes the job."))return;
+    busy=true;share.disabled=revoke.disabled=true;
+    try{
+      if(new URL(rec.url).protocol!=="https:")throw Error("Shared results require an HTTPS runner");
+      const caseIndex=Math.max(0,ctx.getCases().findIndex(c=>c.id===caseId));
+      const response=await client().shareResult(run.remoteJobId,{
+        editor_template_config:ctx.getTemplate?.(),editor_resolved_config:JSON.parse(run.key),editor_case_index:caseIndex});
+      if(!/^\/v1\/results\/[a-f0-9]{96}\.json$/.test(response.path))throw Error("Invalid share path returned by runner");
+      const url=new URL(location.href);url.search="";url.hash="";
+      url.searchParams.set("open",remoteEndpoint(rec.url)+response.path);
+      try{await navigator.clipboard.writeText(url.href);ctx.notify("Shared result link copied");}
+      catch{window.prompt("Copy shared result link",url.href);}
+    }catch(e){ctx.notify("Share result failed: "+e.message,true);}
+    finally{busy=false;share.disabled=revoke.disabled=false;}
+  }},"Share result");
+  const revoke=h("button",{type:"button",class:"small result-download",onclick:async()=>{
+    if(busy||!confirm("Revoke the public link for this result?"))return;
+    busy=true;share.disabled=revoke.disabled=true;
+    try{await client().revokeShare(run.remoteJobId);ctx.notify("Result sharing revoked");}
+    catch(e){ctx.notify("Revoke sharing failed: "+e.message,true);}
+    finally{busy=false;share.disabled=revoke.disabled=false;}
+  }},"Revoke link");
+  return [share,revoke];
+}
 export function renderResults(box, ctx, run, caseId, stale) {
   box.replaceChildren();
   const current=ctx.getCase();
@@ -1315,7 +1350,8 @@ export function renderResults(box, ctx, run, caseId, stale) {
   appendChildren(box,
     h("div",{class:"result-summary-head"},
       h("h3",{text:run.cached?"Results · cached on this device":"Overview"}),
-      h("button",{type:"button",class:"small result-download",onclick:download},"Download result.json")),
+      h("button",{type:"button",class:"small result-download",onclick:download},"Download result.json"),
+      ...(shareControls(ctx,run,caseId)??[])),
     latest?.status==="failed"||latest?.status==="stopped"?h("div",{class:"note warn",text:"Latest run "+latest.status+". Showing retained results when available."}):null,
     ["queued","running"].includes(latest?.status)&&!r.postprocessing_pending?h("div",{class:"note",text:"New run in progress. Showing previous results until a replacement is ready."}):null,
     r.postprocessing_pending ? h("div",{class:"note",text:"Port results available. Radiation post-processing is still running."}) : null,

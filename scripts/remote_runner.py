@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import sys
@@ -30,6 +31,8 @@ PATTERN = re.compile(r"pattern_[0-9]+Hz\.json")
 MAX_BODY = 2 * 1024**2
 MAX_BATCH_BODY = 32 * 1024**2
 MAX_ACTIVE = 64
+MAX_SHARE_BODY = 8 * 1024**2
+SHARE_PATH = re.compile(r"/v1/results/([a-f0-9]{32})([a-f0-9]{64})\.json")
 ENGINES = ('cpu', 'gpu', 'gpu-reference')
 TERMINAL = {"done", "failed", "cancelled"}
 SHAPES = {"box", "cylinder", "cylindrical_shell", "sphere", "spherical_shell",
@@ -586,6 +589,73 @@ class Runner:
         out["log"] = log_tail(j["path"] / "runner.log")
         return out
 
+    def share_result(self, j, payload):
+        """Publish only on explicit request; template metadata is never executed."""
+        with self.lock:
+            if j["state"] != "done" or not (j["path"] / "out/result.json").is_file():
+                raise RuntimeError("Job has no completed result")
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid share metadata")
+            template = payload.get("editor_template_config")
+            resolved = payload.get("editor_resolved_config")
+            index = payload.get("editor_case_index", 0)
+            if type(index) is not int or not 0 <= index <= 10000:
+                raise ValueError("Invalid editor case index")
+            if template is not None and (not isinstance(template, dict) or template.get("schema_version") != 2
+                    or not isinstance(template.get("geometry"), list) or not isinstance(template.get("materials"), list)):
+                raise ValueError("Invalid editor template")
+            submitted = json.loads((j["path"] / "config.json").read_text())
+            if resolved is not None:
+                if not isinstance(resolved, dict):
+                    raise ValueError("Invalid resolved editor config")
+                # The scheduler alone may override the CPU allocation. All other
+                # solver inputs must still correspond to this exact stored job.
+                def comparable(cfg):
+                    cfg = json.loads(json.dumps(cfg, allow_nan=False))
+                    resources = cfg.get("solver", {}).get("resources", {})
+                    resources.pop("cpus", None)
+                    if not resources:
+                        cfg.get("solver", {}).pop("resources", None)
+                    return cfg
+                if comparable(resolved) != comparable(submitted):
+                    raise ValueError("Resolved editor config does not match this job")
+            else:
+                resolved = submitted
+            target = j["path"] / "share.json"
+            try:
+                secret = json.loads(target.read_text())["secret"]
+            except FileNotFoundError:
+                secret = secrets.token_hex(32)
+            # Keep the same link until revoked; update metadata atomically.
+            data = {"secret": secret, "editor_resolved_config": resolved,
+                    "editor_case_index": index}
+            if template is not None:
+                data["editor_template_config"] = template
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, allow_nan=False))
+            tmp.chmod(0o600)
+            tmp.replace(target)
+            return {"path": "/v1/results/" + j["id"] + secret + ".json"}
+
+    def revoke_share(self, j):
+        with self.lock:
+            (j["path"] / "share.json").unlink(missing_ok=True)
+
+    def shared_result(self, ident, secret):
+        with self.lock:
+            j = self.get_job(ident)
+            if not j or j["state"] != "done":
+                return None
+            try:
+                data = json.loads((j["path"] / "share.json").read_text())
+                if not hmac.compare_digest(data["secret"], secret):
+                    return None
+            except (OSError, ValueError, KeyError, TypeError):
+                return None
+            result = self.result(j)
+            result.update({k: v for k, v in data.items() if k.startswith("editor_")})
+            return result
+
     def result(self, j):
         with self.lock:
             if j["state"] != "done":
@@ -634,7 +704,8 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def log_message(self, fmt, *args):
-        print("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(), fmt % args), flush=True)
+        message = re.sub(r"/v1/results/[a-f0-9]{96}\.json", "/v1/results/[redacted].json", fmt % args)
+        print("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(), message), flush=True)
 
     def response_headers(self, code, size):
         self.send_response(code)
@@ -690,6 +761,19 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def handle_api(self, method):
+        runner = self.server.runner
+        path = urlsplit(self.path).path
+        shared = SHARE_PATH.fullmatch(path)
+        if method == "GET" and shared:
+            # This capability grants read access to one explicitly shared job,
+            # not the runner API. Keep the normal browser origin restriction.
+            if not self.origin_ok():
+                return self.reply(403, {"error": "Origin not allowed by runner"})
+            try:
+                result = runner.shared_result(shared[1], shared[2])
+                return self.reply(200, result) if result is not None else self.reply(404, {"error": "Unknown or revoked share"})
+            except (OSError, ValueError, RuntimeError):
+                return self.reply(404, {"error": "Unknown or revoked share"})
         error = self.auth_error()
         if error:
             self.log_error("Request denied: %s", error)
@@ -704,7 +788,8 @@ class Handler(BaseHTTPRequestHandler):
                     **runner.capacity(), **runner.queue_status(), "host": runner.host_specs(), "parallel_jobs": True, "memory_limit": False, "max_memory_gib": None,
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
-                    "detached_jobs": True, "batch_submission": True, "persistent_jobs": True, "release_queued": True})
+                    "detached_jobs": True, "batch_submission": True, "persistent_jobs": True, "release_queued": True,
+                    "result_sharing": True})
             if method == "GET" and path == "/v1/jobs":
                 keys = parse_qs(urlsplit(self.path).query).get("case_key")
                 return self.reply(200, {"jobs": runner.list_jobs(set(keys) if keys else None)})
@@ -732,6 +817,22 @@ class Handler(BaseHTTPRequestHandler):
                 if not runner.release_queued(j):
                     return self.reply(409, {"error": "Job is no longer queued"})
                 return self.reply(200, {"id": j["id"], "released": True})
+            share = re.fullmatch(r"/v1/jobs/([a-f0-9]{32})/share", path)
+            if share:
+                with runner.lock:
+                    j = runner.get_job(share[1])
+                    if not j:
+                        return self.reply(404, {"error": "Unknown or expired job"})
+                    if method == "DELETE":
+                        runner.revoke_share(j)
+                        return self.reply(200, {"revoked": True})
+                    if method == "POST":
+                        length = int(self.headers.get("Content-Length", "0"))
+                        if not 0 <= length <= MAX_SHARE_BODY:
+                            return self.reply(413, {"error": "Share metadata too large"})
+                        payload = json.loads(self.rfile.read(length)) if length else {}
+                        return self.reply(200, runner.share_result(j, payload))
+                return self.reply(405, {"error": "Method not supported"})
             m = re.fullmatch(r"/v1/jobs/([a-f0-9]{32})(/result)?", path)
             if not m:
                 return self.reply(404, {"error": "Unknown endpoint"})

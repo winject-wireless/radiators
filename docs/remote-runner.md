@@ -262,3 +262,7 @@ These are API/config tests using a fake job executor, not an electromagnetic
 simulation. For a real smoke test, run a small dipole from the editor and
 compare S11 and radiation against Browser mode. The solver image can be
 reused if it has already been restored by the repository's existing CI.
+
+### Share completed results
+
+Authenticated `POST /v1/jobs/<id>/share` explicitly publishes a completed job. Optional JSON fields `editor_template_config`, `editor_resolved_config`, and `editor_case_index` preserve the editor template (metadata only; never executed by the runner). The response contains a relative `path` for `GET /v1/results/<capability>.json`, which requires no runner token. The capability is a job ID plus a cryptographically random 256-bit secret; there is no public listing. Browser origins still need to be allowed. Repeating the share request preserves its URL; authenticated `DELETE /v1/jobs/<id>/share` revokes it. Share metadata lives in the job directory and survives restart, but deleting or replacing that cached job invalidates the link. The editor confirms disclosure before publishing. Public links require HTTPS and must be treated as secrets; configure reverse-proxy access logs to redact the capability URL. Demo runners retain their existing unauthenticated API semantics. Update and restart the runner service to enable these endpoints.

@@ -704,11 +704,50 @@ class RemoteTests(unittest.TestCase):
             r=request("/v1/jobs/"+ID+"/result")
             self.assertEqual(r["generator"],"remote native openEMS")
             self.assertTrue(r["patterns"][0]["record"]["radiation_valid"])
+            template = dict(CONFIG, materials=[], parameters={"L": 50})
+            metadata = {"editor_template_config": template, "editor_resolved_config": CONFIG,
+                        "editor_case_index": 2}
+            share_endpoint = "/v1/jobs/"+ID+"/share"
+            with self.assertRaises(HTTPError) as e:
+                request(share_endpoint, "POST", metadata, token="bad")
+            self.assertEqual(e.exception.code, 403)
+            with self.assertRaises(HTTPError) as e:
+                request(share_endpoint, "POST", dict(metadata, editor_resolved_config=dict(CONFIG, name="wrong")))
+            self.assertEqual(e.exception.code, 400)
+            share = request(share_endpoint, "POST", metadata)["path"]
+            self.assertEqual(share, request(share_endpoint, "POST", metadata)["path"])
+            def public(path):
+                with urlopen(Request(base+path,headers={"Origin":ORIGIN}),timeout=3) as response:
+                    self.assertEqual(response.headers["Access-Control-Allow-Origin"],ORIGIN)
+                    return json.load(response)
+            shared = public(share)
+            self.assertEqual(shared["editor_template_config"], template)
+            self.assertEqual(shared["editor_resolved_config"], CONFIG)
+            self.assertEqual(shared["editor_case_index"], 2)
+            self.assertTrue(shared["patterns"][0]["record"]["radiation_valid"])
+            self.assertNotIn("secret", shared)
+            with self.assertRaises(HTTPError) as e:
+                public("/v1/jobs/"+ID+"/result")
+            self.assertEqual(e.exception.code,403)
+            with self.assertRaises(HTTPError) as e:
+                public(share[:-6]+("0" if share[-6]!="0" else "1")+".json")
+            self.assertEqual(e.exception.code,404)
+            restored = Runner(self.args, [], self.runner.work)
+            self.assertEqual(restored.shared_result(ID, share.rsplit("/",1)[1][32:-5])["editor_case_index"],2)
+            self.assertTrue(request(share_endpoint,"DELETE")["revoked"])
+            with self.assertRaises(HTTPError) as e:
+                public(share)
+            self.assertEqual(e.exception.code,404)
+            new_share = request(share_endpoint,"POST",metadata)["path"]
+            self.assertNotEqual(new_share,share)
             self.assertEqual(request("/v1/jobs")["jobs"][0]["state"], "done")
             for _ in range(200):
                 if "finished_at" in self.runner.get_job(ID): break
                 time.sleep(.01)
             self.assertEqual(request("/v1/jobs/"+ID+"/result","DELETE")["deleted"], True)
+            with self.assertRaises(HTTPError) as e:
+                public(new_share)
+            self.assertEqual(e.exception.code,404)
             self.assertEqual(request("/v1/jobs"), {"jobs":[]})
             batch = {"id":"a"*32,"jobs":[{"id":str(n)*32,"config":CONFIG,"case_id":"case-"+str(n),"case_key":"hash-"+str(n)} for n in (2,3)]}
             self.assertEqual(request("/v1/batches","POST",batch)["ids"],["2"*32,"3"*32])

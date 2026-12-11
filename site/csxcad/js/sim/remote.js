@@ -73,6 +73,8 @@ export class RemoteRunner {
       catch(e){if((e.status&&e.status<500)||attempt>=1)throw e;await new Promise(r=>setTimeout(r,1000));}
     }
   }
+  shareResult(id,metadata){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/share","POST",metadata);}
+  revokeShare(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/share","DELETE");}
   purgeJob(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id+"/result","DELETE");}
   cancelJob(id){if(!/^[a-f0-9]{32}$/.test(id))throw Error("Invalid job ID");return this.request("/v1/jobs/"+id,"DELETE");}
   abort(){
