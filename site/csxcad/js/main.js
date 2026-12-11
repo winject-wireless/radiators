@@ -3057,7 +3057,11 @@ async function openSharedUrl(value){
     const name=decodeURIComponent(url.pathname.split("/").pop()||"shared.json");
     setStatus("Opening shared file…");
     const response=await fetch(url.href,{credentials:"omit",referrerPolicy:"no-referrer",cache:"no-cache"});
-    if(!response.ok)throw Error("HTTP "+response.status);
+    if(!response.ok){
+      if(response.status===404&&/\/v1\/results\/[a-f0-9]{96}\.json$/.test(url.pathname))
+        throw Error("HTTP 404: shared runner result not found. The link may have been revoked, its cached job replaced or deleted, or the runner proxy may not expose this route.");
+      throw Error("HTTP "+response.status);
+    }
     const blob=await response.blob();
     const zip=/\.zip$/i.test(name)||/application\/(?:x-)?zip/i.test(blob.type);
     await openFile(new File([blob],zip&&!/\.zip$/i.test(name)?name+".zip":name,{type:blob.type}),{shared:true});

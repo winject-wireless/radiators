@@ -103,7 +103,7 @@ jobs:
           mkdir -p site/dist
           cp -a site/csxcad/www site/dist/csxcad
           cat > site/dist/index.html <<'EOF'
-          <!doctype html><html lang="en"><meta charset="utf-8"><title>Radiators</title><meta http-equiv="refresh" content="0; url=csxcad/"><a href="csxcad/">Open Radiators editor</a></html>
+          <!doctype html><html lang="en"><meta charset="utf-8"><title>Radiators</title><script>location.replace("csxcad/" + location.search + location.hash)</script><noscript><meta http-equiv="refresh" content="0; url=csxcad/"></noscript><a href="csxcad/">Open Radiators editor</a></html>
           EOF
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

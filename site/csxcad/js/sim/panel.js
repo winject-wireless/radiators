@@ -1288,11 +1288,22 @@ function shareControls(ctx,run,caseId){
     try{
       if(new URL(rec.url).protocol!=="https:")throw Error("Shared results require an HTTPS runner");
       const caseIndex=Math.max(0,ctx.getCases().findIndex(c=>c.id===caseId));
-      const response=await client().shareResult(run.remoteJobId,{
+      const runner=client();
+      const health=await runner.health();
+      if(health.result_sharing!==true)throw Error("This runner has not enabled result sharing. Update and restart its service.");
+      const response=await runner.shareResult(run.remoteJobId,{
         editor_template_config:ctx.getTemplate?.(),editor_resolved_config:JSON.parse(run.key),editor_case_index:caseIndex});
       if(!/^\/v1\/results\/[a-f0-9]{96}\.json$/.test(response.path))throw Error("Invalid share path returned by runner");
       const url=new URL(location.href);url.search="";url.hash="";
-      url.searchParams.set("open",remoteEndpoint(rec.url)+response.path);
+      const publicUrl=remoteEndpoint(rec.url)+response.path;
+      // Verify the exact public route through the reverse proxy without sending
+      // runner credentials. Stop downloading after headers; result JSON may be large.
+      const check=await fetch(publicUrl,{credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store",signal:AbortSignal.timeout(30000)});
+      const contentType=check.headers.get("content-type")||"";
+      try{await check.body?.cancel();}catch{}
+      if(!check.ok)throw Error("Public result URL HTTP "+check.status+" — check the runner's reverse proxy and whether the job still exists.");
+      if(!/^application\/(?:[\w.+-]*\+)?json\b/i.test(contentType))throw Error("Public result URL did not return JSON; check reverse proxy routing.");
+      url.searchParams.set("open",publicUrl);
       try{await navigator.clipboard.writeText(url.href);ctx.notify("Shared result link copied");}
       catch{window.prompt("Copy shared result link",url.href);}
     }catch(e){ctx.notify("Share result failed: "+e.message,true);}
