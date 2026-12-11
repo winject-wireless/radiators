@@ -1283,7 +1283,7 @@ function shareControls(ctx,run,caseId){
   const client=()=>new RemoteRunner(rec.url,registry.token(rec.id));
   const share=h("button",{type:"button",class:"small result-download",onclick:async()=>{
     if(busy)return;
-    if(!confirm("Share this result and its editable project? Anyone with the link can view the geometry, parameters, scripts and results until sharing is revoked or the runner removes the job."))return;
+    if(!confirm("Share this case and its editable project? Only the selected case result will be included, even if the project defines a sweep. Anyone with the link can view its geometry, parameters, scripts and result until sharing is revoked or the runner removes the job."))return;
     busy=true;share.disabled=revoke.disabled=true;
     try{
       if(new URL(rec.url).protocol!=="https:")throw Error("Shared results require an HTTPS runner");
@@ -1297,7 +1297,7 @@ function shareControls(ctx,run,caseId){
       catch{window.prompt("Copy shared result link",url.href);}
     }catch(e){ctx.notify("Share result failed: "+e.message,true);}
     finally{busy=false;share.disabled=revoke.disabled=false;}
-  }},"Share result");
+  }},"Share case");
   const revoke=h("button",{type:"button",class:"small result-download",onclick:async()=>{
     if(busy||!confirm("Revoke the public link for this result?"))return;
     busy=true;share.disabled=revoke.disabled=true;
