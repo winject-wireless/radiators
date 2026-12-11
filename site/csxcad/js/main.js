@@ -2927,14 +2927,14 @@ async function showExamples() {
         h("strong", { text: STARTER.name }), h("small", { text: "Built-in offline fallback" }))));
   }
   openDialog("Open example", h("div", { class: "example-list" },
-    index.map(e => h("div",{class:"project-row"},h("button", { type: "button",class:"project-open", onclick: async () => {
+    index.map(e => h("div",{class:"project-row example-row"},h("button", { type: "button",class:"project-open", onclick: async () => {
       $("dialog").close();
       try {
         const {doc,resultMessage,hasResult}=await fetchExample(e.file,e);
         loadDoc(doc, `Loaded ${e.source}${resultMessage}`);
         if(hasResult){ showBundledResultsFor=state.doc; syncResults(); }
       } catch (err) { setStatus("Could not load example: " + err.message, true); }
-    } }, h("strong", { text: e.name }), h("small", { text: `${e.source}${e.sweep ? " · sweep" : ""}${e.generator ? " · Python generator" : ""}${e.result ? " · simulation included" : ""}${e.description ? " — " + e.description : ""}` })),h("button",{type:"button",class:"small",title:"Copy example link","aria-label":"Copy link for "+e.name,onclick:()=>void copyExampleLink(e.file)},"Copy link")))));
+    } }, h("strong", { text: e.name }), h("small", { text: `${e.source}${e.sweep ? " · sweep" : ""}${e.generator ? " · Python generator" : ""}${e.result ? " · simulation included" : ""}${e.description ? " — " + e.description : ""}` })),h("button",{type:"button",class:"small example-copy",title:"Copy example link","aria-label":"Copy link for "+e.name,onclick:()=>void copyExampleLink(e.file)},"Copy link")))));
 }
 
 const slug = () => (state.doc?.name || "antenna").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "antenna";

@@ -1669,12 +1669,13 @@ try {
     // temporary test-only rows to keep regression coverage of long lists.
     await mobilePage.locator("#menuButton").click();
     await mobilePage.locator('[data-action="examples"]').click();
-    await mobilePage.locator("#dialog .example-list > button").first().waitFor({state:"visible"});
+    await mobilePage.locator("#dialog .example-list > .example-row > .project-open").first().waitFor({state:"visible"});
     const picker=mobilePage.locator("#dialog .example-list");
+    assert.equal(await picker.getByRole("button",{name:/^Copy link for /}).count(),4);
     const layout=await picker.evaluate(el=>{
-      const rows=[...el.querySelectorAll(":scope > button")];
+      const rows=[...el.querySelectorAll(":scope > .example-row")];
       const rects=rows.map(row=>{
-        const r=row.getBoundingClientRect(),children=[...row.children].map(c=>c.getBoundingClientRect());
+        const r=row.getBoundingClientRect(),children=[...row.querySelectorAll("button,strong,small")].map(c=>c.getBoundingClientRect());
         return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,
           contained:children.every(c=>c.top>=r.top-1&&c.bottom<=r.bottom+1&&c.left>=r.left-1&&c.right<=r.right+1)};
       });
@@ -1691,13 +1692,13 @@ try {
     assert.ok(layout.contained,"Example text escapes its row");
     assert.ok(layout.separated,"Example rows overlap");
     const overflow=await picker.evaluate(el=>{
-      const row=el.querySelector(":scope > button");
+      const row=el.querySelector(":scope > .example-row");
       const clones=Array.from({length:12},()=>row.cloneNode(true));
       el.append(...clones);
-      const rows=[...el.querySelectorAll(":scope > button")];
+      const rows=[...el.querySelectorAll(":scope > .example-row")];
       const rects=rows.map(row=>{
         const r=row.getBoundingClientRect();
-        return {top:r.top,bottom:r.bottom,contained:[...row.children].every(c=>{
+        return {top:r.top,bottom:r.bottom,contained:[...row.querySelectorAll("button,strong,small")].every(c=>{
           const b=c.getBoundingClientRect();
           return b.top>=r.top-1&&b.bottom<=r.bottom+1&&b.left>=r.left-1&&b.right<=r.right+1;
         })};
