@@ -1065,7 +1065,7 @@ try {
       outline:v.sectionOutline.visible};
   });
   let cut=await cutState();
-  assert.ok(cut.enabled&&cut.cad&&cut.pec&&cut.outline);
+  assert.ok(cut.enabled&&cut.cad&&cut.pec&&!cut.outline);
   assert.deepEqual(cut.normal,[1,0,0]);
   assert.equal(cut.constant,-3.5);
   await page.locator("#cutElevation").evaluate(el=>{el.value="30";el.dispatchEvent(new Event("input",{bubbles:true}));});
@@ -1073,6 +1073,8 @@ try {
   assert.ok(Math.abs(cut.normal[0]-Math.sqrt(3)/2)<1e-9&&Math.abs(cut.normal[2]-.5)<1e-9);
   await page.locator("#cutFlip").click();
   assert.ok((await cutState()).normal[0]<0);
+  await page.locator("#cutShowPlane").check();
+  assert.equal((await cutState()).outline,true);
   await page.locator("#cutShowPlane").uncheck();
   assert.equal((await cutState()).outline,false);
   await page.locator("#pecMode").selectOption("edges");
