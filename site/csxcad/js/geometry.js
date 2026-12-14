@@ -431,6 +431,9 @@ export function tessellate(g, { hardCaps = false } = {}) {
         const w = positive(g.thickness, "spherical_shell.thickness");
         if (w >= r) throw Error("spherical_shell thickness must be < radius");
         sphereMesh(mesh, c, r + w / 2);
+        const innerStart=mesh.i.length;
+        sphereMesh(mesh, c, r - w / 2);
+        for(let i=innerStart;i<mesh.i.length;i+=3){const t=mesh.i[i+1];mesh.i[i+1]=mesh.i[i+2];mesh.i[i+2]=t;}
       } else sphereMesh(mesh, c, r);
       break;
     }
