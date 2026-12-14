@@ -225,6 +225,17 @@ export class Viewport {
     this.grid = null;
     this.options = { domain: false, ports: true, grid: true, xray: false, patternQuad: false };
     this.selection = null;
+    // A persistent, non-pickable world-space outline independent of CAD
+    // materials, object groups and the camera focus animation.
+    this.selectionBox = new THREE.Box3Helper(new THREE.Box3(),new THREE.Color(css("--accent") || "#5ab8ff"));
+    this.selectionBox.name="selection-bounds";
+    this.selectionBox.visible=false;
+    this.selectionBox.material.depthTest=false;
+    this.selectionBox.material.depthWrite=false;
+    this.selectionBox.material.toneMapped=false;
+    this.selectionBox.renderOrder=18;
+    this.selectionBox.raycast=()=>{};
+    this.scene.add(this.selectionBox);
     this.bounds = new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50));
 
     // Position handles of the selected object, plus a 3-axis translate gizmo on the active one.
@@ -359,6 +370,7 @@ export class Viewport {
   setPECMode(mode){
     this.parts.visible=mode==="cad"||mode==="overlay";
     this.intersectionOutlines.visible=this.parts.visible;
+    this._syncSelectionBox();
     this.pecView.visible=mode!=="cad";
     for(const child of this.pecView.children){
       child.visible=child.name==="native-pec-edges"?mode==="edges":mode!=="edges";
@@ -940,11 +952,28 @@ export class Viewport {
     if (key === "patternQuad") this._syncRadiationQuad();
     if (key === "grid" && this.grid) this.grid.visible = value;
     this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value || (o.userData.ref?.kind==="refinement"&&this.selection?.kind==="refinement"&&o.userData.ref.index===this.selection.index); });
+    this._syncSelectionBox();
+  }
+
+  _syncSelectionBox() {
+    const helper=this.selectionBox,ref=this.selection;
+    helper.visible=false;
+    if(!ref||!["geometry","port"].includes(ref.kind))return;
+    const parent=ref.kind==="geometry"?this.parts:this.overlays;
+    if(!parent.visible)return;
+    const group=parent.children.find(g=>g.userData.ref?.kind===ref.kind&&g.userData.ref.index===ref.index);
+    if(!group?.visible)return;
+    group.updateWorldMatrix(true,true);
+    helper.box.setFromObject(group);
+    if(helper.box.isEmpty())return;
+    helper.material.color.set(css("--accent")||"#5ab8ff");
+    helper.visible=true;
   }
 
   setSelection(ref) {
     this._dirty = true;
     this.selection = ref;
+    this._syncSelectionBox();
     // Selection does not alter any material, silhouette or seam visibility.
     for (const line of this.intersectionOutlines.children) line.visible = !this.options.xray;
     for (const group of [...this.parts.children, ...this.overlays.children]) {
