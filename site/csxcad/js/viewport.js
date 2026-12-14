@@ -172,6 +172,7 @@ export class Viewport {
     this.onHandleDrag = onHandleDrag || (() => {});
     this.onScalarMove = onScalarMove || (() => "");
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setClearColor(0x000000, 0); // the CSS gradient behind the canvas is the background
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -212,6 +213,17 @@ export class Viewport {
     this.meshView=new THREE.Group();
     this.pecView=new THREE.Group();
     this.pecView.visible=false;
+    // A single world-space plane shared by CAD, native PEC and port geometry.
+    this.sectionPlane = new THREE.Plane(new THREE.Vector3(0,0,1),0);
+    this.sectionEnabled = false;
+    this.sectionPoint = new THREE.Vector3();
+    this.sectionOutline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(.5,-.5,0),
+      new THREE.Vector3(.5,.5,0),new THREE.Vector3(-.5,.5,0)
+    ]),new THREE.LineBasicMaterial({color:0x60a5fa,transparent:true,opacity:.85,depthWrite:false,toneMapped:false}));
+    this.sectionOutline.visible=false;
+    this.sectionOutline.raycast=()=>{};
+    this.scene.add(this.sectionOutline);
     this.scene.add(this.meshView,this.pecView);
     this.scene.add(this.parts, this.intersectionOutlines, this.overlays, this.radiation, this.sections);
     this.diagnosticObjects=new THREE.Group();
@@ -339,6 +351,57 @@ export class Viewport {
     }
   }
 
+  // Azimuth is measured from +X toward +Y; elevation is measured from XY.
+  // Three.js discards the negative half-space, so flip reverses the retained side.
+  setSectionPlane({enabled=false,point=[0,0,0],azimuth=0,elevation=90,flip=false,showPlane=true}={}){
+    const a=THREE.MathUtils.degToRad(azimuth),e=THREE.MathUtils.degToRad(elevation);
+    const n=new THREE.Vector3(Math.cos(e)*Math.cos(a),Math.cos(e)*Math.sin(a),Math.sin(e));
+    // Make axis presets exact, including points lying on the plane.
+    for(let i=0;i<3;i++)if(Math.abs(n.getComponent(i))<1e-12)n.setComponent(i,0);
+    n.normalize();
+    if(flip)n.negate();
+    this.sectionPoint.set(...point);
+    this.sectionPlane.setFromNormalAndCoplanarPoint(n,this.sectionPoint);
+    this.sectionOutline.position.copy(this.sectionPoint);
+    this.sectionOutline.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),n);
+    this.sectionOutline.visible=!!enabled&&!!showPlane;
+    this._sizeSectionOutline();
+    if(this.sectionEnabled!==!!enabled){
+      this.sectionEnabled=!!enabled;
+      this._syncSectionMaterials();
+    }
+    this.markDirty();
+  }
+
+  _sizeSectionOutline(){
+    const b=this.bounds;
+    const span=b.getSize(new THREE.Vector3()).length();
+    this.sectionOutline.scale.setScalar(Math.max(1,span*1.2));
+  }
+
+  _syncSectionMaterials(){
+    const planes=this.sectionEnabled?[this.sectionPlane]:null;
+    const apply=root=>root.traverse(o=>{
+      if(!o.material)return;
+      // Expanded silhouette hulls would leave a false surface at the cut.
+      if(o.userData.outlineHull)o.visible=!this.sectionEnabled;
+      for(const m of [].concat(o.material)){
+        const active=!!m.clippingPlanes?.length;
+        if(active!==this.sectionEnabled){m.clippingPlanes=planes;m.needsUpdate=true;}
+        // Show the interior walls exposed by an uncapped cut.
+        if(o.isMesh&&!o.userData.outlineHull&&root!==this.pecView){
+          if(this.sectionEnabled&&m.userData.sectionOriginalSide===undefined){
+            m.userData.sectionOriginalSide=m.side;m.side=THREE.DoubleSide;m.needsUpdate=true;
+          }else if(!this.sectionEnabled&&m.userData.sectionOriginalSide!==undefined){
+            m.side=m.userData.sectionOriginalSide;delete m.userData.sectionOriginalSide;m.needsUpdate=true;
+          }
+        }
+      }
+    });
+    for(const root of [this.parts,this.intersectionOutlines,this.pecView])apply(root);
+    for(const root of this.overlays.children)if(root.userData.overlay==="ports")apply(root);
+  }
+
   setPECGeometry(data){
     for(const child of [...this.pecView.children]){
       this.pecView.remove(child);child.geometry.dispose();
@@ -365,6 +428,7 @@ export class Viewport {
       add("wire","native-pec-cell-grid",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color:new THREE.Color(color).multiplyScalar(.65),depthTest:true,depthWrite:false,toneMapped:false}));
       add("edges","native-pec-edges",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color,depthTest:false,depthWrite:false,toneMapped:false}));
     }
+    if(this.sectionEnabled)this._syncSectionMaterials();
     this.markDirty();
   }
 
@@ -548,6 +612,7 @@ export class Viewport {
       const hit = this.raycaster.intersectObjects(targets, true).find(h => {
         let o = h.object;
         while (o && !o.userData.ref) o = o.parent;
+        if(this.sectionEnabled&&h.object.material?.clippingPlanes?.length&&this.sectionPlane.distanceToPoint(h.point)<0)return false;
         return o && o.visible;
       });
       let o = hit?.object;
@@ -744,6 +809,8 @@ export class Viewport {
     if (box.isEmpty()) box.copy(this.domainBox || new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50)));
     const first = !this._fitted;
     this.bounds = box;
+    this._sizeSectionOutline();
+    if(this.sectionEnabled)this._syncSectionMaterials();
     const pattern = this._radiationRecord;
     this._radiationRecord = undefined;
     this.setRadiation(pattern);
