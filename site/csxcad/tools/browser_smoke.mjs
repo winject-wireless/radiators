@@ -925,7 +925,11 @@ try {
   assert.equal(await page.locator("#checkBadge").getAttribute("data-status"),"error");
   assert.equal(await page.locator("#checkBadgeMobile").getAttribute("data-status"),"error");
   await page.locator("#meshToggle").click();
-  assert.equal(await page.locator("#meshReadout").textContent(),budgetError);
+  const readout=await page.locator("#meshReadout").textContent();
+  assert.match(readout,/Diagnostic mesh \(over solver limits\).*7,128,000 cells/);
+  assert.match(budgetError,/7,128,000 cells.*Solver remains blocked/);
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.meshView.children.length>0),"Over-budget diagnostic mesh must remain visible");
+  assert.equal(await page.locator("#checkBadge").getAttribute("data-status"),"error");
   await page.locator("#meshToggle").click();
   await openConfig(original);
   await page.waitForFunction(()=>window.__csxcad.state.doc.mesh.grid_mode!=="uniform"&&!window.__csxcad.state.derived.checks.list.some(c=>c.level==="error"&&/cell budget/.test(c.msg)));

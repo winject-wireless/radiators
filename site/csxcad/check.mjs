@@ -705,7 +705,7 @@ const MONOPOLE_FIXTURE = {
   assert.ok(!msgs(fine).some(m => /substrate/.test(m)), "a refinement covering the slab clears both warnings");
   // A wire thinner than its cell: the mesh, not the geometry, sets the radius.
   const metal = cfg.materials.find(m => m.type === "pec")?.name ?? cfg.materials[0].name;
-  const wire = { ...cfg, mesh: { max_cell_mm: 4, growth_ratio: 1.4 },
+  const wire = { ...cfg, mesh: { max_cell_mm: 4, growth_ratio: 1.4, grid_mode: "uniform", uniform_step_mm: 4, max_cells: 10000000 },
     geometry: [...cfg.geometry, { name: "thin", shape: "wire", material: metal, wire_diameter: 0.4, points: [[-10, 0, 10], [10, 0, 10]] }] };
   assert.ok(msgs(wire).some(m => /thin: wire Ø 0.4 mm is thinner than the local cell/.test(m)), "thin wire vs cell size");
   // Script-generated helix wire with independent per-object XYZ targets.
