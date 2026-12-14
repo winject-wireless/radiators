@@ -989,12 +989,50 @@ try {
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").material.every(m=>m.visible)));
   await page.locator("#pecMode").selectOption("overlay");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  // The section plane is a view-only cut shared by every CAD and native PEC material.
+  const cutDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
+  await page.locator("#sectionToggle").click();
+  await page.locator('[data-cut-preset="YZ"]').click();
+  await page.locator("#cutX").fill("3.5");
+  const cutState=()=>page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    const mats=root=>{
+      const a=[];root.traverse(o=>{if(o.material)a.push(...[].concat(o.material));});return a;
+    };
+    const cad=mats(v.parts),pec=mats(v.pecView);
+    return {enabled:v.sectionEnabled,normal:v.sectionPlane.normal.toArray(),constant:v.sectionPlane.constant,
+      cad:cad.length>0&&cad.every(m=>m.clippingPlanes?.[0]===v.sectionPlane),
+      pec:pec.length>0&&pec.every(m=>m.clippingPlanes?.[0]===v.sectionPlane),
+      clear:[...cad,...pec].every(m=>!m.clippingPlanes?.length),
+      edges:v.pecView.getObjectByName("native-pec-edges").geometry.index.count/2,
+      outline:v.sectionOutline.visible};
+  });
+  let cut=await cutState();
+  assert.ok(cut.enabled&&cut.cad&&cut.pec&&cut.outline);
+  assert.deepEqual(cut.normal,[1,0,0]);
+  assert.equal(cut.constant,-3.5);
+  await page.locator("#cutElevation").evaluate(el=>{el.value="30";el.dispatchEvent(new Event("input",{bubbles:true}));});
+  cut=await cutState();
+  assert.ok(Math.abs(cut.normal[0]-Math.sqrt(3)/2)<1e-9&&Math.abs(cut.normal[2]-.5)<1e-9);
+  await page.locator("#cutFlip").click();
+  assert.ok((await cutState()).normal[0]<0);
+  await page.locator("#cutShowPlane").uncheck();
+  assert.equal((await cutState()).outline,false);
   await page.locator("#pecMode").selectOption("edges");
   assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.pecView.getObjectByName("native-pec-edges").visible&&!v.pecView.getObjectByName("native-pec-volume").visible;}));
   await page.locator("#pecMode").selectOption("pec");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&!window.__csxcad.viewport.parts.visible));
   await page.locator("#pecMode").selectOption("cad");
   assert.ok(await page.evaluate(()=>!window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  cut=await cutState();
+  assert.ok(cut.cad&&cut.pec&&cut.edges===nativePEC.edges,"Mode changes must preserve clipping and native PEC geometry");
+  await page.locator("#cutReset").click();
+  cut=await cutState();
+  assert.deepEqual(cut.normal,[0,0,1]);assert.equal(Math.abs(cut.constant),0);
+  await page.locator("#sectionToggle").click();
+  cut=await cutState();assert.ok(!cut.enabled&&cut.clear&&!cut.outline);
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),cutDoc);
+  console.log("Shared section plane, XYZ offset, angles, flip, and mode changes: PASS");
   await page.locator("#meshToggle").click();
   await page.locator('[data-dock="runners"]').click();
   await pecBrowserToggle.check();
