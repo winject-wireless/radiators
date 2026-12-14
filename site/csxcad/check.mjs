@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sweepWarnings, evaluate, parameterSets, resolveCase, fieldToValue, valueToField, renameParameter, sweepValues, parseUnitField, formatUnitField, normalizeWorkspaceUnits, resolveTemplate, parseEndCriteria, sameResolvedInput } from "./js/params.js";
 import { tessellate, solverBounds, displayBounds, helixPoints, transformer, CAP_RINGS, WIRE_SIDES, materialOpacity, concentricWireInterior, intersectionMesh, modelIntersections } from "./js/geometry.js";
-import { checkCase } from "./js/checks.js";
+import { checkCase, wireTransverseResolution } from "./js/checks.js";
 import { STARTER, SHAPES } from "./js/schema.js";
 import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/scriptcore.js";
 import { buildModel } from "./js/sim/model.js";
@@ -1503,4 +1503,16 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   const m=setupMesh(...args,{diagnostic:true});
   assert.deepEqual(m.counts,[2600,2,2]);assert.equal(m.cells,10400);
   assert.match(m.solverLimit,/too many intervals/);
+}
+
+// Wire radius checks are transverse to the individual world-space segments.
+{
+  const fine=Array.from({length:161},(_,i)=>-20+i*.25),coarse=[-20,-10,0,10,20];
+  const axes=[fine,fine,coarse];
+  const vertical=wireTransverseResolution([[0,0,-15],[0,0,15]],.9,axes);
+  assert.ok(vertical.projected<=.25+1e-9,"axial Z spacing must not trigger a radius warning");
+  const bent=wireTransverseResolution([[0,0,-15],[0,0,0],[10,0,0]],.9,axes);
+  assert.equal(bent.axis,2);assert.equal(bent.segment,1);assert.equal(bent.projected,10);
+  const tilted=wireTransverseResolution([[0,0,0],[.1,0,10]],.9,axes);
+  assert.ok(tilted.projected<.9,"almost axial cells contribute only their transverse projection");
 }

@@ -16,6 +16,28 @@ const norm=a=>Math.hypot(...a);
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const segDist=(p,a,b)=>{const d=sub(b,a),t=clamp(dot(sub(p,a),d)/(dot(d,d)||1),0,1);return norm(sub(p,a.map((x,i)=>x+t*d[i])));};
+// Conservative segment-local estimate of Cartesian cell width projected into
+// the wire cross-section. An axial cell must not be compared to the diameter.
+export function wireTransverseResolution(points,diameter,axes){
+  let worst={width:0,projected:0,axis:0,segment:0};
+  for(let k=1;k<points.length;k++){
+    const a=points[k-1],b=points[k],d=sub(b,a),L=norm(d);
+    if(!(L>1e-12))continue;
+    for(let i=0;i<3;i++){
+      const transverse=Math.hypot(...d.filter((_,j)=>j!==i))/L;
+      if(transverse<1e-9)continue;
+      const r=diameter/2*transverse;
+      const lo=Math.min(a[i],b[i])-r,hi=Math.max(a[i],b[i])+r,lines=axes[i];
+      let left=0,right=lines.length;
+      while(left<right){const mid=(left+right)>>1;if(lines[mid]<=lo+EPS)left=mid+1;else right=mid;}
+      for(let j=Math.max(1,left);j<lines.length&&lines[j-1]<hi-EPS;j++){
+        const width=lines[j]-lines[j-1],projected=width*transverse;
+        if(projected>worst.projected)worst={width,projected,axis:i,segment:k-1};
+      }
+    }
+  }
+  return worst;
+}
 function triangleDistance(p,a,b,c){
   const ab=sub(b,a),ac=sub(c,a),n=cross(ab,ac),nn=dot(n,n);
   if(nn>1e-24){
@@ -429,24 +451,14 @@ export function checkCase(cfg) {
       const shape = part.g.shape ?? part.g.type;
       const diameter = Number(part.g.wire_diameter);
       if ((shape === "wire" || shape === "helix") && diameter > 0) {
-        // Use the same rectilinear grid as the solver. Per-object XYZ,
-        // overlapping refinements and smoothing all influence the result.
-        // AABB projection is intentionally conservative for curved wires.
         const grid=getFeedGrid();
         if(grid){
-          const widths=grid.lines.map((lines,i)=>{
-            let worst=0;
-            for(let j=1;j<lines.length;j++){
-              if(lines[j-1]<hi[i]-EPS&&lines[j]>lo[i]+EPS)
-                worst=Math.max(worst,lines[j]-lines[j-1]);
-            }
-            return worst;
-          });
-          const worst=Math.max(...widths),axis=widths.indexOf(worst);
-          if(diameter<worst*(1-1e-9)){
+          const points=(shape==="wire"?part.g.points:helixPoints(part.g)).map(transformer(part.g));
+          const w=wireTransverseResolution(points,diameter,grid.lines);
+          if(diameter<w.projected*(1-1e-9)){
             warn("mesh", `${part.label}: wire Ø ${Number(diameter.toPrecision(3))} mm is thinner than the local cell ` +
-              `(${Number(worst.toPrecision(3))} mm on ${"XYZ"[axis]}, actual grid within the wire bounding box). ` +
-              "The mesh may affect its effective radius. Refine the coarse axis before trusting impedance.", part.ref);
+              `(${Number(w.width.toPrecision(3))} mm on ${"XYZ"[w.axis]}, projected transverse spacing ${Number(w.projected.toPrecision(3))} mm at segment ${w.segment+1}). ` +
+              "The mesh may affect its effective radius. Refine the transverse spacing near this segment before trusting impedance.", part.ref);
           }
         }else{
           warn("mesh",part.label+": wire resolution could not be verified because the generated mesh is unavailable. Check mesh validity and cell budget.",part.ref);
@@ -615,7 +627,7 @@ export function checkCase(cfg) {
           if(ratio>worst){worst=ratio;at=lines[j];}
         }
         if(worst>growth*(1+1e-8))
-          warn("mesh",`Axis ${"XYZ"[i]}: adjacent cell growth ${Number(worst.toPrecision(3))} at ${Number(at.toPrecision(6))} mm exceeds target ${growth}. Fixed feature planes or mesh budget can limit grading.`);
+          warn("mesh",`Axis ${"XYZ"[i]}: adjacent cell growth ${Number(worst.toPrecision(3))} at ${Number(at.toPrecision(6))} mm exceeds target ${growth} (neighbor widths ${Number(widths[lines.indexOf(at)-1].toPrecision(5))} → ${Number(widths[lines.indexOf(at)].toPrecision(5))} mm). Fixed feature planes or mesh budget can limit grading.`);
       });
     }
   }
