@@ -3377,7 +3377,7 @@ async function boot() {
   });
   $("cutReset").addEventListener("click",()=>{
     for(const el of cutPoint)el.value="0";
-    cutAz.value="0";cutEl.value="90";cutFlip.setAttribute("aria-pressed","false");cutShow.checked=true;syncCut();
+    cutAz.value="0";cutEl.value="90";cutFlip.setAttribute("aria-pressed","false");cutShow.checked=false;syncCut();
   });
   $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false}));
   $("pecMode").addEventListener("change",syncPECView);
