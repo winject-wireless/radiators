@@ -1268,20 +1268,11 @@ const simContext = {
   openRunners: () => openSheet("runners"),
   refresh: () => { renderSim(); syncResults(); },
   setDiagnosticFrame: arrows=>viewport?.setDiagnosticFrame(arrows),
-  setPECPreview(c,data,hidden=[],{automatic=false}={}){
+  setPECPreview(c,data){
     const current=this.getCase(),key=JSON.stringify(c.config);
     if(current.id!==c.id||JSON.stringify(current.config)!==key)return;
-    if(!pecPreview||pecPreview.id!==c.id||pecPreview.key!==key)
-      pecPreview={id:c.id,key,views:new Map(),lastAttempt:null};
-    const mask=JSON.stringify(hidden);
-    pecPreview.views.set(mask,data);
-    // Keep the full model and up to two recent filtered previews, not an
-    // unbounded collection of large native meshes.
-    for(const k of pecPreview.views.keys()){
-      if(pecPreview.views.size<=3)break;
-      if(k!=="[]"&&k!==mask)pecPreview.views.delete(k);
-    }
-    if(!automatic)$("pecMode").value="pec";
+    pecPreview={id:c.id,key,data};
+    $("pecMode").value="pec";
     syncPECView();
   },
 };
@@ -1315,39 +1306,42 @@ function updateProbe() {
   $("probeFrequency").textContent = `${probeFmt(record.frequency_hz / 1e9,4)} GHz · Radiated power (global) ${Number.isFinite(s.radiatedPower)?s.radiatedPower.toPrecision(3)+" W":"—"}`;
   $("probeEfficiency").textContent = `Radiation η ${probeFmt(s.radiationEfficiency === null ? null : s.radiationEfficiency * 100,1)}% · Mismatch η ${probeFmt(s.mismatchEfficiency === null ? null : s.mismatchEfficiency * 100,1)}%`;
 }
-// Native PEC preview is independent of radiation and the mesh overlay.
-// The native dump has no object IDs. Regenerate on the original mesh with
-// hidden primitives omitted, never guess ownership from a CAD bounding box.
-let pecPreview=null, displayedPEC=null;
-function pecHidden(c){
-  return (c.geometryOwners??[]).flatMap((owner,i)=>
-    state.hidden.has(owner)&&c.config.geometry[i].enabled!==false?[i]:[]);
-}
+// Keep the complete priority-resolved native dump. Eye toggles affect only
+// its display materials, not the physical model or its mesh.
+let pecPreview=null, displayedPEC=null, pecLegendData=null;
 function syncPECView(){
-  const c=simContext.getCase(), key=c.config?JSON.stringify(c.config):null;
+  const c=simContext.getCase(),key=c.config?JSON.stringify(c.config):null;
   if(pecPreview&&(pecPreview.id!==c.id||pecPreview.key!==key)){
     pecPreview=null;$("pecMode").value="cad";
   }
-  const hidden=pecHidden(c),mask=JSON.stringify(hidden),mode=pecPreview?$("pecMode").value:"cad";
-  const data=pecPreview?.views.get(mask)??null;
-  if(pecPreview&&data)pecPreview.lastAttempt=null;
-  const blocked=c.config?pecPreviewUnavailableReason():"No valid case configuration";
-  const available=!blocked;
-  $("pecGenerate").disabled=!available;
-  $("pecGenerate").title=blocked||"Run local openEMS Basic preprocessing only; no simulation";
-  $("pecMode").disabled=!pecPreview;
-  $("pecReadout").textContent=data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · Basic engine"+(hidden.length?" · visible objects":""):
-    !pecPreview?(blocked?"PEC unavailable · "+blocked:"No PEC preview · browser Basic engine"):
-    mode==="cad"?"PEC preview hidden":
-    blocked?"PEC visibility update unavailable · "+blocked:
-    pecPreview.lastAttempt===mask?"PEC visibility update unavailable · Generate PEC to retry":"Updating PEC visibility…";
+  const data=pecPreview?.data??null,mode=data?$("pecMode").value:"cad";
+  const blocked=c.config?pecPreviewUnavailableReason(c):"No valid case configuration";
+  $("pecGenerate").disabled=!!blocked;
+  $("pecGenerate").title=blocked||"Generate native PEC without time stepping";
+  $("pecMode").disabled=!data;
+  const hidden=state.hidden;
+  $("pecReadout").textContent=data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · "+data.backend+(hidden.size?" · visible objects":""):
+    blocked?"PEC unavailable · "+blocked:"No PEC preview";
   if(viewport){
     if(displayedPEC!==data){viewport.setPECGeometry(data);displayedPEC=data;}
+    viewport.setPECVisibility(hidden);
     viewport.setPECMode(mode);
   }
-  if(pecPreview&&mode!=="cad"&&!data&&available&&pecPreview.lastAttempt!==mask){
-    pecPreview.lastAttempt=mask;
-    void validateMesh(simContext,{download:false,previewHidden:hidden,automatic:true});
+  const readout=$("pecReadout");
+  let legend=$("pecLegend");
+  if(!legend){legend=h("div",{id:"pecLegend",class:"mesh-readout"});readout.after(legend);}
+  legend.hidden=!data||mode==="cad";
+  if(pecLegendData!==data){
+    pecLegendData=data;legend.replaceChildren();
+    for(const group of data?.ownership?.groups??[]){
+      if(!group.edgeCount)continue;
+      const label=group.owner>=0?(state.doc.geometry[group.owner]?.name??group.label):group.label;
+      const item=h("span",{title:label},h("span",{},"● "),label+" ");
+      item.firstChild.style.color=group.color;
+      item.style.display="inline-block";item.style.marginRight=".5em";
+      legend.append(item);
+    }
+    if(data)legend.title="Colors inferred from native edge midpoint and material priorities; gray edges or surfaces are ambiguous/unattributed.";
   }
 }
 
@@ -3341,7 +3335,7 @@ async function boot() {
   for (const id of ["caseSelect", "resultCase"]) {
     $(id).addEventListener("change", e => changeCase(Number(e.target.value)));
   }
-  $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false,previewHidden:pecHidden(simContext.getCase())}));
+  $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false}));
   $("pecMode").addEventListener("change",syncPECView);
   $("meshToggle").addEventListener("click",()=>{
     const b=$("meshToggle");b.setAttribute("aria-pressed",String(b.getAttribute("aria-pressed")!=="true"));syncMeshView();

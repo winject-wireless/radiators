@@ -341,29 +341,36 @@ export class Viewport {
 
   setPECGeometry(data){
     for(const child of [...this.pecView.children]){
-      this.pecView.remove(child);child.geometry.dispose();child.material.dispose();
+      this.pecView.remove(child);child.geometry.dispose();
+      for(const m of [].concat(child.material))m.dispose();
     }
     if(data?.indices.length){
-      const geometry=indices=>{
-        const geo=new THREE.BufferGeometry();
+      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire}];
+      const add=(key,name,create,material)=>{
+        const count=groups.reduce((n,g)=>n+(g[key]?.length??0),0);
+        if(!count)return;
+        const indices=new Uint32Array(count),geo=new THREE.BufferGeometry(),materials=[];
         geo.setAttribute("position",new THREE.BufferAttribute(data.positions,3));
-        geo.setIndex(new THREE.BufferAttribute(indices,1));return geo;
+        let at=0;
+        for(const group of groups){
+          const part=group[key];if(!part?.length)continue;
+          indices.set(part,at);geo.addGroup(at,part.length,materials.length);at+=part.length;
+          const m=material(group.color);m.userData.pecOwner=group.owner;materials.push(m);
+        }
+        geo.setIndex(new THREE.BufferAttribute(indices,1));
+        if(key==="triangles")geo.computeVertexNormals();
+        const obj=create(geo,materials);obj.name=name;obj.renderOrder=key==="triangles"?20:21;this.pecView.add(obj);
       };
-      const volume=data.volume;
-      if(volume?.triangles.length){
-        const material=new THREE.MeshStandardMaterial({color:0x38b9d0,side:THREE.DoubleSide,flatShading:true,roughness:.8,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
-        const geo=geometry(volume.triangles);
-        geo.computeVertexNormals();
-        const mesh=new THREE.Mesh(geo,material);
-        mesh.name="native-pec-volume";mesh.renderOrder=20;this.pecView.add(mesh);
-      }
-      if(volume?.wire.length){
-        const lines=new THREE.LineSegments(geometry(volume.wire),new THREE.LineBasicMaterial({color:0x245c70,depthTest:true,depthWrite:false,toneMapped:false}));
-        lines.name="native-pec-cell-grid";lines.renderOrder=21;this.pecView.add(lines);
-      }
-      const raw=new THREE.LineSegments(geometry(data.indices),new THREE.LineBasicMaterial({color:0x38d9ef,depthTest:false,depthWrite:false,toneMapped:false}));
-      raw.name="native-pec-edges";raw.renderOrder=21;this.pecView.add(raw);
+      add("triangles","native-pec-volume",(g,m)=>new THREE.Mesh(g,m),color=>new THREE.MeshStandardMaterial({color,side:THREE.DoubleSide,flatShading:true,roughness:.8,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
+      add("wire","native-pec-cell-grid",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color:new THREE.Color(color).multiplyScalar(.65),depthTest:true,depthWrite:false,toneMapped:false}));
+      add("edges","native-pec-edges",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color,depthTest:false,depthWrite:false,toneMapped:false}));
     }
+    this.markDirty();
+  }
+
+  setPECVisibility(hidden){
+    for(const child of this.pecView.children)for(const m of [].concat(child.material))
+      m.visible=!hidden.has(m.userData.pecOwner);
     this.markDirty();
   }
 
@@ -374,13 +381,10 @@ export class Viewport {
     this.pecView.visible=mode!=="cad";
     for(const child of this.pecView.children){
       child.visible=child.name==="native-pec-edges"?mode==="edges":mode!=="edges";
-      if(child.name==="native-pec-volume"){
+      if(child.name==="native-pec-volume")for(const m of [].concat(child.material)){
         const overlay=mode==="overlay";
-        if(child.material.transparent!==overlay){
-          child.material.transparent=overlay;child.material.needsUpdate=true;
-        }
-        child.material.opacity=overlay ? .65 : 1;
-        child.material.depthWrite=!overlay;
+        if(m.transparent!==overlay){m.transparent=overlay;m.needsUpdate=true;}
+        m.opacity=overlay?.65:1;m.depthWrite=!overlay;
       }
     }
     this.markDirty();

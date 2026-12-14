@@ -98,6 +98,10 @@ def validate(payload, args):
     c = payload.get("config")
     if not isinstance(c, dict) or c.get("schema_version") != 2 or c.get("units") != "mm":
         raise ValueError("Expected resolved schema v2 config in mm")
+    if "pec_preview" in c and type(c["pec_preview"]) is not bool:
+        raise ValueError("Invalid PEC preview flag")
+    if c.get("pec_preview") and payload.get("case_key") is not None:
+        raise ValueError("PEC preview must not replace a simulation cache")
     if any(k in c for k in ("scripts", "generator", "sweep", "parameters")):
         raise ValueError("Send resolved geometry only; remote script execution is disabled")
     geometry = c.get("geometry")
@@ -662,6 +666,14 @@ class Runner:
                 raise RuntimeError("Job has no completed result")
             path = j["path"] / "out"
             result = json.loads((path / "result.json").read_text())
+            if result.get("pec_preview") is True:
+                import base64
+                dump = path / "PEC_dump.vtp"
+                if not dump.is_file() or not 0 < dump.stat().st_size <= 128*1024**2:
+                    raise RuntimeError("PEC dump missing or exceeds preview limit")
+                result["pec_vtp_base64"] = base64.b64encode(dump.read_bytes()).decode("ascii")
+                result["generator"] = "remote native openEMS (" + self.engine + ")"
+                return result
             for p in result.get("patterns", []):
                 filename = p.get("file", "")
                 if not PATTERN.fullmatch(filename):
@@ -789,7 +801,7 @@ class Handler(BaseHTTPRequestHandler):
                     "max_cells": None, "max_timesteps": runner.args.max_timesteps,
                     "lease_timeout": None, "job_listing": True, "immediate_start": True,
                     "detached_jobs": True, "batch_submission": True, "persistent_jobs": True, "release_queued": True,
-                    "result_sharing": True})
+                    "result_sharing": True, "pec_preview": True})
             if method == "GET" and path == "/v1/jobs":
                 keys = parse_qs(urlsplit(self.path).query).get("case_key")
                 return self.reply(200, {"jobs": runner.list_jobs(set(keys) if keys else None)})

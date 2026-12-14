@@ -978,14 +978,15 @@ try {
   const beforeVisibility=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
   await page.getByRole("button",{name:"Hide "+firstPart,exact:true}).click();
   await page.waitForFunction(full=>{
-    const g=window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges")?.geometry;
+    const raw=window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges");
     const surface=window.__csxcad.viewport.pecView.getObjectByName("native-pec-volume");
-    return g&&g.index.count/2<full&&surface?.visible;
-  },nativePEC.edges,{timeout:120000});
+    return raw&&raw.geometry.index.count/2===full&&raw.material.some(m=>!m.visible)&&surface?.visible;
+  },nativePEC.edges,{timeout:10000});
   assert.match(await page.locator("#pecReadout").textContent(),/visible objects/);
   assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),beforeVisibility);
   await page.getByRole("button",{name:"Show "+firstPart,exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").geometry.index.count/2),nativePEC.edges,"cached full PEC restores immediately");
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").material.every(m=>m.visible)));
   await page.locator("#pecMode").selectOption("overlay");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
   await page.locator("#pecMode").selectOption("edges");

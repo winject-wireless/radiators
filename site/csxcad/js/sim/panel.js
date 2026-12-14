@@ -3,6 +3,7 @@
 import { OpenEMS } from "../../vendor/openems/openems.js";
 import { buildModel } from "./model.js";
 import { decodePEC, buildPECVolume } from "./pec-view.js";
+import { attributePEC } from "./pec-owners.js";
 import { runSimulation, summarize, hasValidS11 } from "./run.js";
 import { lineChart, polarChart, smithChart } from "./plot.js";
 import { makeZip, openZip } from "./zip.js";
@@ -26,6 +27,7 @@ let ui = null; // live DOM refs of the rendered panel
 let resultLogUI=null;
 const logExpanded=new Map();
 const validationLogs=new Map();
+let pecTask=null;
 
 const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -398,6 +400,7 @@ function runnerState(r) {
   if (r.enabled === false) return { ready: false, slots: 0, note: "Runner disabled in the Runners tab" };
   if (r.kind === "browser") {
     const why = OpenEMS.unsupportedReason();
+    if(pecTask?.local)return {ready:false,slots:0,note:"Browser PEC generation in progress"};
     return { ready: !why, slots: runnerSlots(r), note: why ? (isolationUnavailableReason() || why) : "" };
   }
   const info = registry.info(r.id);
@@ -478,7 +481,7 @@ export function renderRunPanel(box, ctx) {
   const browserWhy = browser && browser.enabled !== false && !browserState.ready ? browserState.note : null;
   const isolationBlocked = browserWhy ? isolationUnavailableReason() : null;
   const runBtn = h("button", { type: "button", class: "primary", disabled: !canStartCase(c.id) || !c.config, onclick: () => start(ctx, false, c.id) }, sweep ? "Run case" : "Run");
-  const validateBtn = h("button",{type:"button",disabled:!c.config||!pecPreviewAvailable(),onclick:()=>validateMesh(ctx),title:pecPreviewUnavailableReason()||"Run local openEMS operator setup only and download the actual discretized PEC edges (VTP)."},"Validate mesh / export PEC");
+  const validateBtn = h("button",{type:"button",disabled:!c.config||!pecPreviewAvailable(c),onclick:()=>validateMesh(ctx),title:pecPreviewUnavailableReason(c)||"Generate native PEC edges without time stepping; export VTP."},"Validate mesh / export PEC");
   const anyReady = () => registry.list.some(r => runnerState(r).ready);
   const allBtn = sweep ? h("button", { type: "button", class: "primary", disabled: sim.running || pending || !anyReady() || !cases.some(x=>x.config), onclick: () => start(ctx, true) }, `Run all (${cases.length})`) : null;
   if (sweep) runBtn.classList.remove("primary");
@@ -666,61 +669,76 @@ function updateProgress() {
 // of the geometry preview. SetupFDTD deliberately returns 1 for --no-simulation.
 // PEC inspection is a local editor tool, not a scheduled simulation case.
 // Disabling or removing the browser runner only affects case scheduling.
-export function pecPreviewUnavailableReason(){
-  if(sim.running)return "Simulation or mesh validation in progress";
-  const why=OpenEMS.unsupportedReason();
-  return why?(isolationUnavailableReason()||why):"";
+function pecRunner(c){
+  const preferred=sim.active.get(c?.id)?.runnerId??resultFor(c?.id)?.runnerId??
+    registry.assignedRunner(currentSlug,c?.id);
+  const remotes=registry.list.filter(r=>r.kind==="remote"&&r.enabled!==false&&registry.info(r.id)?.pec_preview===true);
+  const exact=remotes.find(r=>r.id===preferred);
+  if(exact)return exact;
+  if(preferred==="browser"&&!OpenEMS.unsupportedReason()&&!sim.running)return null;
+  return remotes[0]??null;
 }
-export function pecPreviewAvailable(){return !pecPreviewUnavailableReason();}
-export async function validateMesh(ctx,{download=true,previewHidden=[],automatic=false}={}) {
+export function pecPreviewUnavailableReason(c){
+  if(pecTask)return "PEC generation in progress";
+  if(pecRunner(c))return "";
+  const localBusy=[...sim.active.values()].some(j=>registry.get(j.runnerId)?.kind==="browser"||j.ems);
+  if(localBusy||sim.running&&!sim.batch)return "Browser solver busy; use a PEC-capable remote runner";
+  const why=OpenEMS.unsupportedReason();
+  return why?(isolationUnavailableReason()||why)+"; a remote runner with PEC support is required":"";
+}
+export function pecPreviewAvailable(c){return !pecPreviewUnavailableReason(c);}
+export async function validateMesh(ctx,{download=true}={}) {
   const c=ctx.getCase();
-  if(!c.config||!pecPreviewAvailable())return;
-  const browser=registry.browser();
-  Object.assign(sim,{running:true,aborting:false,error:null,warning:null,summary:"",log:[],progress:null,model:null,
-    stage:"validating mesh",startedAt:Date.now(),batch:null});
-  validationLogs.set(c.id,{key:JSON.stringify(c.config),log:sim.log});
+  if(!c.config||!pecPreviewAvailable(c))return;
+  const runner=pecRunner(c),browser=registry.browser();
+  const task={local:!runner,log:[],ems:null};
+  pecTask=task;
+  validationLogs.set(c.id,{key:JSON.stringify(c.config),log:task.log});
   ctx.refresh();
-  const tick=setInterval(updateProgress,1000);
   try{
-    const model=buildModel(structuredClone(c.config),{previewHidden,validationOnly:true});sim.model=model;
-    // Basic engine supports the original operator debug dump. Use the selected
-    // number of threads within the device's concurrency and preloaded pool.
-    const requested=browser?.perJob??2;
-    const threads=Math.min(requested,navigator.hardwareConcurrency||requested);
-    sim.ems=new OpenEMS({threads:workerPoolSize(model,"basic",threads)});
-    await sim.ems.initialize();
-    if(sim.aborting)throw Error("Stopped");
-    await sim.ems.writeFile("model.xml",model.xml);
-    const solver={};
-    const run=await sim.ems.run("model.xml",{engine:"basic",args:["--numThreads="+threads,"--debug-PEC","--debug-boxes","--no-simulation"],
-      onLog:line=>{sim.log.push(line);updateSolverDiagnostics(solver,line);}});
-    if(sim.aborting)throw Error("Stopped");
-    if(![0,1].includes(run.exitCode)||!solver.timestep_s||!await sim.ems.exists("PEC_dump.vtp"))
-      throw Error("PEC debug export unavailable (exit "+run.exitCode+"). Inspect openEMS log.");
-    const data=await sim.ems.readFile("PEC_dump.vtp");
+    let data,backend,meshLines;
+    if(runner){
+      const remote=new RemoteRunner(runner.url,registry.token(runner.id));
+      task.remote=remote;
+      const config=structuredClone(c.config);
+      config.pec_preview=true;
+      config.solver={...config.solver,resources:{...config.solver?.resources,cpus:runner.perJob}};
+      const result=await remote.run(config,{onStatus:status=>{
+        task.log.splice(0,task.log.length,...String(status.log??"").split("\n").slice(-2000));
+        if(status.state!==task.state){task.state=status.state;ctx.notify("PEC · "+runner.name+" · "+status.state);}
+      }});
+      if(result.pec_preview!==true||typeof result.pec_vtp_base64!=="string")throw Error("Runner did not return a PEC preview");
+      data=Uint8Array.from(atob(result.pec_vtp_base64),ch=>ch.charCodeAt(0));
+      backend=result.generator??runner.name;meshLines=result.mesh_lines_mm;
+    }else{
+      const model=buildModel(structuredClone(c.config),{validationOnly:true});
+      const requested=browser?.perJob??2,threads=Math.min(requested,navigator.hardwareConcurrency||requested);
+      task.ems=new OpenEMS({threads:workerPoolSize(model,"basic",threads)});
+      await task.ems.initialize();
+      await task.ems.writeFile("model.xml",model.xml);
+      const solver={};
+      const run=await task.ems.run("model.xml",{engine:"basic",args:["--numThreads="+threads,"--debug-PEC","--debug-boxes","--no-simulation"],
+        onLog:line=>{task.log.push(line);updateSolverDiagnostics(solver,line);}});
+      if(![0,1].includes(run.exitCode)||!solver.timestep_s||!await task.ems.exists("PEC_dump.vtp"))
+        throw Error("PEC debug export unavailable (exit "+run.exitCode+"). Inspect openEMS log.");
+      data=await task.ems.readFile("PEC_dump.vtp");
+      backend="Browser Basic";meshLines=model.meshLines;
+    }
     if(!data?.byteLength)throw Error("PEC debug dump is empty");
     if(download){
       const blob=new Blob([data],{type:"application/octet-stream"});
-      const a=h("a",{href:URL.createObjectURL(blob),download:ctx.slug()+"__"+c.id+".PEC_dump.vtp"});
-      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+      const link=h("a",{href:URL.createObjectURL(blob),download:ctx.slug()+"__"+c.id+".PEC_dump.vtp"});
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),4000);
     }
     const pec=await decodePEC(data);
     pec.volume=buildPECVolume(pec);
-    if(sim.aborting)throw Error("Stopped");
-    ctx.setPECPreview?.(c,pec,previewHidden,{automatic});
-    const ratio=solver.max_timesteps/solver.excitation_timesteps;
-    sim.summary="Mesh validated · "+(solver.timestep_s*1e15).toFixed(2)+" fs · excitation "+(solver.excitation_timesteps??"—")+" steps · "+pec.lineCount.toLocaleString()+" PEC edges"+(download?" · exported":"");
-    if(Number.isFinite(ratio)&&ratio<3)sim.warning="Maximum timesteps below 3× excitation length.";
-    ctx.notify(sim.summary);
-  }catch(e){
-    if(!sim.aborting){sim.error="Mesh validation: "+e.message;ctx.notify(sim.error,true);}
-    else sim.summary="Mesh validation stopped";
-  }finally{
-    clearInterval(tick);
-    sim.ems?.terminate();
-    Object.assign(sim,{running:false,aborting:false,ems:null,stage:"",progress:null});
-    ctx.onBadge(simStatus());ctx.refresh();
-  }
+    pec.ownership=attributePEC(pec,c.config,c.geometryOwners);
+    pec.backend=backend;
+    pec.meshLines=meshLines;
+    ctx.setPECPreview?.(c,pec);
+    ctx.notify("PEC generated · "+pec.lineCount.toLocaleString()+" native edges · "+backend);
+  }catch(e){ctx.notify("Mesh validation: "+e.message,true);}
+  finally{task.ems?.terminate();pecTask=null;ctx.refresh();}
 }
 // The server is the authoritative job registry. A digest of the unmodified
 // resolved input plus the case ID permits reattachment after reload without

@@ -560,6 +560,21 @@ def _output_data(config, resultdir, started=None):
         run_options["gpu_device"]=int(gpu_device)
     if started is not None:
         started.append(True)
+    if config.get("pec_preview") is True:
+        # Use the same native geometry, ports, mesh and backend as a real case.
+        # Setup-only deliberately returns before time stepping.
+        _,log_lines=run_capturing_output(
+            lambda: fdtd.Run(str(fdtd_path),cleanup=True,verbose=1,setup_only=True,
+                             debug_PEC=True,**run_options))
+        dump=fdtd_path/"PEC_dump.vtp"
+        require(dump.is_file() and 0<dump.stat().st_size<=128*1024**2,
+                "Native PEC dump missing, empty, or above 128 MiB")
+        import shutil
+        shutil.copyfile(dump,resultdir/"PEC_dump.vtp")
+        result={"pec_preview":True,"mesh_cells":counts,"mesh_total_cells":cells,
+                "mesh_lines_mm":mesh_lines_mm}
+        (resultdir/"result.json").write_text(json.dumps(result,allow_nan=False))
+        return result
     _,log_lines=run_capturing_output(
         lambda: fdtd.Run(str(fdtd_path),cleanup=True,verbose=1,**run_options))
     solver=solver_diagnostics(log_lines)

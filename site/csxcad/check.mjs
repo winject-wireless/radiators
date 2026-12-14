@@ -1536,3 +1536,16 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
    assert.deepEqual(preview.counts,buildModel(cfg,{meshOnly:true}).counts);
    assert.deepEqual(preview.portAudit,[]);
  }
+
+// PEC ownership is a display-only interpretation of the native edge graph.
+// Nested dielectric must never cause a lower-priority PEC edge to be assigned.
+{
+  const {attributePEC}=await import("./js/sim/pec-owners.js");
+  const data={positions:Float32Array.from([0,0,0,0,0,1,1,0,0,1,0,1,1.6,0,0,1.6,0,1]),indices:Uint32Array.from([0,1,2,3,4,5]),pointCount:6};
+  const geometry=[{shape:"wire",material:"metal",points:[[0,0,0],[0,0,2]],wire_diameter:3.5,priority:20},{shape:"wire",material:"pe",points:[[0,0,0],[0,0,2]],wire_diameter:2.95,priority:30},{shape:"wire",material:"metal",points:[[0,0,0],[0,0,2]],wire_diameter:.9,priority:40}];
+  const {groups}=attributePEC(data,{geometry,materials:[{name:"metal",type:"pec"},{name:"pe",type:"dielectric"}]});
+  assert.deepEqual([...groups.find(g=>g.owner===2).edges],[0,1]);
+  assert.deepEqual([...groups.find(g=>g.owner===0).edges],[4,5]);
+  assert.deepEqual([...groups.find(g=>g.owner===-1).edges],[2,3]);
+  assert.deepEqual([...data.indices],[0,1,2,3,4,5]);
+}
