@@ -706,7 +706,9 @@ const MONOPOLE_FIXTURE = {
   // A wire thinner than its cell: the mesh, not the geometry, sets the radius.
   const metal = cfg.materials.find(m => m.type === "pec")?.name ?? cfg.materials[0].name;
   const wire = { ...cfg, mesh: { max_cell_mm: 4, growth_ratio: 1.4, grid_mode: "uniform", uniform_step_mm: 4, max_cells: 10000000 },
-    geometry: [...cfg.geometry, { name: "thin", shape: "wire", material: metal, wire_diameter: 0.4, points: [[-10, 0, 10], [10, 0, 10]] }] };
+    // The starter has cylinder-radius mesh seeds, which are invalid in uniform mode.
+    geometry: [...cfg.geometry.map(({mesh, ...g}) => g), { name: "thin", shape: "wire", material: metal, wire_diameter: 0.4, points: [[-10, 0, 10], [10, 0, 10]] }] };
+  assert.ok(!errs(wire).some(m => /Per-object mesh requires Feature grid mode/.test(m)), "uniform fixture must not inherit feature mesh seeds");
   assert.ok(msgs(wire).some(m => /thin: wire Ø 0.4 mm is thinner than the local cell/.test(m)), "thin wire vs cell size");
   // Script-generated helix wire with independent per-object XYZ targets.
   // Coarse global resolution must not produce a false wire warning.
