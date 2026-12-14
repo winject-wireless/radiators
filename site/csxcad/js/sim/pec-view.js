@@ -114,7 +114,7 @@ export function buildPECVolume({positions,indices,pointCount}){
   }
   // Skip internal faces and edges, but preserve exposed sheets and wires.
   const flags=new Uint8Array(pointCount*3);
-  const triangles=[],wire=[];
+  const triangles=[],wire=[],sectionSheets=[];
   let faceCount=0,sheetCount=0;
   for(let v=0;v<pointCount;v++)for(const [a,b,n] of pairs){
     const q=face(v,a,b);
@@ -125,6 +125,8 @@ export function buildPECVolume({positions,indices,pointCount}){
     for(const e of edges)flags[e]|=interior?1:3;
     if(interior)continue;
     assert(triangles.length+6<=MAX_BYTES/4,"surface exceeds preview memory limit");
+    const sheet=!positive&&!negative;
+    sectionSheets.push(sheet?1:0,sheet?1:0);
     if(positive)triangles.push(i,k,j,i,l,k);
     else triangles.push(i,j,k,i,k,l);
     faceCount++;
@@ -138,5 +140,5 @@ export function buildPECVolume({positions,indices,pointCount}){
     wire.push(v,b);
     if(!flags[i])wireCount++;
   }
-  return {triangles:Uint32Array.from(triangles),wire:Uint32Array.from(wire),cellCount,faceCount,sheetCount,wireCount};
+  return {triangles:Uint32Array.from(triangles),wire:Uint32Array.from(wire),sectionSheets:Uint8Array.from(sectionSheets),cellCount,faceCount,sheetCount,wireCount};
 }
