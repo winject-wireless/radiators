@@ -1172,6 +1172,7 @@ export class Viewport {
   setOption(key, value) {
     this._dirty = true;
     this.options[key] = value;
+    if(key==="ports"&&this.sectionEnabled)this._sectionCutsDirty=true;
     if (key === "patternQuad") this._syncRadiationQuad();
     if (key === "grid" && this.grid) this.grid.visible = value;
     this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value || (o.userData.ref?.kind==="refinement"&&this.selection?.kind==="refinement"&&o.userData.ref.index===this.selection.index); });
