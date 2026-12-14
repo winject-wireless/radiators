@@ -3536,6 +3536,10 @@ async function boot() {
       onPick: ref => select(ref, { fromView: true }),
       onHandle: onHandleTap,
       onHandleMove, onHandleDrag, onScalarMove,
+      onSectionMove:point=>{
+        cutLastPoint=point;
+        cutPoint.forEach((el,i)=>{el.value=String(Number(point[i].toPrecision(10)));});
+      },
     });
     viewport.mountOrientationCube($("orientationCube"));
     syncCut();
