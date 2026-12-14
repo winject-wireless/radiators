@@ -989,6 +989,34 @@ try {
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").material.every(m=>m.visible)));
   await page.locator("#pecMode").selectOption("overlay");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  // Analytical section regressions: filled solid, hollow tube, and crossed sheet.
+  const sectionGeometry=await page.evaluate(async()=>{
+    const THREE=await import("three");
+    const {sectionFrame,sectionContours}=await import("./js/section-cut.js");
+    const {tessellate}=await import("./js/geometry.js");
+    const plane=new THREE.Plane(new THREE.Vector3(0,0,1),0);
+    const frame=sectionFrame(plane,20);
+    const cut=(geometry,flat=false)=>{
+      const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial());
+      const result=sectionContours([{mesh,flat}],plane,frame);
+      let area=0;const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+      for(let i=0;i<result.triangles.length;i+=9){
+        a.fromArray(result.triangles,i);b.fromArray(result.triangles,i+3);c.fromArray(result.triangles,i+6);
+        area+=b.sub(a).cross(c.sub(a)).length()/2;
+      }
+      mesh.material.dispose();geometry.dispose();
+      return {area,lines:result.lines.length/6};
+    };
+    const shell=tessellate({shape:"cylindrical_shell",start:[0,0,-5],stop:[0,0,5],radius:3,thickness:2});
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute("position",new THREE.BufferAttribute(shell.positions,3));geo.setIndex(new THREE.BufferAttribute(shell.indices,1));
+    const sheet=new THREE.PlaneGeometry(4,6);sheet.rotateX(Math.PI/2);
+    const pecSheet=new THREE.PlaneGeometry(4,6);pecSheet.rotateX(Math.PI/2);pecSheet.userData.sectionSheets=new Uint8Array([1,1]);
+    return {solid:cut(new THREE.BoxGeometry(4,6,8)),shell:cut(geo),sheet:cut(sheet,true),pecSheet:cut(pecSheet)};
+  });
+  assert.ok(Math.abs(sectionGeometry.solid.area-24)<1e-5&&sectionGeometry.solid.lines>=4,"Solid section must have exact area and edge lines");
+  assert.ok(Math.abs(sectionGeometry.shell.area-12*Math.PI)<.3&&sectionGeometry.shell.lines>8,"Hollow tube section must preserve bore");
+  for(const sheet of [sectionGeometry.sheet,sectionGeometry.pecSheet])assert.ok(sheet.area===0&&sheet.lines>0,"Crossed sheet must draw lines without hatching");
   // The section plane is a view-only cut shared by every CAD and native PEC material.
   const cutDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
   await page.locator("#sectionToggle").click();
@@ -1020,6 +1048,8 @@ try {
   assert.equal(await page.locator("#cutZ").inputValue(),"4");
   await page.locator("#cutReset").click();
   await page.locator('[data-cut-preset="YZ"]').click();
+  await page.waitForFunction(()=>window.__csxcad.viewport.sectionCuts.children.some(o=>o.name==="section-hatched-cap")&&
+    window.__csxcad.viewport.sectionCuts.children.some(o=>o.name==="section-intersection-line"));
   await page.locator("#cutX").fill("3.5");
   const cutState=()=>page.evaluate(()=>{
     const v=window.__csxcad.viewport;
@@ -1058,6 +1088,7 @@ try {
   assert.deepEqual(cut.normal,[0,0,1]);assert.equal(Math.abs(cut.constant),0);
   await page.locator("#sectionToggle").click();
   cut=await cutState();assert.ok(!cut.enabled&&cut.clear&&!cut.outline);
+  await page.waitForFunction(()=>window.__csxcad.viewport.sectionCuts.children.length===0);
   assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return !v.sectionSphere.visible&&!v.sectionGizmo.object&&!v.sectionSelected;}));
   assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),cutDoc);
   console.log("Shared section plane, XYZ offset, angles, flip, and mode changes: PASS");
