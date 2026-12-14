@@ -1130,9 +1130,15 @@ try {
   const assertNavigatorCorner=async p=>{
     const rect=await p.locator("#viewNavigator").evaluate(el=>{
       const n=el.getBoundingClientRect(),v=el.parentElement.getBoundingClientRect();
-      return {direct:el.parentElement.classList.contains("viewport-wrap"),top:n.top-v.top,right:v.right-n.right};
+      const section=el.querySelector("#sectionToggle"),projection=el.querySelector("#projectionToggle");
+      const b=section.getBoundingClientRect(),p=projection.getBoundingClientRect();
+      return {direct:el.parentElement.classList.contains("viewport-wrap"),top:n.top-v.top,right:v.right-n.right,
+        sectionIcon:b.width>0&&b.height>0&&Math.abs(b.width-p.width)<1&&Math.abs(b.height-p.height)<1&&
+          Math.abs(b.left-n.left)<1&&Math.abs(b.bottom-p.bottom)<1&&b.right<=p.left&&
+          !!section.querySelector("svg")&&section.getAttribute("aria-label")==="Section view"};
     });
     assert.ok(rect.direct&&rect.top>=0&&rect.top<=6&&rect.right>=0&&rect.right<=6,"Navigator not in canvas corner: "+JSON.stringify(rect));
+    assert.ok(rect.sectionIcon,"Section icon must remain visible beside projection on desktop and mobile");
   };
   await assertNavigatorCorner(page);
   const cube=page.locator("#orientationCube");
