@@ -283,7 +283,7 @@ function loadDoc(cfg, message, caseIndex = 0) {
   jsonDraft = jsonBase = null;
   clearResults();
   for (const [k, v] of scriptRT.cache) if (!v.ok && /^timed out/.test(v.error)) scriptRT.cache.delete(k); // retry slow scripts
-  state.sel = null; // open showing the whole model; selecting a part fades the rest
+  state.sel = null; // open showing the whole model
   state.hidden.clear();
   state.caseIndex = Math.max(0,Math.trunc(Number(caseIndex)||0));
   history.undo = []; history.redo = [];
@@ -825,8 +825,7 @@ function select(ref, { fromView = false } = {}) {
   refresh({ params: false, json: false, viewport: false });
   const shown = ref && ["geometry","port","refinement"].includes(ref.kind) ? ref : null;
   viewport?.setSelection(shown);
-  // Focus after any phone sheet has opened, so the framing accounts for the space it covers.
-  if (shown && changed) setTimeout(() => viewport?.focus(shown), 60);
+  // Selection never changes the camera; framing is an explicit inspector action.
   if (mobile()) {
     if (fromView && !ref) { if (document.body.dataset.sheet === "inspect") closeSheet(); }
     else openSheet("inspect", { peek: true });
@@ -1627,6 +1626,7 @@ function inspectGeometry(box, title, i) {
   title.replaceChildren(g.name || g.shape);
   add(box,objectEnabledRow(g,i));
   $("inspectActions").append(
+    iconBtn("maximize", "Focus object", () => viewport?.focus({kind:"geometry",index:i}), {disabled:g.enabled===false||state.hidden.has(i)}),
     iconBtn("copy", "Duplicate (Ctrl+D)", () => duplicate("geometry", i)),
     iconBtn("array", "Array…", () => arrayDialog(i)),
     iconBtn("up", "Move up", () => move("geometry", i, -1), { disabled: i === 0 }),
@@ -1726,6 +1726,7 @@ function inspectScriptInstance(box, title, i) {
   title.replaceChildren(g.name || g.script);
   add(box,objectEnabledRow(g,i));
   $("inspectActions").append(
+    iconBtn("maximize", "Focus object", () => viewport?.focus({kind:"geometry",index:i}), {disabled:g.enabled===false||state.hidden.has(i)}),
     iconBtn("copy", "Duplicate (Ctrl+D)", () => duplicate("geometry", i)),
     iconBtn("array", "Array…", () => arrayDialog(i)),
     iconBtn("up", "Move up", () => move("geometry", i, -1), { disabled: i === 0 }),
@@ -1812,6 +1813,7 @@ function inspectPort(box, title, i) {
   const def = PORTS[p.type === "lumped_port" ? "lumped" : p.type];
   title.replaceChildren(`${p.name || "Port"} #${p.id ?? i + 1}`, h("span", { class: "title-tag", text: def ? def.label : p.type }));
   $("inspectActions").append(
+    iconBtn("maximize", "Focus port", () => viewport?.focus({kind:"port",index:i})),
     iconBtn("copy", "Duplicate", () => duplicate("port", i)),
     iconBtn("trash", "Delete", () => remove("port", i), { danger: true }));
   const base = ["ports", i];
@@ -3486,7 +3488,7 @@ async function boot() {
   if(!params.get("example"))await seedMatchingExample(state.doc);
   if(showInitialResult)showBundledResultsFor=state.doc;
   if(!params.get("example")&&draft?.skipArchive&&JSON.stringify(draft.doc)===JSON.stringify(state.doc))state.deletedArchiveKey=JSON.stringify(state.doc);
-  state.sel = null; // open showing the whole model; selecting a part fades the rest
+  state.sel = null; // open showing the whole model
 
   // 3D (WebGL may be unavailable in some WebViews; the editor still works).
   try {

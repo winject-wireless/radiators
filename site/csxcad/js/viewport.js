@@ -945,24 +945,8 @@ export class Viewport {
   setSelection(ref) {
     this._dirty = true;
     this.selection = ref;
-    const focused = ref && (ref.kind === "geometry" || ref.kind === "port");
-    for (const line of this.intersectionOutlines.children) {
-      line.visible = !this.options.xray && (!focused || (ref.kind === "geometry" && line.userData.intersection.every(i => i === ref.index)));
-    }
-    for (const group of this.parts.children) {
-      const r = group.userData.ref;
-      const ghost = focused && !(r.kind === ref.kind && r.index === ref.index);
-      group.traverse(o => {
-        if (o.userData.outlineHull) { o.visible = !ghost; return; }
-        const base = o.material?.userData?.base;
-        if (!base) return;
-        o.material.transparent = ghost || base.transparent;
-        o.material.opacity = ghost ? Math.min(base.opacity, o.isMesh ? 0.14 : 0.06) : base.opacity;
-        if (o.material.userData.outlineOpacity !== undefined) o.material.userData.outlineOpacity = o.material.opacity;
-        o.material.depthWrite = ghost ? false : base.depthWrite;
-        o.material.needsUpdate = true;
-      });
-    }
+    // Selection does not alter any material, silhouette or seam visibility.
+    for (const line of this.intersectionOutlines.children) line.visible = !this.options.xray;
     for (const group of [...this.parts.children, ...this.overlays.children]) {
       const r = group.userData.ref;
       if (!r) continue;
@@ -973,7 +957,7 @@ export class Viewport {
       }
       group.traverse(o => {
         if (o.isMesh && o.material?.emissive) {
-          // Others are ghosted, so the selection only needs a faint tint to keep its real colour.
+          // Highlight only the selected object; preserve every material's opacity.
           o.material.emissive.set(on ? css("--select-glow") || "#2d7fd0" : 0x000000);
           o.material.emissiveIntensity = on ? 0.14 : 0;
         }
