@@ -1516,3 +1516,21 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   const tilted=wireTransverseResolution([[0,0,0],[.1,0,10]],.9,axes);
   assert.ok(tilted.projected<.9,"almost axial cells contribute only their transverse projection");
 }
+
+ // Coaxial port PEC export includes the actual native-style material shells
+ // and radial excitation, but does not enable unsupported browser S-parameters.
+ {
+   const cfg=resolveCase(MONOPOLE_FIXTURE,MONOPOLE_FIXTURE.parameters);
+   cfg.materials.push({name:"pe",type:"dielectric",epsilon:2.3});
+   cfg.ports=[{id:1,type:"coaxial",start:[0,0,-20],stop:[0,0,-5],propagation_direction:"z",metal_material:"pec-metal",dielectric_material:"pe",inner_radius:.5,outer_inner_radius:1.5,outer_radius:2,radial_mesh_mm:.25,feed_shift_mm:2,measurement_shift_mm:8,excite:true}];
+   assert.throws(()=>buildModel(cfg),/coaxial ports are not supported/);
+   const preview=buildModel(cfg,{validationOnly:true});
+   assert.match(preview.xml,/<Cylinder Priority="5" Radius="0.5">/);
+   assert.match(preview.xml,/<CylindricalShell Priority="5" Radius="1.75" ShellWidth="0.5">/);
+   assert.match(preview.xml,/<CylindricalShell Priority="4" Radius="1" ShellWidth="1">/);
+   assert.match(preview.xml,/Excite="1,1,0"/);
+   assert.ok(preview.xml.includes("&lt;1.5"));
+   assert.ok(!preview.xml.includes("port_resist_1"));
+   assert.deepEqual(preview.counts,buildModel(cfg,{meshOnly:true}).counts);
+   assert.deepEqual(preview.portAudit,[]);
+ }

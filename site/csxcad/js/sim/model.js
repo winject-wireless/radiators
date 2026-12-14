@@ -2,7 +2,7 @@
 // up to fdtd.Run(), using the same CSXCAD / openEMS python semantics (install_geometry,
 // ports.LumpedPort, CreateNF2FFBox), so the XML matches what the Python simulator writes.
 // Input: a resolved, script-expanded schema v2 config (see editor expandResolved()).
-import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds, worldPort, cylinderBounds } from "../geometry.js";
+import { transformer, helixPoints, hemisphereMesh, polyhedronData, rotationMatrix, portBounds, worldPort, cylinderBounds, coaxPortSpec } from "../geometry.js";
 import { setupMesh, boundaryInfo } from "./mesh.js";
 import { meshStatistics } from "./diagnostics.js";
 import { prepareDiagnostics, diagnosticXML } from "./wasm-diagnostics.js";
@@ -173,7 +173,7 @@ export const PATTERN_GRID = cfg => {
   return { theta, phi };
 };
 
-export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
+export function buildModel(config, {meshOnly=false, previewHidden=[], validationOnly=false}={}) {
   require(config.schema_version === 2, "simulate_v2 requires schema_version=2");
   require(config.units === "mm", "v2 supports millimetres only");
   const exc = config.excitation ?? {};
@@ -192,7 +192,7 @@ export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
   const boundary = config.domain.boundary ?? Array(6).fill("PML_8");
   require(boundary.length === 6, "Require six boundary conditions");
   const solver = config.solver ?? {};
-  const diagnosticObjects = meshOnly?[]:prepareDiagnostics(config, ds, de);
+  const diagnosticObjects = meshOnly||validationOnly?[]:prepareDiagnostics(config, ds, de);
 
   // materials and geometry (one CSXCAD property per material, primitives in config order)
   const mats = new Map();
@@ -253,6 +253,19 @@ export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
       `Lumped element ${g.name ?? g.material} collapses on the mesh; refine its terminals`);
   }
  
+  // Native CoaxialPort creates physical primitives on the named properties.
+  // Include those in operator-only validation without pretending that a
+  // lumped voltage/current readout is a coaxial differential-TL measurement.
+  if(validationOnly)for(const s of ports.filter(s=>s.type==="coaxial")){
+    const c=coaxPortSpec(s),priority=Math.trunc(Number(s.priority??5));
+    const metal=mats.get(s.metal_material), dielectric=mats.get(s.dielectric_material);
+    require(metal?.def.type==="pec","CoaxialPort metal_material must be PEC");
+    require(!s.dielectric_material||dielectric?.def.type==="dielectric","Coax dielectric must be a dielectric material");
+    const primitive=(shape,radius,thickness,prio)=>installGeometry({shape,start:c.a,stop:c.b,radius,thickness,priority:prio}).xml;
+    metal.prims.push(primitive("cylinder",c.ri,0,priority),primitive("cylindrical_shell",(c.ro+c.rs)/2,c.rs-c.ro,priority));
+    if(dielectric)dielectric.prims.push(primitive("cylindrical_shell",(c.ri+c.ro)/2,c.ro-c.ri,priority-1));
+  }
+
   // properties in creation order (IDs as CSXCAD assigns them)
   let id = 0;
   const props = [];
@@ -264,6 +277,24 @@ export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
     const n = pid(s);
     require(n >= 1, "Port ID must be >= 1");
     const kind = s.type;
+    if(validationOnly&&kind==="coaxial"){
+      const c=coaxPortSpec(s),excite=!!(s.excite??s.enabled??false);
+      if(excite){
+        const lines=grid.lines[c.axis];
+        const z=lines.reduce((a,b)=>Math.abs(b-c.feedPosition)<Math.abs(a-c.feedPosition)?b:a);
+        const delta=.01*Math.min(...lines.slice(1).map((v,i)=>v-lines[i]));
+        const a=[...c.a],b=[...c.a];a[c.axis]=z-delta;b[c.axis]=z+delta;
+        const shell=installGeometry({shape:"cylindrical_shell",start:a,stop:b,radius:(c.ri+c.ro)/2,thickness:c.ro-c.ri,priority:0}).xml;
+        const axes=[0,1,2].filter(i=>i!==c.axis);
+        const offsets=axes.map(i=>"("+AXES[i]+"-("+num(c.a[i])+"))");
+        const r2="("+offsets.map(v=>v+"*"+v).join("+")+")";
+        const weight=["0","0","0"],ev=[0,0,0];
+        axes.forEach((i,j)=>{ev[i]=1;weight[i]=offsets[j]+"/"+r2+"*(sqrt("+r2+")<"+num(c.ro)+")*(sqrt("+r2+")>"+num(c.ri)+")";});
+        props.push(`<Excitation ID="${id++}" Name="port_excite_${n}" Number="0" Enabled="1" Frequency="0" Delay="0" Type="0" Excite="${ev.join(",")}"><Primitives>${shell}</Primitives><Weight X="${esc(weight[0])}" Y="${esc(weight[1])}" Z="${esc(weight[2])}" /></Excitation>`);
+      }
+      portInfo.push({id:n,name:s.name??"port-"+n,R:s.impedance_ohm??50,excite,validationOnly:true});
+      continue;
+    }
     require(kind === "lumped" || kind === "lumped_port", `${kind} ports are not supported in the browser yet (lumped only)`);
     const dir = s.direction ?? s.excitation_direction;
     require(["x", "y", "z"].includes(dir), "Lumped port requires direction=x/y/z");
@@ -290,7 +321,7 @@ export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
 
   // How the final grid sees each feed: a lumped port that snaps to zero length,
   // replaces metal or spans a sizeable part of a wavelength cannot converge.
-  const portAudit = ports.map(s => {
+  const portAudit = ports.filter(s=>s.type!=="coaxial").map(s => {
     const { record, messages } = portDiscretization(grid.lines, s, f0, previews);
     record.excited = !!(s.excite ?? s.enabled ?? false);
     record.messages = messages;

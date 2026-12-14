@@ -682,7 +682,7 @@ export async function validateMesh(ctx,{download=true,previewHidden=[],automatic
   ctx.refresh();
   const tick=setInterval(updateProgress,1000);
   try{
-    const model=buildModel(structuredClone(c.config),{previewHidden});sim.model=model;
+    const model=buildModel(structuredClone(c.config),{previewHidden,validationOnly:true});sim.model=model;
     // Basic engine supports the original operator debug dump. Use the selected
     // number of threads within the device's concurrency and preloaded pool.
     const requested=browser?.perJob??2;
