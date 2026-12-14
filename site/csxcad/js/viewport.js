@@ -355,7 +355,7 @@ export class Viewport {
         for(const group of groups){
           const part=group[key];if(!part?.length)continue;
           indices.set(part,at);geo.addGroup(at,part.length,materials.length);at+=part.length;
-          const m=material(group.color);m.userData.pecOwner=group.owner;materials.push(m);
+          const m=material(group.color);m.userData.pecOwner=group.owner;m.userData.pecGroup=group.key;materials.push(m);
         }
         geo.setIndex(new THREE.BufferAttribute(indices,1));
         if(key==="triangles")geo.computeVertexNormals();
@@ -364,6 +364,13 @@ export class Viewport {
       add("triangles","native-pec-volume",(g,m)=>new THREE.Mesh(g,m),color=>new THREE.MeshStandardMaterial({color,side:THREE.DoubleSide,flatShading:true,roughness:.8,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
       add("wire","native-pec-cell-grid",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color:new THREE.Color(color).multiplyScalar(.65),depthTest:true,depthWrite:false,toneMapped:false}));
       add("edges","native-pec-edges",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color,depthTest:false,depthWrite:false,toneMapped:false}));
+    }
+    this.markDirty();
+  }
+
+  setPECColor(key,color){
+    for(const child of this.pecView.children)for(const m of [].concat(child.material))if(m.userData.pecGroup===key){
+      m.color.set(color);if(child.name==="native-pec-cell-grid")m.color.multiplyScalar(.65);
     }
     this.markDirty();
   }
@@ -384,7 +391,7 @@ export class Viewport {
       if(child.name==="native-pec-volume")for(const m of [].concat(child.material)){
         const overlay=mode==="overlay";
         if(m.transparent!==overlay){m.transparent=overlay;m.needsUpdate=true;}
-        m.opacity=overlay?.65:1;m.depthWrite=!overlay;
+        m.opacity=overlay ? .65 : 1;m.depthWrite=!overlay;
       }
     }
     this.markDirty();

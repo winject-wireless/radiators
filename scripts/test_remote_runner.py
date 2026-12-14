@@ -48,6 +48,7 @@ class RemoteTests(unittest.TestCase):
             health=json.load(r)
         self.assertIs(health["demo"],True)
         self.assertEqual(health["api_version"],1)
+        self.assertIs(health["pec_preview"],True)
         with urlopen(Request(base+"/v1/health",headers={"Authorization":"Bearer whatever","Origin":ORIGIN}),timeout=3) as r:
             self.assertIs(json.load(r)["demo"],True)   # a token is ignored, not checked
         with self.assertRaises(HTTPError) as e:
@@ -63,6 +64,28 @@ class RemoteTests(unittest.TestCase):
             urlopen(Request("http://127.0.0.1:"+str(plain.server_port)+"/v1/health",headers={"Origin":ORIGIN}),timeout=3)
         self.assertEqual(e.exception.code,403)
         self.assertIn("Authorization header missing",json.load(e.exception)["error"])
+
+    def test_pec_preview_is_separate_from_simulation_cache(self):
+        import base64
+        cfg=copy.deepcopy(CONFIG)
+        cfg["pec_preview"]=True
+        self.assertEqual(validate({"id":ID,"config":cfg},self.args)[1],cfg)
+        with self.assertRaisesRegex(ValueError,"must not replace"):
+            validate({"id":ID,"config":cfg,"case_key":"normal"},self.args)
+        cfg["pec_preview"]="yes"
+        with self.assertRaisesRegex(ValueError,"Invalid PEC preview"):
+            validate({"id":ID,"config":cfg},self.args)
+        path=Path(self.temp.name)/ID
+        out=path/"out"
+        out.mkdir(parents=True)
+        (out/"result.json").write_text(json.dumps({"pec_preview":True,"mesh_cells":[2,3,4]}))
+        (out/"PEC_dump.vtp").write_bytes(b"native-pec-test")
+        j={"state":"done","path":path}
+        result=self.runner.result(j)
+        self.assertIs(result["pec_preview"],True)
+        self.assertEqual(base64.b64decode(result["pec_vtp_base64"]),b"native-pec-test")
+        self.assertEqual(result["mesh_cells"],[2,3,4])
+        self.assertNotIn("s11",result)
 
     def test_demo_flag_in_the_launcher(self):
         cfg=load_config(Path(self.temp.name)/"demo"/"config.json")

@@ -735,6 +735,7 @@ export async function validateMesh(ctx,{download=true}={}) {
     pec.ownership=attributePEC(pec,c.config,c.geometryOwners);
     pec.backend=backend;
     pec.meshLines=meshLines;
+    pec.raw=data;
     ctx.setPECPreview?.(c,pec);
     ctx.notify("PEC generated · "+pec.lineCount.toLocaleString()+" native edges · "+backend);
   }catch(e){ctx.notify("Mesh validation: "+e.message,true);}

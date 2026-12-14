@@ -1271,7 +1271,11 @@ const simContext = {
   setPECPreview(c,data){
     const current=this.getCase(),key=JSON.stringify(c.config);
     if(current.id!==c.id||JSON.stringify(current.config)!==key)return;
-    pecPreview={id:c.id,key,data};
+    const cacheKey=JSON.stringify([this.slug(),c.id,key]);
+    for(const group of data.ownership?.groups??[]){const color=pecColors.get(JSON.stringify([this.slug(),group.key]));if(color)group.color=color;}
+    pecPreview={id:c.id,key,cacheKey,data};
+    pecCache.delete(cacheKey);pecCache.set(cacheKey,pecPreview);
+    while(pecCache.size>2)pecCache.delete(pecCache.keys().next().value);
     $("pecMode").value="pec";
     syncPECView();
   },
@@ -1309,10 +1313,13 @@ function updateProbe() {
 // Keep the complete priority-resolved native dump. Eye toggles affect only
 // its display materials, not the physical model or its mesh.
 let pecPreview=null, displayedPEC=null, pecLegendData=null;
+const pecCache=new Map(),pecColors=new Map();
 function syncPECView(){
   const c=simContext.getCase(),key=c.config?JSON.stringify(c.config):null;
-  if(pecPreview&&(pecPreview.id!==c.id||pecPreview.key!==key)){
-    pecPreview=null;$("pecMode").value="cad";
+  const cacheKey=JSON.stringify([simContext.slug(),c.id,key]);
+  if(pecPreview?.cacheKey!==cacheKey){
+    pecPreview=pecCache.get(cacheKey)??null;
+    if(!pecPreview)$("pecMode").value="cad";
   }
   const data=pecPreview?.data??null,mode=data?$("pecMode").value:"cad";
   const blocked=c.config?pecPreviewUnavailableReason(c):"No valid case configuration";
@@ -1336,12 +1343,20 @@ function syncPECView(){
     for(const group of data?.ownership?.groups??[]){
       if(!group.edgeCount)continue;
       const label=group.owner>=0?(state.doc.geometry[group.owner]?.name??group.label):group.label;
-      const item=h("span",{title:label},h("span",{},"● "),label+" ");
-      item.firstChild.style.color=group.color;
+      const swatch=h("input",{type:"color",value:group.color,title:"PEC color: "+label,"aria-label":"PEC color: "+label});
+      swatch.style.cssText="width:1.2em;height:1.2em;padding:0;border:0;vertical-align:middle;margin-right:.2em;";
+      swatch.addEventListener("input",()=>{
+        group.color=swatch.value;pecColors.set(JSON.stringify([simContext.slug(),group.key]),group.color);
+        viewport?.setPECColor(group.key,group.color);
+      });
+      const item=h("span",{title:label},swatch,label+" ");
       item.style.display="inline-block";item.style.marginRight=".5em";
       legend.append(item);
     }
-    if(data)legend.title="Colors inferred from native edge midpoint and material priorities; gray edges or surfaces are ambiguous/unattributed.";
+    if(data){
+      legend.title="Colors inferred from native edge midpoint and material priorities; gray edges or surfaces are ambiguous/unattributed.";
+      if(data.raw)legend.append(h("button",{type:"button",onclick:()=>void saveFile(simContext.slug()+"__"+c.id+".PEC_dump.vtp",data.raw,"application/octet-stream")},"Export PEC"));
+    }
   }
 }
 

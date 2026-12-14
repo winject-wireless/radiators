@@ -4,7 +4,12 @@
 import {rotationMatrix, transformer, helixPoints, worldPort, coaxPortSpec, solverBounds} from "../geometry.js";
 const EPS=1e-5;
 const palette=["#26b9d1","#efaa42","#ad86ef","#56c783","#f07191","#639dff","#d0c54b","#e8794d"];
-const colorFor=i=>i<0?"#9ca3af":palette[i%palette.length]??"#9ca3af";
+const colorFor=i=>{
+  if(i<palette.length)return palette[i];
+  const h=((i*137.508)%360)/60,c=.64,x=c*(1-Math.abs(h%2-1)),m=.18;
+  const rgb=h<1?[c,x,0]:h<2?[x,c,0]:h<3?[0,c,x]:h<4?[0,x,c]:h<5?[x,0,c]:[c,0,x];
+  return "#"+rgb.map(v=>Math.round(255*(v+m)).toString(16).padStart(2,"0")).join("");
+};
 const norm2=v=>v[0]*v[0]+v[1]*v[1]+v[2]*v[2];
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -47,7 +52,7 @@ export function attributePEC(data,config,owners=[]){
   const group=(key,owner,label)=>{
     if(byKey.has(key))return byKey.get(key);
     const i=groups.length;byKey.set(key,i);
-    groups.push({owner,label,color:owner===-1?"#9ca3af":colorFor(i),edges:[],triangles:[],wire:[],edgeCount:0});
+    groups.push({key,owner,label,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],edgeCount:0});
     return i;
   };
   const unknown=group("unknown",-1,"Unattributed / shared");
@@ -55,7 +60,10 @@ export function attributePEC(data,config,owners=[]){
     if(!["pec","dielectric","conductive","conducting_sheet","lumped_rlc"].includes(type))return;
     const inside=predicate(g);
     let bounds=null;
-    try{bounds=solverBounds(g);}catch{}
+    try{
+      bounds=solverBounds(g);
+      if((g.shape??g.type)==="spherical_shell")bounds=[bounds[0].map(x=>x-g.thickness/2),bounds[1].map(x=>x+g.thickness/2)];
+    }catch{}
     parts.push({inside,bounds,type,index,priority:Math.trunc(Number(g.priority??10))});
   };
   for(const [i,g] of (config.geometry??[]).entries()){
