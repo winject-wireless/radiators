@@ -293,22 +293,30 @@ export function hemisphereMesh(radius, thickness = null, lat = 10, az = 32) {
   return { verts, faces };
 }
 
-function tubeMesh(mesh, pts, r, sides = 10, maxRings = 1500) {
-  // Down-sample very long curves for display only; the export keeps all points.
-  const stride = Math.max(1, Math.ceil(pts.length / maxRings));
-  const P = pts.filter((_, i) => i % stride === 0);
-  if (P[P.length - 1] !== pts[pts.length - 1]) P.push(pts[pts.length - 1]);
+export const WIRE_SIDES = 32;
+
+function tubeMesh(mesh, pts, r, sides = WIRE_SIDES) {
+  // Keep the original corners; dropping points changes the physical path.
+  const P = pts.filter((p, i) => i === 0 || len(sub(p, pts[i - 1])) > 1e-12);
+  if (P.length < 2) throw Error("Wire requires two distinct points");
+  const dirs = P.slice(1).map((p, i) => unit(sub(p, P[i])));
   let prevU = null, prevRing = null, prevT = null;
   for (let i = 0; i < P.length; i++) {
-    const t = unit(sub(P[Math.min(i + 1, P.length - 1)], P[Math.max(i - 1, 0)]));
+    const incoming = dirs[Math.max(0, i - 1)], outgoing = dirs[Math.min(i, dirs.length - 1)];
+    const sum = add(incoming, outgoing);
+    const t = len(sum) > 1e-9 ? unit(sum) : outgoing;
+    // Transport the frame with the shortest rotation between tangents.
     let u;
-    if (prevU) { u = sub(prevU, mul(t, dot(prevU, t))); u = len(u) > 1e-9 ? unit(u) : frame(t)[0]; }
-    else u = frame(t)[0];
+    if (prevU) {
+      const k = cross(prevT, t), c = dot(prevT, t);
+      u = c > -1 + 1e-9 ? add(prevU, add(cross(k, prevU), mul(cross(k, cross(k, prevU)), 1 / (1 + c)))) : frame(t)[0];
+      u = unit(sub(u, mul(t, dot(u, t))));
+    } else u = frame(t)[0];
     const v = cross(t, u);
     const R = ring(mesh, P[i], u, v, r, sides);
     if (prevRing) bridge(mesh, prevRing, R, true);
     else dome(mesh, R, P[i], mul(t, -1), u, v, r, CAP_RINGS, true);
-    prevU = u; prevRing = R; prevT = t;
+    prevRing = R; prevU = u; prevT = t;
   }
   dome(mesh, prevRing, P[P.length - 1], prevT, prevU, cross(prevT, prevU), r, CAP_RINGS, false);
 }

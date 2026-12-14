@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sweepWarnings, evaluate, parameterSets, resolveCase, fieldToValue, valueToField, renameParameter, sweepValues, parseUnitField, formatUnitField, normalizeWorkspaceUnits, resolveTemplate, parseEndCriteria, sameResolvedInput } from "./js/params.js";
-import { tessellate, solverBounds, displayBounds, helixPoints, transformer, CAP_RINGS, intersectionMesh, modelIntersections } from "./js/geometry.js";
+import { tessellate, solverBounds, displayBounds, helixPoints, transformer, CAP_RINGS, WIRE_SIDES, intersectionMesh, modelIntersections } from "./js/geometry.js";
 import { checkCase } from "./js/checks.js";
 import { STARTER, SHAPES } from "./js/schema.js";
 import { expandScripts, scriptBody, SCRIPT_TEMPLATE, normalizeSpec } from "./js/scriptcore.js";
@@ -444,13 +444,13 @@ assert.ok(Math.abs(resolveTemplate(parseUnitField("{a} deg","T","T"),{a:90})-.25
     const transform={rotate_deg:[17,35,-22],translate:[10,-3,7]};
     closedOutward({shape:"cylinder",start,stop,radius:4,transform},area(4)*length);
     closedOutward({shape:"cylindrical_shell",start,stop,radius:4,thickness:2,transform},(area(5)-area(3))*length);
-    const wireArea=5*Math.sin(2*Math.PI/10);
+    const wireArea=WIRE_SIDES/2*Math.sin(2*Math.PI/WIRE_SIDES);
     // A wire is a CAPSULE, not a flat-ended tube: CSPrimWire fills every point
     // within the radius of the centreline, so the display mesh carries a
     // hemispherical cap at each end. The cap is tessellated as `rings`
     // polygonal frustums plus a cone, so its volume is exact, not spherical.
     closedOutward({shape:"wire",points:[start,stop],wire_diameter:2,transform},
-                  wireArea*length+2*domeVolume(1,10,CAP_RINGS));
+                  wireArea*length+2*domeVolume(1,WIRE_SIDES,CAP_RINGS));
   }
 }
 
@@ -1469,4 +1469,17 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   assert.deepEqual(unschedulable(queue, [{ id: "a", ready: false, slots: 0 }, { id: "b", ready: true, slots: 2 }]).map(i => i.id), ["p"]);
   assert.deepEqual(unschedulable(queue, [{ id: "a", ready: false, slots: 0 }, { id: "b", ready: false, slots: 0 }]).map(i => i.id), ["p", "c0"]);
   console.log("Runner registry, assignment and scheduler: PASS");
+}
+
+// Unequal segment lengths must not bias the corner ring toward the long segment.
+{
+  const g = {shape:"wire",points:[[0,0,-100],[0,0,0],[1,0,0]],wire_diameter:0.5};
+  const {positions}=tessellate(g);
+  // The first ring and its hemispherical cap precede the corner ring.
+  const offset=(WIRE_SIDES*CAP_RINGS+1)*3;
+  for(let j=0;j<WIRE_SIDES;j++){
+    const k=offset+j*3;
+    assert.ok(Math.abs(positions[k]+positions[k+2])<1e-6,"corner ring must bisect normalized segment directions");
+    assert.ok(Math.abs(Math.hypot(...positions.slice(k,k+3))-.25)<1e-6,"corner ring radius");
+  }
 }
