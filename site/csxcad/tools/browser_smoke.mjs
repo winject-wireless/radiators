@@ -992,6 +992,33 @@ try {
   // The section plane is a view-only cut shared by every CAD and native PEC material.
   const cutDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
   await page.locator("#sectionToggle").click();
+  assert.ok(await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    return v.sectionSphere.visible&&!v.sectionSelected&&!v.sectionGizmo.object&&
+      document.querySelector("#sectionTools").parentElement.classList.contains("viewport-wrap");
+  }));
+  // Select the actual sphere in the canvas, not a toolbar action.
+  await page.waitForTimeout(100);
+  const pointPixel=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport,r=v.renderer.domElement.getBoundingClientRect();
+    const p=v.sectionSphere.getWorldPosition(v.sectionPoint.clone()).project(v.camera);
+    return {x:r.left+(p.x+1)*r.width/2,y:r.top+(1-p.y)*r.height/2};
+  });
+  await page.mouse.click(pointPixel.x,pointPixel.y);
+  await page.waitForFunction(()=>{
+    const v=window.__csxcad.viewport;
+    return v.sectionSelected&&v.sectionGizmo.object===v.sectionPivot&&v.sectionGizmo.enabled;
+  });
+  // Exercise the TransformControls object-change path and its live XYZ readout.
+  await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    v.sectionPivot.position.set(2,3,4);
+    v.sectionGizmo.dispatchEvent({type:"objectChange"});
+  });
+  assert.deepEqual(await page.evaluate(()=>window.__csxcad.viewport.sectionPoint.toArray()),[2,3,4]);
+  assert.equal(await page.locator("#cutY").inputValue(),"3");
+  assert.equal(await page.locator("#cutZ").inputValue(),"4");
+  await page.locator("#cutReset").click();
   await page.locator('[data-cut-preset="YZ"]').click();
   await page.locator("#cutX").fill("3.5");
   const cutState=()=>page.evaluate(()=>{
@@ -1031,6 +1058,7 @@ try {
   assert.deepEqual(cut.normal,[0,0,1]);assert.equal(Math.abs(cut.constant),0);
   await page.locator("#sectionToggle").click();
   cut=await cutState();assert.ok(!cut.enabled&&cut.clear&&!cut.outline);
+  assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return !v.sectionSphere.visible&&!v.sectionGizmo.object&&!v.sectionSelected;}));
   assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),cutDoc);
   console.log("Shared section plane, XYZ offset, angles, flip, and mode changes: PASS");
   await page.locator("#meshToggle").click();
