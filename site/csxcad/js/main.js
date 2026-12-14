@@ -3350,6 +3350,35 @@ async function boot() {
   for (const id of ["caseSelect", "resultCase"]) {
     $(id).addEventListener("change", e => changeCase(Number(e.target.value)));
   }
+  // Section clipping is viewer-only: no document mutations or solver work.
+  const cutToggle=$("sectionToggle"),cutTools=$("sectionTools");
+  const cutPoint=["cutX","cutY","cutZ"].map($);
+  const cutAz=$("cutAzimuth"),cutEl=$("cutElevation"),cutFlip=$("cutFlip");
+  const cutShow=$("cutShowPlane");
+  let cutLastPoint=[0,0,0];
+  function syncCut(){
+    cutLastPoint=cutPoint.map((el,i)=>Number.isFinite(el.valueAsNumber)?el.valueAsNumber:cutLastPoint[i]);
+    $("cutAzimuthValue").textContent=cutAz.value+"°";
+    $("cutElevationValue").textContent=cutEl.value+"°";
+    viewport?.setSectionPlane({enabled:cutToggle.getAttribute("aria-pressed")==="true",
+      point:cutLastPoint,azimuth:Number(cutAz.value),elevation:Number(cutEl.value),
+      flip:cutFlip.getAttribute("aria-pressed")==="true",showPlane:cutShow.checked});
+  }
+  cutToggle.addEventListener("click",()=>{
+    const enabled=cutToggle.getAttribute("aria-pressed")!=="true";
+    cutToggle.setAttribute("aria-pressed",String(enabled));cutTools.hidden=!enabled;syncCut();
+  });
+  for(const el of [...cutPoint,cutAz,cutEl,cutShow])el.addEventListener("input",syncCut);
+  for(const el of cutPoint)el.addEventListener("change",()=>{if(!Number.isFinite(el.valueAsNumber))el.value=String(cutLastPoint[cutPoint.indexOf(el)]);syncCut();});
+  cutFlip.addEventListener("click",()=>{cutFlip.setAttribute("aria-pressed",String(cutFlip.getAttribute("aria-pressed")!=="true"));syncCut();});
+  for(const b of cutTools.querySelectorAll("[data-cut-preset]"))b.addEventListener("click",()=>{
+    const [az,el]={XY:[0,90],YZ:[0,0],XZ:[90,0]}[b.dataset.cutPreset];
+    cutAz.value=az;cutEl.value=el;syncCut();
+  });
+  $("cutReset").addEventListener("click",()=>{
+    for(const el of cutPoint)el.value="0";
+    cutAz.value="0";cutEl.value="90";cutFlip.setAttribute("aria-pressed","false");cutShow.checked=true;syncCut();
+  });
   $("pecGenerate").addEventListener("click",()=>void validateMesh(simContext,{download:false}));
   $("pecMode").addEventListener("change",syncPECView);
   $("meshToggle").addEventListener("click",()=>{
@@ -3509,6 +3538,7 @@ async function boot() {
       onHandleMove, onHandleDrag, onScalarMove,
     });
     viewport.mountOrientationCube($("orientationCube"));
+    syncCut();
     syncProjection();
     $("viewNavigator").hidden = false;
     // ?debug exposes internals for automated UI tests.
