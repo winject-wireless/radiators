@@ -1355,7 +1355,7 @@ function syncPECView(){
     }
     if(data){
       legend.title="Colors inferred from native edge midpoint and material priorities; gray edges or surfaces are ambiguous/unattributed.";
-      if(data.raw)legend.append(h("button",{type:"button",onclick:()=>void saveFile(simContext.slug()+"__"+c.id+".PEC_dump.vtp",data.raw,"application/octet-stream")},"Export PEC"));
+      if(data.raw)legend.append(h("button",{type:"button",onclick:async()=>{try{const payload=isNative()?await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(new Blob([data.raw],{type:"application/octet-stream"}));}):data.raw;setStatus(await saveFile(simContext.slug()+"__"+c.id+".PEC_dump.vtp",payload,"application/octet-stream"));}catch(e){setStatus("PEC export: "+e.message,true);}}},"Export PEC"));
     }
   }
 }
