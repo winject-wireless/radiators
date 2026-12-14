@@ -788,12 +788,34 @@ try {
     const line=v.intersectionOutlines.children[0], p=line.geometry.getAttribute("position");
     const z=[...new Set(Array.from({length:p.count},(_,i)=>Math.round(p.getZ(i))))].sort((a,b)=>a-b);
     const visible=line.visible;
+    const appearance=()=>v.parts.children.map(g=>g.children.filter(o=>o.isMesh&&!o.userData.outlineHull).map(o=>({
+      opacity:o.material.opacity,transparent:o.material.transparent,depthWrite:o.material.depthWrite,visible:o.visible,color:o.material.color.getHex()
+    })));
+    const before=appearance();
     v.setSelection({kind:"geometry",index:0});
-    const hiddenWhenGhosted=!line.visible;
+    const visibleWhenSelected=line.visible;
+    const unchangedAppearance=JSON.stringify(appearance())===JSON.stringify(before);
     v.setSelection(null);
-    return {z,visible,hiddenWhenGhosted,depthTest:line.material.depthTest,depthWrite:line.material.depthWrite,restored:line.visible};
+    return {z,visible,visibleWhenSelected,unchangedAppearance,depthTest:line.material.depthTest,depthWrite:line.material.depthWrite,restored:line.visible};
   });
-  assert.deepEqual(seam,{z:[-8,8],visible:true,hiddenWhenGhosted:true,depthTest:true,depthWrite:false,restored:true});
+  assert.deepEqual(seam,{z:[-8,8],visible:true,visibleWhenSelected:true,unchangedAppearance:true,depthTest:true,depthWrite:false,restored:true});
+  // Select through the actual tree: camera focus is now an explicit action.
+  const pose=()=>page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    return {position:v.camera.position.toArray(),target:v.controls.target.toArray(),zoom:v.camera.zoom};
+  });
+  const beforeSelection=await pose();
+  await page.getByText("seam-boom",{exact:true}).first().click();
+  await page.getByRole("button",{name:"Focus object",exact:true}).waitFor({state:"visible"});
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(()=>!!window.__csxcad.viewport._focus),false,"Selection must not start camera focus");
+  const afterSelection=await pose();
+  for(const k of ["position","target"])assert.ok(afterSelection[k].every((n,i)=>Math.abs(n-beforeSelection[k][i])<1e-6), "Selection changed camera "+k);
+  assert.ok(Math.abs(afterSelection.zoom-beforeSelection.zoom)<1e-6,"Selection changed zoom");
+  await page.getByRole("button",{name:"Focus object",exact:true}).click();
+  assert.equal(await page.evaluate(()=>!!window.__csxcad.viewport._focus),true,"Explicit focus must start camera animation");
+  await page.waitForFunction(()=>!window.__csxcad.viewport._focus);
+  console.log("Selection preserves appearance and camera; explicit focus works: PASS");
   await page.getByRole("button",{name:"Hide seam-rod",exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__csxcad.viewport.intersectionOutlines.children.length),0);
   await page.getByRole("button",{name:"Show seam-rod",exact:true}).click();
