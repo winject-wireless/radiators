@@ -989,12 +989,78 @@ try {
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").material.every(m=>m.visible)));
   await page.locator("#pecMode").selectOption("overlay");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  // The section plane is a view-only cut shared by every CAD and native PEC material.
+  const cutDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
+  await page.locator("#sectionToggle").click();
+  assert.ok(await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    return v.sectionSphere.visible&&!v.sectionSelected&&!v.sectionGizmo.object&&
+      document.querySelector("#sectionTools").parentElement.classList.contains("viewport-wrap");
+  }));
+  // Select the actual sphere in the canvas, not a toolbar action.
+  await page.waitForTimeout(100);
+  const pointPixel=await page.evaluate(()=>{
+    const v=window.__csxcad.viewport,r=v.renderer.domElement.getBoundingClientRect();
+    const p=v.sectionSphere.getWorldPosition(v.sectionPoint.clone()).project(v.camera);
+    return {x:r.left+(p.x+1)*r.width/2,y:r.top+(1-p.y)*r.height/2};
+  });
+  await page.mouse.click(pointPixel.x,pointPixel.y);
+  await page.waitForFunction(()=>{
+    const v=window.__csxcad.viewport;
+    return v.sectionSelected&&v.sectionGizmo.object===v.sectionPivot&&v.sectionGizmo.enabled;
+  });
+  // Exercise the TransformControls object-change path and its live XYZ readout.
+  await page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    v.sectionPivot.position.set(2,3,4);
+    v.sectionGizmo.dispatchEvent({type:"objectChange"});
+  });
+  assert.deepEqual(await page.evaluate(()=>window.__csxcad.viewport.sectionPoint.toArray()),[2,3,4]);
+  assert.equal(await page.locator("#cutY").inputValue(),"3");
+  assert.equal(await page.locator("#cutZ").inputValue(),"4");
+  await page.locator("#cutReset").click();
+  await page.locator('[data-cut-preset="YZ"]').click();
+  await page.locator("#cutX").fill("3.5");
+  const cutState=()=>page.evaluate(()=>{
+    const v=window.__csxcad.viewport;
+    const mats=root=>{
+      const a=[];root.traverse(o=>{if(o.material)a.push(...[].concat(o.material));});return a;
+    };
+    const cad=mats(v.parts),pec=mats(v.pecView);
+    return {enabled:v.sectionEnabled,normal:v.sectionPlane.normal.toArray(),constant:v.sectionPlane.constant,
+      cad:cad.length>0&&cad.every(m=>m.clippingPlanes?.[0]===v.sectionPlane),
+      pec:pec.length>0&&pec.every(m=>m.clippingPlanes?.[0]===v.sectionPlane),
+      clear:[...cad,...pec].every(m=>!m.clippingPlanes?.length),
+      edges:v.pecView.getObjectByName("native-pec-edges").geometry.index.count/2,
+      outline:v.sectionOutline.visible};
+  });
+  let cut=await cutState();
+  assert.ok(cut.enabled&&cut.cad&&cut.pec&&cut.outline);
+  assert.deepEqual(cut.normal,[1,0,0]);
+  assert.equal(cut.constant,-3.5);
+  await page.locator("#cutElevation").evaluate(el=>{el.value="30";el.dispatchEvent(new Event("input",{bubbles:true}));});
+  cut=await cutState();
+  assert.ok(Math.abs(cut.normal[0]-Math.sqrt(3)/2)<1e-9&&Math.abs(cut.normal[2]-.5)<1e-9);
+  await page.locator("#cutFlip").click();
+  assert.ok((await cutState()).normal[0]<0);
+  await page.locator("#cutShowPlane").uncheck();
+  assert.equal((await cutState()).outline,false);
   await page.locator("#pecMode").selectOption("edges");
   assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.pecView.getObjectByName("native-pec-edges").visible&&!v.pecView.getObjectByName("native-pec-volume").visible;}));
   await page.locator("#pecMode").selectOption("pec");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&!window.__csxcad.viewport.parts.visible));
   await page.locator("#pecMode").selectOption("cad");
   assert.ok(await page.evaluate(()=>!window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  cut=await cutState();
+  assert.ok(cut.cad&&cut.pec&&cut.edges===nativePEC.edges,"Mode changes must preserve clipping and native PEC geometry");
+  await page.locator("#cutReset").click();
+  cut=await cutState();
+  assert.deepEqual(cut.normal,[0,0,1]);assert.equal(Math.abs(cut.constant),0);
+  await page.locator("#sectionToggle").click();
+  cut=await cutState();assert.ok(!cut.enabled&&cut.clear&&!cut.outline);
+  assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return !v.sectionSphere.visible&&!v.sectionGizmo.object&&!v.sectionSelected;}));
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),cutDoc);
+  console.log("Shared section plane, XYZ offset, angles, flip, and mode changes: PASS");
   await page.locator("#meshToggle").click();
   await page.locator('[data-dock="runners"]').click();
   await pecBrowserToggle.check();
@@ -1064,9 +1130,15 @@ try {
   const assertNavigatorCorner=async p=>{
     const rect=await p.locator("#viewNavigator").evaluate(el=>{
       const n=el.getBoundingClientRect(),v=el.parentElement.getBoundingClientRect();
-      return {direct:el.parentElement.classList.contains("viewport-wrap"),top:n.top-v.top,right:v.right-n.right};
+      const section=el.querySelector("#sectionToggle"),projection=el.querySelector("#projectionToggle");
+      const b=section.getBoundingClientRect(),p=projection.getBoundingClientRect();
+      return {direct:el.parentElement.classList.contains("viewport-wrap"),top:n.top-v.top,right:v.right-n.right,
+        sectionIcon:b.width>0&&b.height>0&&Math.abs(b.width-p.width)<1&&Math.abs(b.height-p.height)<1&&
+          Math.abs(b.left-n.left)<1&&Math.abs(b.bottom-p.bottom)<1&&b.right<=p.left&&
+          !!section.querySelector("svg")&&section.getAttribute("aria-label")==="Section view"};
     });
     assert.ok(rect.direct&&rect.top>=0&&rect.top<=6&&rect.right>=0&&rect.right<=6,"Navigator not in canvas corner: "+JSON.stringify(rect));
+    assert.ok(rect.sectionIcon,"Section icon must remain visible beside projection on desktop and mobile");
   };
   await assertNavigatorCorner(page);
   const cube=page.locator("#orientationCube");

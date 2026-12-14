@@ -75,6 +75,13 @@
           <g data-projection-icon="orthographic"><path class="projection-top" d="M4 7 12 3 20 7 12 11Z"/><path class="projection-left" d="M4 7 12 11 12 21 4 17Z"/><path class="projection-right" d="M12 11 20 7 20 17 12 21Z"/></g>
         </svg>
       </button>
+      <button id="sectionToggle" class="projection-icon section-icon" type="button" aria-pressed="false" aria-controls="sectionTools" aria-label="Section view" title="Toggle section view of CAD and PEC">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7 12 3 20 7v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10" fill="none" stroke-linecap="round"/>
+          <path class="section-icon-plane" d="M9 4 16 8v12l-7-4z" stroke-linejoin="round"/>
+          <path d="m9 4 7 4v12" fill="none" stroke-linecap="round"/>
+        </svg>
+      </button>
     </div>
     <div class="view-toolbar top-left">
       <div class="seg toggles" role="group" aria-label="Show">
@@ -120,6 +127,27 @@
         </div>
       </div>
     </div>
+      <div id="sectionTools" class="mesh-tools section-tools section-overlay" hidden>
+        <div class="mesh-control-row section-actions">
+          <span>Section plane</span>
+          <button type="button" data-cut-preset="XY" title="Normal +Z">XY</button>
+          <button type="button" data-cut-preset="YZ" title="Normal +X">YZ</button>
+          <button type="button" data-cut-preset="XZ" title="Normal +Y">XZ</button>
+          <button id="cutFlip" type="button" aria-pressed="false" title="Reverse retained side">Flip</button>
+          <button id="cutReset" type="button" title="Reset plane to origin">Reset</button>
+        </div>
+        <div class="section-point">
+          <span>Offset (mm) · select sphere to drag XYZ</span>
+          <label>X <input id="cutX" type="number" step="any" value="0" aria-label="Section point X in millimeters"></label>
+          <label>Y <input id="cutY" type="number" step="any" value="0" aria-label="Section point Y in millimeters"></label>
+          <label>Z <input id="cutZ" type="number" step="any" value="0" aria-label="Section point Z in millimeters"></label>
+        </div>
+        <div class="section-angle">
+          <label for="cutAzimuth">Azimuth</label><input id="cutAzimuth" type="range" min="0" max="360" step="1" value="0"><output id="cutAzimuthValue" for="cutAzimuth">0°</output>
+          <label for="cutElevation">Elevation</label><input id="cutElevation" type="range" min="-90" max="90" step="1" value="90"><output id="cutElevationValue" for="cutElevation">90°</output>
+        </div>
+        <div class="mesh-control-row"><label><input id="cutShowPlane" type="checkbox" checked> Show plane</label></div>
+      </div>
     <div id="probeReadout" class="probe-readout probe-overlay" hidden>
       <div class="probe-head"><button id="probeSelect" title="Select point and show XYZ translation gizmo">Probe</button><button id="probeReset" title="Reset to peak direction">Reset</button></div>
       <div class="probe-metrics">

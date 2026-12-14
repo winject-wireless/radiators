@@ -164,14 +164,16 @@ function silhouetteMaterial(viewportSize, outlineWidth) {
 export class Viewport {
   defaultObjectColor(m) { return "#" + materialColor(m).getHexString(); }
 
-  constructor(container, { onPick, onHandle, onHandleMove, onHandleDrag, onScalarMove }) {
+  constructor(container, { onPick, onHandle, onHandleMove, onHandleDrag, onScalarMove, onSectionMove }) {
     this.container = container;
     this.onPick = onPick;
     this.onHandle = onHandle || (() => {});
     this.onHandleMove = onHandleMove || (() => {});
     this.onHandleDrag = onHandleDrag || (() => {});
     this.onScalarMove = onScalarMove || (() => "");
+    this.onSectionMove = onSectionMove || (() => {});
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setClearColor(0x000000, 0); // the CSS gradient behind the canvas is the background
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -212,6 +214,34 @@ export class Viewport {
     this.meshView=new THREE.Group();
     this.pecView=new THREE.Group();
     this.pecView.visible=false;
+    // A single world-space plane shared by CAD, native PEC and port geometry.
+    this.sectionPlane = new THREE.Plane(new THREE.Vector3(0,0,1),0);
+    this.sectionEnabled = false;
+    this.sectionPoint = new THREE.Vector3();
+    this.sectionFlip = false;
+    this.sectionPivot = new THREE.Group();
+    this.scene.add(this.sectionPivot);
+    this.sectionOutline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-.5,-.5,0),new THREE.Vector3(.5,-.5,0),
+      new THREE.Vector3(.5,.5,0),new THREE.Vector3(-.5,.5,0)
+    ]),new THREE.LineBasicMaterial({color:0x60a5fa,transparent:true,opacity:.85,depthWrite:false,toneMapped:false}));
+    this.sectionOutline.visible=false;
+    this.sectionOutline.raycast=()=>{};
+    // The pivot stays unit scale so TransformControls remains independent of plane size.
+    const face=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({
+      color:0x60a5fa,side:THREE.DoubleSide,transparent:true,opacity:.12,depthWrite:false,toneMapped:false
+    }));
+    face.raycast=()=>{};
+    this.sectionOutline.add(face);
+    this.sectionPivot.add(this.sectionOutline);
+    this.sectionSelected=false;
+    this.sectionSphere=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshBasicMaterial({
+      color:0xffdf73,depthTest:false,depthWrite:false,toneMapped:false
+    }));
+    this.sectionSphere.name="section-offset-point";
+    this.sectionSphere.visible=false;
+    this.sectionSphere.renderOrder=25;
+    this.sectionPivot.add(this.sectionSphere);
     this.scene.add(this.meshView,this.pecView);
     this.scene.add(this.parts, this.intersectionOutlines, this.overlays, this.radiation, this.sections);
     this.diagnosticObjects=new THREE.Group();
@@ -256,6 +286,27 @@ export class Viewport {
       if (o && this.gizmo.dragging) this.onHandleMove(o.userData.handleKey, o.position.toArray());
     });
     this.scene.add(this.gizmo);
+    this.sectionGizmo = new TransformControls(this.camera,this.renderer.domElement);
+    this.sectionGizmo.setMode("translate");
+    this.sectionGizmo.setSpace("world");
+    this.sectionGizmo.size=matchMedia("(pointer: coarse)").matches?1.35:1;
+    this.sectionGizmo.enabled=false;
+    this.sectionGizmo.visible=false;
+    this.sectionGizmo.addEventListener("mouseDown",()=>{this._gizmoGrab=true;});
+    this.sectionGizmo.addEventListener("dragging-changed",e=>{
+      this.controls.enabled=!e.value;
+      this.markDirty();
+    });
+    this.sectionGizmo.addEventListener("objectChange",()=>{
+      if(!this.sectionEnabled||!this.sectionSelected)return;
+      const normal=new THREE.Vector3(0,0,1).applyQuaternion(this.sectionPivot.quaternion).normalize();
+      this.sectionPoint.copy(this.sectionPivot.position);
+      this._applySectionPose(normal);
+      this.onSectionMove(this.sectionPoint.toArray());
+      this.markDirty();
+    });
+    this.sectionGizmo.addEventListener("change",()=>this.markDirty());
+    this.scene.add(this.sectionGizmo);
     this.label = document.createElement("div");
     this.label.className = "handle-label";
     this.label.hidden = true;
@@ -282,7 +333,7 @@ export class Viewport {
       const focusing = !!this._focus;
       this._stepFocus(now);
       const moved = this.controls.update();
-      if (this._dirty || moved || focusing || this._scalar || this.gizmo.dragging) {
+      if (this._dirty || moved || focusing || this._scalar || this.gizmo.dragging || this.sectionGizmo.dragging) {
         this._dirty = false;
         // Handles keep a constant on-screen size.
         const touch = matchMedia("(pointer: coarse)").matches;
@@ -304,6 +355,12 @@ export class Viewport {
               : hnd.position.distanceTo(this.camera.position);
             hnd.scale.setScalar(Math.max(1e-6, distance * 0.011 * (touch ? 1.5 : 1) * (hnd === this._hover ? 1.35 : 1)));
           }
+        }
+        if(this.sectionEnabled){
+          cameraPoint.copy(this.sectionPivot.position).applyMatrix4(this.camera.matrixWorldInverse);
+          const depth=this.camera.isOrthographicCamera?1:Math.max(this.camera.near,-cameraPoint.z);
+          const px=touch?9:7;
+          this.sectionSphere.scale.setScalar(Math.max(1e-6,px*2*depth/(height*projectionScale)));
         }
         this.updateDiagnosticLabels();
         this.updateOutlineStyle();
@@ -339,6 +396,80 @@ export class Viewport {
     }
   }
 
+  // Azimuth is measured from +X toward +Y; elevation is measured from XY.
+  // Three.js discards the negative half-space, so flip reverses the retained side.
+  setSectionPlane({enabled=false,point=[0,0,0],azimuth=0,elevation=90,flip=false,showPlane=true}={}){
+    const a=THREE.MathUtils.degToRad(azimuth),e=THREE.MathUtils.degToRad(elevation);
+    const n=new THREE.Vector3(Math.cos(e)*Math.cos(a),Math.cos(e)*Math.sin(a),Math.sin(e));
+    // Make axis presets exact, including points lying on the plane.
+    for(let i=0;i<3;i++)if(Math.abs(n.getComponent(i))<1e-12)n.setComponent(i,0);
+    n.normalize();
+    this.sectionFlip=!!flip;
+    this.sectionPoint.set(...point);
+    this.sectionPivot.position.copy(this.sectionPoint);
+    this.sectionPivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),n);
+    this._applySectionPose(n);
+    this.sectionOutline.visible=!!enabled&&!!showPlane;
+    this.sectionSphere.visible=!!enabled;
+    this._sizeSectionOutline();
+    if(this.sectionEnabled!==!!enabled){
+      this.sectionEnabled=!!enabled;
+      this._syncSectionMaterials();
+      // Editing a section takes precedence over object/port edit handles.
+      this.gizmo.enabled=!enabled;
+      this.gizmo.visible=!enabled&&!!this.gizmo.object;
+      this.handles.visible=!enabled;
+      this.selectSectionPoint(false);
+    }
+    this.markDirty();
+  }
+
+  _applySectionPose(normal){
+    const n=normal.clone();
+    for(let i=0;i<3;i++)if(Math.abs(n.getComponent(i))<1e-12)n.setComponent(i,0);
+    if(this.sectionFlip)n.negate();
+    this.sectionPlane.setFromNormalAndCoplanarPoint(n,this.sectionPoint);
+  }
+
+  selectSectionPoint(selected){
+    this.sectionSelected=!!selected&&this.sectionEnabled;
+    this.sectionSphere.material.color.set(this.sectionSelected?0xffb020:0xffdf73);
+    this.sectionGizmo.enabled=this.sectionSelected;
+    if(this.sectionSelected){
+      if(this.sectionGizmo.object!==this.sectionPivot)this.sectionGizmo.attach(this.sectionPivot);
+    }else if(this.sectionGizmo.object)this.sectionGizmo.detach();
+    this.markDirty();
+  }
+
+  _sizeSectionOutline(){
+    const b=this.bounds;
+    const span=b.getSize(new THREE.Vector3()).length();
+    this.sectionOutline.scale.setScalar(Math.max(1,span*1.2));
+  }
+
+  _syncSectionMaterials(){
+    const planes=this.sectionEnabled?[this.sectionPlane]:null;
+    const apply=root=>root.traverse(o=>{
+      if(!o.material)return;
+      // Expanded silhouette hulls would leave a false surface at the cut.
+      if(o.userData.outlineHull)o.visible=!this.sectionEnabled;
+      for(const m of [].concat(o.material)){
+        const active=!!m.clippingPlanes?.length;
+        if(active!==this.sectionEnabled){m.clippingPlanes=planes;m.needsUpdate=true;}
+        // Show the interior walls exposed by an uncapped cut.
+        if(o.isMesh&&!o.userData.outlineHull&&root!==this.pecView){
+          if(this.sectionEnabled&&m.userData.sectionOriginalSide===undefined){
+            m.userData.sectionOriginalSide=m.side;m.side=THREE.DoubleSide;m.needsUpdate=true;
+          }else if(!this.sectionEnabled&&m.userData.sectionOriginalSide!==undefined){
+            m.side=m.userData.sectionOriginalSide;delete m.userData.sectionOriginalSide;m.needsUpdate=true;
+          }
+        }
+      }
+    });
+    for(const root of [this.parts,this.intersectionOutlines,this.pecView])apply(root);
+    for(const root of this.overlays.children)if(root.userData.overlay==="ports")apply(root);
+  }
+
   setPECGeometry(data){
     for(const child of [...this.pecView.children]){
       this.pecView.remove(child);child.geometry.dispose();
@@ -365,6 +496,7 @@ export class Viewport {
       add("wire","native-pec-cell-grid",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color:new THREE.Color(color).multiplyScalar(.65),depthTest:true,depthWrite:false,toneMapped:false}));
       add("edges","native-pec-edges",(g,m)=>new THREE.LineSegments(g,m),color=>new THREE.LineBasicMaterial({color,depthTest:false,depthWrite:false,toneMapped:false}));
     }
+    if(this.sectionEnabled)this._syncSectionMaterials();
     this.markDirty();
   }
 
@@ -542,12 +674,19 @@ export class Viewport {
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       this.raycaster.setFromCamera(ndc, this.camera);
       this.raycaster.params.Line.threshold = this.bounds.getSize(new THREE.Vector3()).length() / 150;
-      const hh = this.raycaster.intersectObjects(this.handles.children, false).find(x => x.object.userData.kind !== "scalar");
+      if(this.sectionEnabled){
+        if(this.raycaster.intersectObject(this.sectionSphere,false).length){
+          this.selectSectionPoint(true);return;
+        }
+        this.selectSectionPoint(false);
+      }
+      const hh = !this.sectionEnabled && this.raycaster.intersectObjects(this.handles.children, false).find(x => x.object.userData.kind !== "scalar");
       if (hh) { this.onHandle(hh.object.userData.handleKey); return; }
       const targets = [...(this.parts.visible?this.parts.children:[]), ...this.overlays.children.filter(o => o.userData.ref)];
       const hit = this.raycaster.intersectObjects(targets, true).find(h => {
         let o = h.object;
         while (o && !o.userData.ref) o = o.parent;
+        if(this.sectionEnabled&&h.object.material?.clippingPlanes?.length&&this.sectionPlane.distanceToPoint(h.point)<0)return false;
         return o && o.visible;
       });
       let o = hit?.object;
@@ -744,6 +883,8 @@ export class Viewport {
     if (box.isEmpty()) box.copy(this.domainBox || new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50)));
     const first = !this._fitted;
     this.bounds = box;
+    this._sizeSectionOutline();
+    if(this.sectionEnabled)this._syncSectionMaterials();
     const pattern = this._radiationRecord;
     this._radiationRecord = undefined;
     this.setRadiation(pattern);
@@ -1094,6 +1235,7 @@ export class Viewport {
       [this.gizmo.showX, this.gizmo.showY, this.gizmo.showZ] = target.userData.axes;
       this.gizmo.setTranslationSnap(target.userData.snap || snap || null); // a script's `step` wins
     } else if (this.gizmo.object) this.gizmo.detach();
+    if(this.sectionEnabled)this.gizmo.visible=false;
   }
 
   _rayAt(e) {
@@ -1111,7 +1253,7 @@ export class Viewport {
   _installScalarDrag() {
     const el = this.container;
     el.addEventListener("pointerdown", e => {
-      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (this.sectionEnabled || (e.pointerType === "mouse" && e.button !== 0)) return;
       const o = this._hitScalar(e);
       if (!o || o.userData.kind !== "scalar") return;
       e.stopPropagation();
@@ -1157,6 +1299,13 @@ export class Viewport {
     }, { capture: true });
     // Hover feedback (desktop): enlarge the handle under the pointer.
     el.addEventListener("pointermove", e => {
+      if (this.sectionEnabled){
+        if(e.pointerType==="mouse"&&!e.buttons){
+          this._rayAt(e);
+          el.style.cursor=this.raycaster.intersectObject(this.sectionSphere,false).length?"pointer":"";
+        }
+        return;
+      }
       if (this._scalar || e.pointerType !== "mouse" || e.buttons) return;
       this._rayAt(e);
       const o = this.raycaster.intersectObjects(this.handles.children, false)[0]?.object || null;
@@ -1195,6 +1344,7 @@ export class Viewport {
     camera.add(this.keyLight);
     this.controls.object = camera;
     this.gizmo.camera = camera;
+    this.sectionGizmo.camera = camera;
     this.resize();
     this._updateClipPlanes();
     this._dirty = true;
