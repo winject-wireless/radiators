@@ -1181,10 +1181,13 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 
 /* Shared CAD / native PEC section plane controls. */
 .section-tools { width: 310px; max-width:100%; box-sizing:border-box; display:grid; gap:5px; }
+.viewport-wrap > .section-overlay { position:absolute; z-index:7; left:10px; bottom:12px; max-width:calc(100% - 80px); max-height:55%; overflow:auto; touch-action:pan-y; }
+.section-point > span { grid-column:1/-1; font-size:var(--ui-small); }
+.section-point { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .section-actions { gap:4px; }
 .section-actions > span { color:var(--muted); margin-right:auto; }
 .section-actions > button { padding:3px 7px; }
-.section-point { display:grid; grid-template-columns:auto repeat(3,minmax(0,1fr)); gap:5px; align-items:center; }
+.section-point { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; align-items:center; }
 .section-point > span,.section-point label,.section-angle label { color:var(--muted); }
 .section-point label { display:flex; align-items:center; gap:3px; min-width:0; }
 .section-point input { min-width:0; width:100%; padding:3px 4px; box-sizing:border-box; font-size:var(--ui-small); }
@@ -1192,8 +1195,10 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 .section-angle input { min-width:0; width:100%; margin:0; }
 .section-angle output { text-align:right; font-variant-numeric:tabular-nums; }
 @media (max-width:760px), (max-height:520px) and (max-width:1000px) {
-  .section-tools { grid-column:1/-1; width:100%; }
+  .viewport-wrap > .section-overlay { left:calc(6px + var(--safe-l)); bottom:8px; width:280px; max-width:calc(100% - 78px - var(--safe-l)); max-height:48%; }
   .section-actions > span { flex-basis:100%; }
   .section-point { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .section-point > span { grid-column:1/-1; }
 }
+
+@media (max-width:760px) { body:not([data-sheet=""]) .section-overlay { display:none!important; } }
