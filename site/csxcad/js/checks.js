@@ -382,7 +382,9 @@ export function checkCase(cfg) {
       const g=activeGeometry.map(installGeometry);
       const previews=g.map((x,i)=>({shape:activeGeometry[i].shape??activeGeometry[i].type,name:activeGeometry[i].name,material:activeGeometry[i].material,...x.preview}));
       const bounds=ports.map(portBounds);
-      feedGrid=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,previews,ports,ds,de).grid;
+      const generated=setupMesh(cfg,g.map(x=>[x.lo,x.hi]),bounds,previews,ports,ds,de,{diagnostic:true});
+      feedGrid=generated.grid;
+      if(generated.solverLimit)err("mesh",generated.solverLimit+"; diagnostic grid: "+generated.counts.join(" × ")+" = "+generated.cells.toLocaleString()+" cells. Solver remains blocked.");
     }catch(e){
       // A cell-budget failure is blocking, not merely an unavailable advisory.
       // Avoid redundant malformed-input errors when another check has caught them.

@@ -1352,7 +1352,7 @@ function syncPECView(){
 }
 
 // Mesh preview is lazy and independent of the ground grid and radiation cuts.
-let meshPreviewKey=null,meshPreview=null,meshPreviewError=null,meshViewKey=null,meshDisplayedLines=null;
+let meshPreviewKey=null,meshPreview=null,meshPreviewError=null,meshPreviewLimit=null,meshViewKey=null,meshDisplayedLines=null;
 function syncMeshView({resetSlice=false,jump=false}={}){
   const enabled=$("meshToggle").getAttribute("aria-pressed")==="true";
   $("meshTools").hidden=!enabled;
@@ -1364,10 +1364,10 @@ function syncMeshView({resetSlice=false,jump=false}={}){
     lines=run.result.mesh_lines_mm;label="Recorded solver mesh";
   }else if(cfg){
     if(key!==meshPreviewKey){
-      meshPreviewKey=key;meshPreview=null;meshPreviewError=null;
-      try{meshPreview=buildModel(cfg,{meshOnly:true}).meshLines;}catch(e){meshPreviewError=e.message;}
+      meshPreviewKey=key;meshPreview=null;meshPreviewError=null;meshPreviewLimit=null;
+      try{const m=buildModel(cfg,{meshOnly:true});meshPreview=m.meshLines;meshPreviewLimit=m.solverLimit;}catch(e){meshPreviewError=e.message;}
     }
-    lines=meshPreview;label="Generated mesh preview";
+    lines=meshPreview;label=meshPreviewLimit?"Diagnostic mesh (over solver limits)":"Generated mesh preview";
   }
   const readout=$("meshReadout"),slider=$("meshSlice"),selector=$("meshPlane");
   if(!validMeshLines(lines)){
@@ -1394,7 +1394,7 @@ function syncMeshView({resetSlice=false,jump=false}={}){
   if(renderKey!==meshViewKey){viewport.setMeshView(meshSegments(lines,options),opacity);meshViewKey=renderKey;}
   const dims=lines.map(a=>a.length-1);
   const pos=normal===undefined?"3D (decimated)":"XYZ"[normal]+" = "+Number(lines[normal][Number(slider.value)].toPrecision(7))+" mm";
-  readout.textContent=label+" · "+dims.join(" × ")+" · "+pos+" · Min "+"XYZ"[worst.axis]+" "+worst.min.toPrecision(4)+" mm ("+worst.start.toPrecision(6)+" → "+worst.stop.toPrecision(6)+")";
+  readout.textContent=label+" · "+dims.join(" × ")+" = "+dims.reduce((a,b)=>a*b,1).toLocaleString()+" cells · "+pos+" · Min "+"XYZ"[worst.axis]+" "+worst.min.toPrecision(4)+" mm ("+worst.start.toPrecision(6)+" → "+worst.stop.toPrecision(6)+")";
 }
 
 // Only an explicit example open requests the Results panel; never reopen it after the user closes it.
@@ -2121,7 +2121,8 @@ function renderMeshSettings(){
       const c=simContext.getCase();
       if(!c.config)throw Error(c.error||"Case is not resolved");
       const m=buildModel(c.config,{meshOnly:true});
-      count.textContent=m.counts.join(" × ")+" = "+m.cells.toLocaleString()+" cells";
+      count.textContent=m.counts.join(" × ")+" = "+m.cells.toLocaleString()+" cells"+(m.solverLimit?" · Over solver limits: "+m.solverLimit:"");
+      count.classList.toggle("warn",!!m.solverLimit);
     }catch(e){count.textContent=e.message;}
   };
   box.replaceChildren(h("div",{class:"sim-layout"},

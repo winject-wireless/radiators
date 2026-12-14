@@ -240,7 +240,9 @@ export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
     require(lo.every((v, i) => v >= ds[i]) && hi.every((v, i) => v <= de[i]), "Port must fit within domain");
     return [lo, hi];
   });
-  const { grid, counts, cells } = setupMesh(config, geometryBounds, sourceBounds, previews, ports, ds, de);
+  const { grid, counts, cells, solverLimit } = setupMesh(config, geometryBounds, sourceBounds, previews, ports, ds, de, {diagnostic:meshOnly});
+
+  if(meshOnly)return {meshLines:grid.lines.map(a=>[...a]),counts,cells,solverLimit};
 
   for (const [i,g] of geometry.entries()) {
     const m = mats.get(g.material).def;
@@ -250,8 +252,7 @@ export function buildModel(config, {meshOnly=false, previewHidden=[]}={}) {
     require(nearest(geometryBounds[i][0][k]) !== nearest(geometryBounds[i][1][k]),
       `Lumped element ${g.name ?? g.material} collapses on the mesh; refine its terminals`);
   }
-  if(meshOnly)return {meshLines:grid.lines.map(a=>[...a]),counts,cells};
-
+ 
   // properties in creation order (IDs as CSXCAD assigns them)
   let id = 0;
   const props = [];

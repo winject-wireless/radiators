@@ -379,8 +379,8 @@ export function maxAdjacentGrowth(axes){
 // Prefer a rebuilt grid only when it actually improves the worst ratio
 // and fits the total cell budget. The existing split-only result is a
 // fallback for tight or inconsistent hard constraints.
-export function improveGradedAxes(original,partitions,resolution,growth,maxCells){
-  const baseline=gradeMeshAxes(original,growth,maxCells);
+export function improveGradedAxes(original,partitions,resolution,growth,maxCells,maxIntervals=2500){
+  const baseline=gradeMeshAxes(original,growth,maxCells,maxIntervals);
   const cells=a=>a.reduce((n,v)=>n*(v.length-1),1);
   let best=baseline,worst=maxAdjacentGrowth(best);
   if(worst<=Math.max(growth,Math.SQRT2)*(1+1e-8))return best;
@@ -389,7 +389,7 @@ export function improveGradedAxes(original,partitions,resolution,growth,maxCells
   for(let trial=0;trial<=16;trial++){
     const target=growth+trial*0.1;
     if(target>=worst*(1+1e-8))break;
-    const candidate=original.map((a,i)=>rebuildGradedAxis(partitions[i].hard,partitions[i].regions,resolution,target,a));
+    const candidate=original.map((a,i)=>rebuildGradedAxis(partitions[i].hard,partitions[i].regions,resolution,target,a,maxIntervals));
     if(candidate.some(a=>!a)||cells(candidate)>maxCells)continue;
     const q=maxAdjacentGrowth(candidate);
     if(q<worst*(1-1e-8)){best=candidate;worst=q;}
@@ -478,23 +478,38 @@ export function optionalWirePlanes(hard,candidates,regions,resolution){
 }
 
 // geometryBounds / sourceBounds: [[lo, hi]]; previews: [{start, stop} | {center} | {points}]
-export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds, de) {
+// Diagnostics first try the exact solver grid, then retry only budget/axis
+// failures with a bounded, line-only grid. No FDTD field arrays are allocated.
+export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds, de, {diagnostic=false}={}) {
+  const args=[cfg,geometryBounds,sourceBounds,previews,ports,ds,de];
+  try { return setupMeshGrid(...args); }
+  catch(e) {
+    if(!diagnostic||!/cell budget|too many intervals/i.test(e.message))throw e;
+    const result=setupMeshGrid(...args,{diagnostic:true});
+    return {...result,solverLimit:e.message};
+  }
+}
+
+function setupMeshGrid(cfg, geometryBounds, sourceBounds, previews, ports, ds, de, {diagnostic=false}={}) {
   const m = cfg.mesh;
   const resolution = positive(m.resolution_mm ?? m.max_cell_mm ?? 5, "mesh max_cell_mm");
   const growth = Number(m.growth_ratio ?? 1.4);
   require(growth >= 1.01 && growth <= 2, "mesh.growth_ratio must be 1.01..2");
   const grid = new Grid();
-  const maxCells = Math.trunc(Number(m.max_cells ?? 5000000));
+  const budget = Math.trunc(Number(m.max_cells ?? 5000000));
+  require(Number.isSafeInteger(budget)&&budget>0,"mesh.max_cells must be a positive safe integer");
+  const maxCells = diagnostic ? Number.MAX_SAFE_INTEGER : budget;
+  const axisLimit = diagnostic ? 20000 : 2500;
   const activeGeometry=(cfg.geometry??[]).filter(g=>g.enabled!==false);
   const uniform=(m.grid_mode??"feature")==="uniform";
-  const fixed=objectMeshSeeds(activeGeometry,previews,Math.min(2500,maxCells),uniform);
+  const fixed=objectMeshSeeds(activeGeometry,previews,Math.min(axisLimit,maxCells),uniform);
   const objectRegions=objectMeshRegions(activeGeometry,geometryBounds,uniform);
   if ((m.grid_mode ?? "feature") === "uniform") {
     const step = positive(m.uniform_step_mm ?? resolution, "mesh.uniform_step_mm");
     const counts = [];
     for (let i = 0; i < 3; i++) {
       const n = Math.max(1, Math.ceil((de[i] - ds[i]) / step));
-      require(n <= 2500, `Uniform grid ${AXES[i]}: too many intervals (${n})`);
+      require(n <= axisLimit, `Uniform grid ${AXES[i]}: too many intervals (${n}; ${diagnostic?"diagnostic":"solver"} limit ${axisLimit})`);
       grid.add(i, linspace(ds[i], de[i], n + 1));
       counts.push(n);
     }
@@ -593,9 +608,9 @@ export function setupMesh(cfg, geometryBounds, sourceBounds, previews, ports, ds
     const low=boundaryInfo(boundary[2*i]).size,high=boundaryInfo(boundary[2*i+1]).size;
     const hard=[...seeds,...baseLines.slice(0,low+1),...baseLines.slice(baseLines.length-high-1)];
     partitions[i]={hard:gradingPartition(baseLines,hard,axisRegions,resolution),regions:axisRegions};
-    grid.set(i,axisRegions.length?refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(2500,maxCells)):baseLines);
+    grid.set(i,axisRegions.length?refineAxis(baseLines,hard,axisRegions,resolution,growth,Math.min(axisLimit,maxCells)):baseLines);
   }
-  const graded=improveGradedAxes(grid.lines,partitions,resolution,growth,maxCells);
+  const graded=improveGradedAxes(grid.lines,partitions,resolution,growth,maxCells,axisLimit);
   for(let i=0;i<3;i++)grid.set(i,graded[i]);
   const counts = grid.lines.map(l => l.length - 1);
   const cells = counts[0] * counts[1] * counts[2];

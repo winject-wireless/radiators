@@ -645,6 +645,10 @@ const MONOPOLE_FIXTURE = {
     assert.ok(buildModel({...cfg,mesh:{...cfg.mesh,max_cells:reducedBudget}}).cells<=reducedBudget);
   }catch(e){assert.match(String(e),/cell budget/);}
   assert.throws(()=>buildModel({...cfg,mesh:{...cfg.mesh,max_cells:1}}),/cell budget/);
+  const diagnostic=buildModel({...cfg,mesh:{...cfg.mesh,max_cells:1}},{meshOnly:true});
+  assert.ok(diagnostic.cells>1&&/cell budget/.test(diagnostic.solverLimit));
+  assert.equal(diagnostic.cells,diagnostic.counts.reduce((a,b)=>a*b,1));
+  assert.deepEqual(buildModel(cfg,{meshOnly:true}).counts,model.counts);
   assert.throws(() => buildModel({ ...cfg, mesh: { ...cfg.mesh, grid_mode: "uniform" } }), /NF2FF.*on x/);
 }
 
@@ -1488,4 +1492,15 @@ print(json.dumps(object_mesh_regions(*json.load(sys.stdin))))
   assert.equal(materialOpacity({type:"dielectric"}),.45);
   assert.equal(materialOpacity({type:"pec",editor_opacity:0}),0);
   assert.equal(materialOpacity({type:"pec",editor_opacity:.7}),.7);
+}
+
+// Diagnostic-only uniform grid can count beyond the production axis cap.
+{
+  const {setupMesh}=await import("./js/sim/mesh.js");
+  const cfg={mesh:{grid_mode:"uniform",uniform_step_mm:1,max_cells:1000},domain:{}};
+  const args=[cfg,[],[],[],[],[0,0,0],[2600,2,2]];
+  assert.throws(()=>setupMesh(...args),/too many intervals/);
+  const m=setupMesh(...args,{diagnostic:true});
+  assert.deepEqual(m.counts,[2600,2,2]);assert.equal(m.cells,10400);
+  assert.match(m.solverLimit,/too many intervals/);
 }
