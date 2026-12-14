@@ -1143,6 +1143,12 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 .cube-arrows path:focus-visible { stroke:var(--accent); stroke-width:1; }
 .projection-icon { position:absolute; right:0; bottom:0; width:27px; height:27px; min-height:0; padding:3px; display:grid; place-items:center; pointer-events:auto; border:1px solid var(--line); border-radius:6px; background:var(--glass); color:var(--text); }
 .projection-icon svg { width:100%; height:100%; display:block; stroke:currentColor; stroke-width:1.25; stroke-linejoin:round; }
+/* Section toggle mirrors the projection button, on the other side of the cube. */
+.section-icon { right:auto; left:0; }
+.section-icon-plane { fill:var(--accent); fill-opacity:.28; }
+.section-icon[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+.section-icon[aria-pressed="true"] .section-icon-plane { fill:#fff; fill-opacity:.42; }
+
 .projection-top { fill:#f4f7fa; } .projection-left { fill:#91a1ae; } .projection-right { fill:#c6d1da; }
 .projection-icon [data-projection-icon="orthographic"],.projection-icon[data-projection="orthographic"] [data-projection-icon="perspective"] { display:none; }
 .projection-icon[data-projection="orthographic"] [data-projection-icon="orthographic"] { display:inline; }
