@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement } from "./geometry.js";
+import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement, materialOpacity, concentricWireInterior } from "./geometry.js";
 import { planeSegments, quadGridCoordinates } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
 
@@ -19,6 +19,7 @@ function hashHue(name) {
   return h;
 }
 export function materialColor(m) {
+  if(/^#[0-9a-f]{6}$/i.test(m?.editor_color??""))return new THREE.Color(m.editor_color);
   const base = new THREE.Color(MATERIAL_COLORS[m?.type] ?? 0x8aa0b8);
   const hsl = {}; base.getHSL(hsl);
   // Offset hue slightly per material name so two metals are distinguishable.
@@ -565,6 +566,7 @@ export class Viewport {
     const box = new THREE.Box3();
     // A script instance arrives as { __parts: [primitive…] }: all its pieces share one
     // group (one ref), so clicking any piece selects the whole object.
+    const visibleParts=model.geometry.flatMap((g,i)=>g&&!model.hidden?.has(i)?(g.__parts||[g]):[]);
     model.geometry.forEach((g, index) => {
       if (!g) return; // unresolved parameters or a script still running; reported by the editor
       const group = new THREE.Group();
@@ -581,7 +583,12 @@ export class Viewport {
         if (shape === "box") geo.computeVertexNormals();
         const m = mats.get(part.material);
         const dielectric = m?.type === "dielectric";
-        if (!model.hidden?.has(index) && !dielectric && !this.options.xray) {
+        const alpha=materialOpacity(m);
+        const opacity=this.options.xray?Math.min(alpha,.35):alpha;
+        const translucent=opacity<1;
+        const interior=concentricWireInterior(part,visibleParts);
+        if(interior&&interior.wire_diameter===part.wire_diameter){geo.dispose();if(welded!==geo)welded.dispose();continue;}
+        if (!model.hidden?.has(index) && !translucent && !this.options.xray) {
           seamMeshes.push({ index, mesh: intersectionMesh(t) });
         }
         // PEC and conductive shells are closed material volumes, not
@@ -590,26 +597,35 @@ export class Viewport {
         const mat = new THREE.MeshToonMaterial({
           color: /^#[0-9a-f]{6}$/i.test(g.editor_color ?? "") ? g.editor_color : materialColor(m),
           gradientMap: this.toonRamp, toneMapped: false,
-          transparent: dielectric || this.options.xray, opacity: this.options.xray ? 0.35 : dielectric ? 0.45 : 1,
-          side: t.flat || dielectric ? THREE.DoubleSide : THREE.FrontSide,
-          depthWrite: !(dielectric || this.options.xray),
+          transparent: translucent, opacity,
+          side: t.flat ? THREE.DoubleSide : THREE.FrontSide,
+          depthWrite: !translucent,
           polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         });
         mat.userData.base = { transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite };
         const mesh = new THREE.Mesh(geo, mat);
         mesh.renderOrder = dielectric ? 2 : 1;
         group.add(mesh);
+        if(interior && opacity>0 && translucent){
+          const inner=tessellate(interior);
+          for(let j=0;j<inner.indices.length;j+=3){
+            const k=inner.indices[j+1];inner.indices[j+1]=inner.indices[j+2];inner.indices[j+2]=k;
+          }
+          const wall=new THREE.Mesh(indexedGeometry(inner),mat);
+          wall.renderOrder=mesh.renderOrder;
+          group.add(wall);
+        }
 
         // Crease lines show actual CAD edges (not triangulation or cylinder
         // facets). A back-face hull adds the view-dependent outer silhouette.
-        const translucent = dielectric || this.options.xray;
+        mesh.visible=opacity>0;
         // Wire/helix surfaces represent smooth round conductors. Their
         // polygonal cross-section and bend rings are tessellation, not CAD
         // creases. Retain silhouettes and actual inter-object intersections.
-        if (shape !== "wire" && shape !== "helix") {
+        if (opacity>0 && shape !== "wire" && shape !== "helix") {
           const edgeMat = new THREE.LineBasicMaterial({
             color: OUTLINE_COLOR, toneMapped: false, transparent: true,
-            opacity: translucent ? 0.38 : 1, depthWrite: false,
+            opacity: translucent ? Math.min(.38,opacity) : 1, depthWrite: false,
           });
           edgeMat.userData.base = { transparent: true, opacity: edgeMat.opacity, depthWrite: false };
           edgeMat.userData.outlineOpacity = edgeMat.opacity;

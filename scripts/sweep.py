@@ -268,6 +268,10 @@ def expand_cases(config, source):
             for g in base["geometry"]:
                 if isinstance(g, dict):
                     g.pop("editor_color", None)  # viewport-only metadata
+        for material in base.get("materials", []):
+            if isinstance(material, dict):
+                material.pop("editor_color", None)
+                material.pop("editor_opacity", None)
         resolved = resolve_template(base, parameters)
         if isinstance(resolved.get("mesh"), dict) and isinstance(resolved["mesh"].get("refinements"), list):
             resolved["mesh"]["refinements"] = [r for r in resolved["mesh"]["refinements"] if not isinstance(r, dict) or r.get("enabled") is not False]

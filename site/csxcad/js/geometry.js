@@ -313,12 +313,73 @@ function tubeMesh(mesh, pts, r, sides = WIRE_SIDES) {
       u = unit(sub(u, mul(t, dot(u, t))));
     } else u = frame(t)[0];
     const v = cross(t, u);
-    const R = ring(mesh, P[i], u, v, r, sides);
-    if (prevRing) bridge(mesh, prevRing, R, true);
-    else dome(mesh, R, P[i], mul(t, -1), u, v, r, CAP_RINGS, true);
-    prevRing = R; prevU = u; prevT = t;
+    const bend = sub(outgoing, incoming), bendLen = len(bend);
+    const halfCos = Math.sqrt(Math.max(0, (1 + dot(incoming, outgoing)) / 2));
+    if (i > 0 && i < P.length - 1 && bendLen > 1e-8 && halfCos > .15) {
+      // Inner offset planes meet at a miter; the outside follows the
+      // radius sphere at the vertex. Share stationary inner vertices.
+      const n = mul(bend, 1 / bendLen);
+      const half = Math.acos(Math.min(1, halfCos));
+      const steps = Math.max(2, Math.ceil(2 * half / (Math.PI / 12)));
+      const fixed = [];
+      for (let k = 0; k <= steps; k++) {
+        const angle = (2 * k / steps - 1) * half;
+        const R = Array.from({length:sides}, (_, j) => {
+          const phi = 2 * Math.PI * j / sides;
+          const q = add(mul(u, Math.cos(phi)), mul(v, Math.sin(phi)));
+          const h = dot(q, n);
+          if (h >= -1e-12) {
+            if (fixed[j] === undefined) fixed[j] = mesh.v(add(P[i], mul(add(q, mul(n, h * (1 / halfCos - 1))), r)));
+            return fixed[j];
+          }
+          const offset = add(q, add(mul(n, h * (Math.cos(angle) - 1)), mul(t, -h * Math.sin(angle))));
+          return mesh.v(add(P[i], mul(offset, r)));
+        });
+        for (let j = 0; j < sides; j++) {
+          const k = (j + 1) % sides, a=prevRing[j], b=prevRing[k], c=R[k], d=R[j];
+          if(a!==b&&b!==c&&c!==a)mesh.tri(a,b,c);
+          if(a!==c&&c!==d&&d!==a)mesh.tri(a,c,d);
+        }
+        prevRing = R;
+      }
+    } else {
+      const R = ring(mesh, P[i], u, v, r, sides);
+      if (prevRing) bridge(mesh, prevRing, R, true);
+      else dome(mesh, R, P[i], mul(t, -1), u, v, r, CAP_RINGS, true);
+      prevRing = R;
+    }
+    prevU = u; prevT = t;
   }
   dome(mesh, prevRing, P[P.length - 1], prevT, prevU, cross(prevT, prevU), r, CAP_RINGS, false);
+}
+
+// Visual-only material defaults; never used by the electromagnetic solver.
+export function materialOpacity(m) {
+  const a=m?.editor_opacity;
+  return typeof a==="number"&&Number.isFinite(a)?Math.max(0,Math.min(1,a)):m?.type==="dielectric"?.45:1;
+}
+
+// Same-path nested wires: the higher-priority smaller volume defines the
+// inner wall of the lower-priority material. Exact matching is deliberate;
+// arbitrary intersecting shapes require a full boolean operation.
+export function concentricWireInterior(part, others) {
+  const path=g=>{
+    const shape=g.shape??g.type;
+    return shape==="wire"||shape==="helix"?(shape==="wire"?g.points:helixPoints(g)).map(transformer(g)):null;
+  };
+  const a=path(part);
+  if(!a)return null;
+  let best=null;
+  for(const b of others){
+    if(b===part||Number(b.priority??10)<=Number(part.priority??10))continue;
+    if(!(b.wire_diameter>0&&b.wire_diameter<=part.wire_diameter))continue;
+    const q=path(b);
+    if(!q||q.length!==a.length)continue;
+    const matches=reverse=>a.every((x,i)=>len(sub(x,q[reverse?q.length-1-i:i]))<1e-7);
+    if(!matches(false)&&!matches(true))continue;
+    if(!best||b.wire_diameter>best.wire_diameter)best=b;
+  }
+  return best;
 }
 
 // Returns { positions:Float32Array, indices:Uint32Array, flat:boolean }

@@ -813,6 +813,7 @@ function objectColorRow(i) {
   return row("Color", h("div", { class: "object-color-field" }, picker, reset));
 }
 function swatch(m) {
+  if(/^#[0-9a-f]{6}$/i.test(m?.editor_color??""))return m.editor_color;
   return { pec: "#d9a54a", conductive: "#c77b4a", conducting_sheet: "#e8884a", dielectric: "#4fb38a" }[m?.type] || "#8aa0b8";
 }
 
@@ -1908,6 +1909,20 @@ function inspectDiagnostic(box,title,i){
     h("p",{class:"hint",text:"Passive measurement. Current requires a plane, voltage a line, point E/H a point, and dumps a plane or volume. Supported by both local WASM and remote native solvers."}));
 }
 
+function materialAppearanceRows(i) {
+  const m=state.doc.materials[i];
+  const color=h("input",{type:"color",value:objectColor(null,m),"aria-label":"Material color"});
+  color.addEventListener("change",()=>edit(doc=>{doc.materials[i].editor_color=color.value;}));
+  const resetColor=h("button",{type:"button",class:"small",disabled:m.editor_color===undefined,onclick:()=>edit(doc=>{delete doc.materials[i].editor_color;})},"Auto");
+  const alpha=typeof m.editor_opacity==="number"?Math.max(0,Math.min(1,m.editor_opacity)):m.type==="dielectric"?.45:1;
+  const slider=h("input",{type:"range",min:0,max:100,step:1,value:Math.round(alpha*100),"aria-label":"Material opacity"});
+  const label=h("span",{text:Math.round(alpha*100)+"%"});
+  slider.addEventListener("input",()=>{label.textContent=slider.value+"%";});
+  slider.addEventListener("change",()=>edit(doc=>{doc.materials[i].editor_opacity=Number(slider.value)/100;}));
+  const resetAlpha=h("button",{type:"button",class:"small",disabled:m.editor_opacity===undefined,onclick:()=>edit(doc=>{delete doc.materials[i].editor_opacity;})},"Auto");
+  return [row("Color",h("div",{class:"object-color-field"},color,resetColor)),row("Opacity",h("div",{class:"object-color-field"},slider,label,resetAlpha))];
+}
+
 function inspectMaterial(box, title, i) {
   const m = state.doc.materials[i];
   title.replaceChildren(m.name, h("span", { class: "title-tag", text: "material" }));
@@ -1931,10 +1946,12 @@ function inspectMaterial(box, title, i) {
     } })),
     row("Type", selectField([...base, "type"], Object.entries(MATERIALS).map(([k, v]) => [k, v.label]), { aria: "Material type", onCommit: v => edit(doc => {
       const next = { name: m.name, type: v };
+      for(const k of ["editor_color","editor_opacity"])if(m[k]!==undefined)next[k]=m[k];
       for (const f of MATERIALS[v].fields) if (!f.optional) next[f.key] = m[f.key] ?? f.default;
       if (v === "lumped_rlc" && !["resistance_ohm", "inductance_h", "capacitance_f"].some(k => next[k] != null)) next.resistance_ohm = 50;
       doc.materials[i] = next;
     }) })),
+    ...materialAppearanceRows(i),
     ...(m.type === "lumped_rlc" ? lumpedFields(i) : (def?.fields || []).map(f => row(f.label, fieldFor(f, [...base, f.key]))))),
   h("p", { class: "hint", text: `Used by ${uses} item${uses === 1 ? "" : "s"}.` + (m.type === "conducting_sheet" ? " Conducting sheets apply only to zero-thickness boxes; thickness is in metres." : "") }));
 }

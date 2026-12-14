@@ -343,6 +343,7 @@ export function resolveCase(config, parameters) {
   delete base.parameters;
   delete base.generator;
   delete base.workspace_units; // editor metadata, not a solver input
+  for(const m of base.materials??[])if(m&&typeof m==="object"){delete m.editor_color;delete m.editor_opacity;}
   // Disabled editor objects remain in the source, but do not resolve parameters or scripts.
   if(Array.isArray(base.geometry))base.geometry=base.geometry.filter(g=>g?.enabled!==false).map(g=>{
     if(!g||typeof g!=="object"||Array.isArray(g))return g;
