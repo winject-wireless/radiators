@@ -83,6 +83,7 @@
         <button data-toggle="grid" aria-pressed="true" title="Ground grid"><span class="control-label">Grid</span></button>
         <button id="meshToggle" aria-pressed="false" title="Show actual FDTD mesh"><span class="control-label">Mesh</span></button>
         <button data-toggle="xray" aria-pressed="false" title="Transparent solids"><span class="control-label">X-ray</span></button>
+        <button id="sectionToggle" type="button" aria-pressed="false" aria-controls="sectionTools" title="Toggle section view of CAD and PEC"><span class="control-label">Section</span></button>
       </div>
       <label id="caseWrap" class="case-select">
         <span>Case</span>
@@ -91,6 +92,27 @@
       <label id="patternWrap" class="case-select" hidden>
         <span>Pattern</span><select id="patternSelect" aria-label="Radiation pattern frequency"></select>
       </label>
+      <div id="sectionTools" class="mesh-tools section-tools" hidden>
+        <div class="mesh-control-row section-actions">
+          <span>Section plane</span>
+          <button type="button" data-cut-preset="XY" title="Normal +Z">XY</button>
+          <button type="button" data-cut-preset="YZ" title="Normal +X">YZ</button>
+          <button type="button" data-cut-preset="XZ" title="Normal +Y">XZ</button>
+          <button id="cutFlip" type="button" aria-pressed="false" title="Reverse retained side">Flip</button>
+          <button id="cutReset" type="button" title="Reset plane to origin">Reset</button>
+        </div>
+        <div class="section-point">
+          <span>Point (mm)</span>
+          <label>X <input id="cutX" type="number" step="any" value="0" aria-label="Section point X in millimeters"></label>
+          <label>Y <input id="cutY" type="number" step="any" value="0" aria-label="Section point Y in millimeters"></label>
+          <label>Z <input id="cutZ" type="number" step="any" value="0" aria-label="Section point Z in millimeters"></label>
+        </div>
+        <div class="section-angle">
+          <label for="cutAzimuth">Azimuth</label><input id="cutAzimuth" type="range" min="0" max="360" step="1" value="0"><output id="cutAzimuthValue" for="cutAzimuth">0°</output>
+          <label for="cutElevation">Elevation</label><input id="cutElevation" type="range" min="-90" max="90" step="1" value="90"><output id="cutElevationValue" for="cutElevation">90°</output>
+        </div>
+        <div class="mesh-control-row"><label><input id="cutShowPlane" type="checkbox" checked> Plane outline</label></div>
+      </div>
       <div id="meshTools" class="mesh-tools" hidden>
         <div class="mesh-control-row">
           <select id="meshPlane" aria-label="Mesh view plane"><option>XY</option><option selected>XZ</option><option>YZ</option><option>3D</option></select>
