@@ -404,7 +404,7 @@ export class Viewport {
 
   // Azimuth is measured from +X toward +Y; elevation is measured from XY.
   // Three.js discards the negative half-space, so flip reverses the retained side.
-  setSectionPlane({enabled=false,point=[0,0,0],azimuth=0,elevation=90,flip=false,showPlane=true}={}){
+  setSectionPlane({enabled=false,point=[0,0,0],azimuth=0,elevation=90,flip=false,showPlane=false}={}){
     const a=THREE.MathUtils.degToRad(azimuth),e=THREE.MathUtils.degToRad(elevation);
     const n=new THREE.Vector3(Math.cos(e)*Math.cos(a),Math.cos(e)*Math.sin(a),Math.sin(e));
     // Make axis presets exact, including points lying on the plane.
