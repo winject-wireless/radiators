@@ -75,6 +75,13 @@
           <g data-projection-icon="orthographic"><path class="projection-top" d="M4 7 12 3 20 7 12 11Z"/><path class="projection-left" d="M4 7 12 11 12 21 4 17Z"/><path class="projection-right" d="M12 11 20 7 20 17 12 21Z"/></g>
         </svg>
       </button>
+      <button id="sectionToggle" class="projection-icon section-icon" type="button" aria-pressed="false" aria-controls="sectionTools" aria-label="Section view" title="Toggle section view of CAD and PEC">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7 12 3 20 7v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10" fill="none" stroke-linecap="round"/>
+          <path class="section-icon-plane" d="M9 4 16 8v12l-7-4z" stroke-linejoin="round"/>
+          <path d="m9 4 7 4v12" fill="none" stroke-linecap="round"/>
+        </svg>
+      </button>
     </div>
     <div class="view-toolbar top-left">
       <div class="seg toggles" role="group" aria-label="Show">
@@ -83,7 +90,6 @@
         <button data-toggle="grid" aria-pressed="true" title="Ground grid"><span class="control-label">Grid</span></button>
         <button id="meshToggle" aria-pressed="false" title="Show actual FDTD mesh"><span class="control-label">Mesh</span></button>
         <button data-toggle="xray" aria-pressed="false" title="Transparent solids"><span class="control-label">X-ray</span></button>
-        <button id="sectionToggle" type="button" aria-pressed="false" aria-controls="sectionTools" title="Toggle section view of CAD and PEC"><span class="control-label">Section</span></button>
       </div>
       <label id="caseWrap" class="case-select">
         <span>Case</span>
