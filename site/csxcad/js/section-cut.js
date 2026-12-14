@@ -1,0 +1,118 @@
+// Build exact triangle/plane intersection lines and conservative closed-loop caps.
+// Open chains (including partially hidden PEC boundaries) never invent a solid.
+import * as THREE from "three";
+
+export function sectionFrame(plane, span=1){
+  const origin=plane.coplanarPoint(new THREE.Vector3()),n=plane.normal.clone();
+  const u=new THREE.Vector3(Math.abs(n.z)<.9?0:1,0,Math.abs(n.z)<.9?1:0).cross(n).normalize();
+  const v=n.clone().cross(u);
+  return {origin,n,u,v,eps:Math.max(1e-8,span*1e-8)};
+}
+
+export function sectionContours(sources,plane,frame){
+  const {origin,n,u,v,eps}=frame,points=[],bins=new Map(),solid=new Map(),sheet=new Map();
+  const point=(x,y)=>{
+    const i=Math.round(x/eps),j=Math.round(y/eps);
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){
+      for(const id of bins.get((i+a)+":"+(j+b))??[]){
+        const p=points[id];if(Math.hypot(p.x-x,p.y-y)<=eps*1.5)return id;
+      }
+    }
+    const id=points.length,key=i+":"+j;points.push(new THREE.Vector2(x,y));
+    if(!bins.has(key))bins.set(key,[]);bins.get(key).push(id);return id;
+  };
+  const add=(map,a,b)=>{
+    if(a===b)return;const key=a<b?a+":"+b:b+":"+a;
+    if(!map.has(key))map.set(key,[a,b]);
+  };
+  for(const {mesh,flat=false} of sources){
+    const g=mesh.geometry,p=g.getAttribute("position"),idx=g.index;
+    if(!p)continue;
+    mesh.updateWorldMatrix(true,false);
+    const local=plane.clone().applyMatrix4(mesh.matrixWorld.clone().invert());
+    const d=local.normal,c=local.constant;
+    const dist=i=>{const h=d.x*p.getX(i)+d.y*p.getY(i)+d.z*p.getZ(i)+c;return Math.abs(h)<=eps*.1?0:h;};
+    const ranges=Array.isArray(mesh.material)?g.groups.filter(r=>mesh.material[r.materialIndex]?.visible!==false):[{start:0,count:idx?.count??p.count}];
+    const get=i=>idx?idx.getX(i):i;
+    const position=new THREE.Vector3(),other=new THREE.Vector3();
+    const intersection=(a,b,da,db)=>{
+      position.fromBufferAttribute(p,a);other.fromBufferAttribute(p,b);
+      position.lerp(other,da/(da-db)).applyMatrix4(mesh.matrixWorld).sub(origin);
+      return point(position.dot(u),position.dot(v));
+    };
+    for(const {start,count} of ranges){
+      for(let k=start;k+2<start+count;k+=3){
+        const a=get(k),b=get(k+1),c=get(k+2),da=dist(a),db=dist(b),dc=dist(c);
+        // Treat exactly coplanar vertices as retained. Entire coplanar faces
+        // are already displayed by the original mesh and need no new cap.
+        if((da>=0&&db>=0&&dc>=0)||(da<0&&db<0&&dc<0))continue;
+        const hit=[];
+        if((da<0)!==(db<0))hit.push(intersection(a,b,da,db));
+        if((db<0)!==(dc<0))hit.push(intersection(b,c,db,dc));
+        if((dc<0)!==(da<0))hit.push(intersection(c,a,dc,da));
+        if(hit.length===2)add(flat||g.userData.sectionSheets?.[k/3]?sheet:solid,hit[0],hit[1]);
+      }
+    }
+  }
+  const graph=new Map();
+  for(const [a,b] of solid.values()){
+    if(!graph.has(a))graph.set(a,[]);if(!graph.has(b))graph.set(b,[]);
+    graph.get(a).push(b);graph.get(b).push(a);
+  }
+  const seen=new Set(),loops=[];
+  // Only closed, unbranched contours are safe to triangulate.
+  for(const a of graph.keys()){
+    if(seen.has(a))continue;
+    const component=[],stack=[a];seen.add(a);
+    while(stack.length){
+      const b=stack.pop();component.push(b);
+      for(const q of graph.get(b))if(!seen.has(q)){seen.add(q);stack.push(q);}
+    }
+    if(component.length<3||component.some(i=>graph.get(i).length!==2))continue;
+    const loop=[];let prev=-1,cur=a;
+    do{
+      loop.push(points[cur]);const next=graph.get(cur).find(i=>i!==prev);
+      prev=cur;cur=next;
+    }while(cur!==a&&loop.length<=component.length);
+    if(cur===a&&loop.length===component.length&&Math.abs(THREE.ShapeUtils.area(loop))>eps*eps)loops.push(loop);
+  }
+  const contains=(poly,p)=>{
+    let inside=false;
+    for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+      const a=poly[i],b=poly[j];
+      if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)inside=!inside;
+    }
+    return inside;
+  };
+  const rings=loops.map(loop=>({loop,area:Math.abs(THREE.ShapeUtils.area(loop)),parent:-1,depth:0})).sort((a,b)=>b.area-a.area);
+  for(let i=0;i<rings.length;i++){
+    for(let j=i-1;j>=0;j--)if(contains(rings[j].loop,rings[i].loop[0])){
+      rings[i].parent=j;rings[i].depth=rings[j].depth+1;break;
+    }
+  }
+  const triangles=[],lines=[];
+  const push=(arr,p)=>{
+    arr.push(origin.x+u.x*p.x+v.x*p.y-n.x*eps,
+      origin.y+u.y*p.x+v.y*p.y-n.y*eps,origin.z+u.z*p.x+v.z*p.y-n.z*eps);
+  };
+  for(let i=0;i<rings.length;i++){
+    if(rings[i].depth%2)continue;
+    const outer=rings[i].loop,holes=rings.filter(r=>r.parent===i).map(r=>r.loop),vertices=outer.concat(...holes);
+    for(const tri of THREE.ShapeUtils.triangulateShape(outer,holes))for(const k of tri)push(triangles,vertices[k]);
+  }
+  for(const [a,b] of new Map([...solid,...sheet]).values()){push(lines,points[a]);push(lines,points[b]);}
+  return {triangles,lines};
+}
+
+export function hatchedSectionMaterial(color,opacity=1){
+  const m=new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,toneMapped:false,
+    transparent:opacity<1,opacity,depthWrite:opacity===1,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2});
+  m.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
+      float hatch = 1.0 - smoothstep(0.65, 1.35, abs(mod(gl_FragCoord.x + gl_FragCoord.y, 9.0) - 4.5));
+      diffuseColor.rgb = mix(diffuseColor.rgb * 0.92, diffuseColor.rgb * 0.30, hatch);
+    `);
+  };
+  m.customProgramCacheKey=()=>"section-hatch-v1";
+  return m;
+}
