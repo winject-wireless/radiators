@@ -6,6 +6,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement, materialOpacity, concentricWireInterior } from "./geometry.js";
 import { planeSegments, quadGridCoordinates } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
+import { sectionFrame, sectionContours, hatchedSectionMaterial } from "./section-cut.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -102,7 +103,7 @@ export function buildCoaxPortOverlay(p, color) {
   const primitive=(name,shape,rad,thickness,material)=>{
     const geo=indexedGeometry(tessellate({shape,start:c.a,stop:c.b,radius:rad,thickness},{hardCaps:true}));
     const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial(material));
-    mesh.name=name;group.add(mesh);
+    mesh.name=name;mesh.userData.sectionSolid=true;group.add(mesh);
   };
   primitive("coax-center","cylinder",c.ri,undefined,{color:0xd8a368});
   primitive("coax-shield","cylindrical_shell",(c.ro+c.rs)/2,c.rs-c.ro,
@@ -217,6 +218,10 @@ export class Viewport {
     // A single world-space plane shared by CAD, native PEC and port geometry.
     this.sectionPlane = new THREE.Plane(new THREE.Vector3(0,0,1),0);
     this.sectionEnabled = false;
+    this.sectionCuts = new THREE.Group();
+    this.sectionCuts.name = "section-cut-faces";
+    this.scene.add(this.sectionCuts);
+    this._sectionCutsDirty = false;
     this.sectionPoint = new THREE.Vector3();
     this.sectionFlip = false;
     this.sectionPivot = new THREE.Group();
@@ -362,6 +367,7 @@ export class Viewport {
           const px=touch?9:7;
           this.sectionSphere.scale.setScalar(Math.max(1e-6,px*2*depth/(height*projectionScale)));
         }
+        this._refreshSectionCuts();
         this.updateDiagnosticLabels();
         this.updateOutlineStyle();
         this._renderRadiationDepth();
@@ -429,6 +435,7 @@ export class Viewport {
     for(let i=0;i<3;i++)if(Math.abs(n.getComponent(i))<1e-12)n.setComponent(i,0);
     if(this.sectionFlip)n.negate();
     this.sectionPlane.setFromNormalAndCoplanarPoint(n,this.sectionPoint);
+    this._sectionCutsDirty=true;
   }
 
   selectSectionPoint(selected){
@@ -448,6 +455,7 @@ export class Viewport {
   }
 
   _syncSectionMaterials(){
+    this._sectionCutsDirty=true;
     const planes=this.sectionEnabled?[this.sectionPlane]:null;
     const apply=root=>root.traverse(o=>{
       if(!o.material)return;
@@ -470,22 +478,77 @@ export class Viewport {
     for(const root of this.overlays.children)if(root.userData.overlay==="ports")apply(root);
   }
 
+  _refreshSectionCuts(){
+    if(!this._sectionCutsDirty)return;
+    this._sectionCutsDirty=false;
+    for(const child of [...this.sectionCuts.children]){
+      this.sectionCuts.remove(child);child.geometry.dispose();child.material.dispose();
+    }
+    if(!this.sectionEnabled)return;
+    const frame=sectionFrame(this.sectionPlane,this.bounds.getSize(new THREE.Vector3()).length()||1);
+    const add=(sources,color,opacity=1,order=24)=>{
+      const {triangles,lines}=sectionContours(sources,this.sectionPlane,frame);
+      if(triangles.length){
+        const g=new THREE.BufferGeometry();
+        g.setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
+        const cap=new THREE.Mesh(g,hatchedSectionMaterial(color,opacity));
+        cap.name="section-hatched-cap";cap.renderOrder=order;cap.raycast=()=>{};
+        this.sectionCuts.add(cap);
+      }
+      if(lines.length){
+        const g=new THREE.BufferGeometry();
+        g.setAttribute("position",new THREE.Float32BufferAttribute(lines,3));
+        const edge=new THREE.LineSegments(g,new THREE.LineBasicMaterial({
+          color:css("--text")||"#283341",depthWrite:false,toneMapped:false
+        }));
+        edge.name="section-intersection-line";edge.renderOrder=order+1;edge.raycast=()=>{};
+        this.sectionCuts.add(edge);
+      }
+    };
+    if(this.parts.visible)for(const group of this.parts.children){
+      if(!group.visible)continue;
+      const sources=new Map();
+      for(const mesh of group.children){
+        if(!mesh.isMesh||!mesh.visible||mesh.userData.outlineHull||mesh.material.visible===false)continue;
+        const key=mesh.userData.sectionSource??mesh.id;
+        if(!sources.has(key))sources.set(key,[]);
+        sources.get(key).push({mesh,flat:!!mesh.userData.sectionFlat});
+      }
+      for(const list of sources.values()){
+        const m=list[0].mesh.material;
+        add(list,m.color,Math.min(1,m.opacity));
+      }
+    }
+    for(const group of this.overlays.children)if(group.visible&&group.userData.overlay==="ports"){
+      group.traverse(mesh=>{
+        if(mesh.visible&&mesh.userData.sectionSolid)add([{mesh}],mesh.material.color,Math.min(1,mesh.material.opacity));
+      });
+    }
+    if(this.pecView.visible){
+      const mesh=this.pecView.getObjectByName("native-pec-volume");
+      if(mesh?.visible)add([{mesh}],0x38b9d0,this.parts.visible ? .75 : 1,26);
+    }
+  }
+
   setPECGeometry(data){
     for(const child of [...this.pecView.children]){
       this.pecView.remove(child);child.geometry.dispose();
       for(const m of [].concat(child.material))m.dispose();
     }
     if(data?.indices.length){
-      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire}];
+      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets}];
       const add=(key,name,create,material)=>{
         const count=groups.reduce((n,g)=>n+(g[key]?.length??0),0);
         if(!count)return;
         const indices=new Uint32Array(count),geo=new THREE.BufferGeometry(),materials=[];
+        if(key==="triangles")geo.userData.sectionSheets=new Uint8Array(count/3);
         geo.setAttribute("position",new THREE.BufferAttribute(data.positions,3));
         let at=0;
         for(const group of groups){
           const part=group[key];if(!part?.length)continue;
-          indices.set(part,at);geo.addGroup(at,part.length,materials.length);at+=part.length;
+          indices.set(part,at);geo.addGroup(at,part.length,materials.length);
+          if(key==="triangles"&&group.sectionSheets?.length===part.length/3)geo.userData.sectionSheets.set(group.sectionSheets,at/3);
+          at+=part.length;
           const m=material(group.color);m.userData.pecOwner=group.owner;m.userData.pecGroup=group.key;materials.push(m);
         }
         geo.setIndex(new THREE.BufferAttribute(indices,1));
@@ -508,12 +571,16 @@ export class Viewport {
   }
 
   setPECVisibility(hidden){
-    for(const child of this.pecView.children)for(const m of [].concat(child.material))
-      m.visible=!hidden.has(m.userData.pecOwner);
+    for(const child of this.pecView.children)for(const m of [].concat(child.material)){
+      const visible=!hidden.has(m.userData.pecOwner);
+      if(m.visible!==visible)this._sectionCutsDirty=true;
+      m.visible=visible;
+    }
     this.markDirty();
   }
 
   setPECMode(mode){
+    if(this._sectionPECMode!==mode){this._sectionPECMode=mode;this._sectionCutsDirty=true;}
     this.parts.visible=mode==="cad"||mode==="overlay";
     this.intersectionOutlines.visible=this.parts.visible;
     this._syncSelectionBox();
@@ -634,6 +701,7 @@ export class Viewport {
   applyTheme() {
     this._dirty = true;
     this.scene.background = null;
+    if(this.sectionEnabled)this._sectionCutsDirty=true;
     if (this.radiationQuad) this.radiationQuad.material.uniforms.lineColor.value.set(css("--text") || "#64748b");
     if (this.grid) this._makeGrid(this.gridSize);
   }
@@ -766,6 +834,8 @@ export class Viewport {
         });
         mat.userData.base = { transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite };
         const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.sectionFlat=t.flat;
+        mesh.userData.sectionSource=mesh.id;
         mesh.renderOrder = dielectric ? 2 : 1;
         group.add(mesh);
         if(interior && opacity>0 && translucent){
@@ -774,6 +844,7 @@ export class Viewport {
             const k=inner.indices[j+1];inner.indices[j+1]=inner.indices[j+2];inner.indices[j+2]=k;
           }
           const wall=new THREE.Mesh(indexedGeometry(inner),mat);
+          wall.userData.sectionSource=mesh.id;
           wall.renderOrder=mesh.renderOrder;
           group.add(wall);
         }
@@ -1557,6 +1628,7 @@ export class Viewport {
   screenshot() {
     // Composite onto the themed background; the live canvas is transparent.
     this.scene.background = new THREE.Color(css("--viewport-bg") || "#0e1726");
+    this._refreshSectionCuts();
     this._updateClipPlanes();
     this.updateOutlineStyle();
     this._renderRadiationDepth();
