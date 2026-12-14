@@ -52,7 +52,7 @@ export function attributePEC(data,config,owners=[]){
   const group=(key,owner,label)=>{
     if(byKey.has(key))return byKey.get(key);
     const i=groups.length;byKey.set(key,i);
-    groups.push({key,owner,label,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],edgeCount:0});
+    groups.push({key,owner,label,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],sectionSheets:[],edgeCount:0});
     return i;
   };
   const unknown=group("unknown",-1,"Unattributed / shared");
@@ -110,8 +110,9 @@ export function attributePEC(data,config,owners=[]){
     for(let i=0;i<indices.length;i+=stride){
       const k=points[indices[i]],owner=k>=0&&Array.from({length:stride},(_,j)=>points[indices[i+j]]).every(x=>x===k)?k:unknown;
       for(let j=0;j<stride;j++)groups[owner][key].push(indices[i+j]);
+      if(key==="triangles")groups[owner].sectionSheets.push(data.volume?.sectionSheets?.[i/3]??0);
     }
   }
-  for(const g of groups)for(const k of ["edges","triangles","wire"])g[k]=Uint32Array.from(g[k]);
+  for(const g of groups){for(const k of ["edges","triangles","wire"])g[k]=Uint32Array.from(g[k]);g.sectionSheets=Uint8Array.from(g.sectionSheets);}
   return {groups};
 }
