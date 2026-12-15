@@ -1353,6 +1353,28 @@ try {
   assert.deepEqual(pecCutColors,{available:true,initial:true,recolor:true,hidden:true},"Native PEC section colors follow surface owners and visibility");
   await page.locator("#cutReset").click();
   await page.locator('[data-cut-preset="YZ"]').click();
+  // Signed offsets must be editable even when the mobile numeric keypad
+  // has no minus key; incomplete edits must not move the clipping plane.
+  for(const [axis,value] of [["X","-3.5"],["Y","-2.25"],["Z","-1.5"]]){
+    const field=page.locator("#cut"+axis);
+    assert.equal(await field.getAttribute("type"),"text");
+    assert.equal(await field.getAttribute("inputmode"),"text");
+    await field.fill(value);
+    await field.press("Enter");
+    assert.equal(await field.inputValue(),value);
+  }
+  assert.deepEqual(await page.evaluate(()=>window.__csxcad.viewport.sectionPoint.toArray()),[-3.5,-2.25,-1.5]);
+  assert.equal(await page.evaluate(()=>window.__csxcad.viewport.sectionPlane.constant),3.5);
+  const signedX=page.locator("#cutX");
+  await signedX.fill("-");
+  assert.equal(await page.evaluate(()=>window.__csxcad.viewport.sectionPoint.x),-3.5);
+  await signedX.press("Enter");
+  assert.equal(await signedX.inputValue(),"-3.5");
+  await signedX.fill("invalid");
+  await signedX.press("Enter");
+  assert.equal(await signedX.inputValue(),"-3.5");
+  await page.locator("#cutReset").click();
+  await page.locator('[data-cut-preset="YZ"]').click();
   await page.locator("#cutX").fill("3.5");
   const cutState=()=>page.evaluate(()=>{
     const v=window.__csxcad.viewport;
