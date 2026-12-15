@@ -631,7 +631,6 @@ export function checkCase(cfg) {
       });
     }
   }
-  const res = cfg.solver?.resources;
-  if (res && (!(res.cpus > 0) || !(res.memory_gib > 0))) warn("solver", "solver.resources needs positive cpus and memory_gib");
+  // Resource limits are validated by the selected runner or native CI, not model preflight.
   return out;
 }
