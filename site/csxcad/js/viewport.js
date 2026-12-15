@@ -284,7 +284,7 @@ export class Viewport {
     this.axes = new THREE.AxesHelper(1);
     this.scene.add(this.axes);
     this.grid = null;
-    this.options = { domain: false, ports: true, grid: true, xray: false, patternQuad: false };
+    this.options = { domain: false, grid: true, xray: false, patternQuad: false };
     this.selection = null;
     // A persistent, non-pickable world-space outline independent of CAD
     // materials, object groups and the camera focus animation.
@@ -569,7 +569,7 @@ export class Viewport {
         const {positions,groups}=this._pecSectionData??{};
         if(positions&&groups?.some(g=>g.cellCorners?.length)){
           for(const g of groups){
-            if(this._pecSectionHidden?.has(g.owner)||!g.cellCorners?.length)continue;
+            if(this._pecSectionHidden?.has(g.owner)||this._pecHiddenPorts?.has(g.portId)||!g.cellCorners?.length)continue;
             const triangles=pecCellSection(positions,g.cellCorners,this.sectionPlane,frame);
             addCut({triangles},g.color,26);
           }
@@ -606,7 +606,7 @@ export class Viewport {
     }
     if(data?.indices.length){
       const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets,cellCorners:data.volume?.cellCorners}];
-      this._pecSectionData={positions:data.positions,groups:groups.map(g=>({owner:g.owner,key:g.key,color:g.color,cellCorners:g.cellCorners}))};
+      this._pecSectionData={positions:data.positions,groups:groups.map(g=>({owner:g.owner,portId:g.portId,key:g.key,color:g.color,cellCorners:g.cellCorners}))};
       const add=(key,name,create,material)=>{
         const count=groups.reduce((n,g)=>n+(g[key]?.length??0),0);
         if(!count)return;
@@ -619,7 +619,7 @@ export class Viewport {
           indices.set(part,at);geo.addGroup(at,part.length,materials.length);
           if(key==="triangles"&&group.sectionSheets?.length===part.length/3)geo.userData.sectionSheets.set(group.sectionSheets,at/3);
           at+=part.length;
-          const m=material(group.color);m.userData.pecOwner=group.owner;m.userData.pecGroup=group.key;materials.push(m);
+          const m=material(group.color);m.userData.pecOwner=group.owner;m.userData.pecPortId=group.portId;m.userData.pecGroup=group.key;materials.push(m);
         }
         geo.setIndex(new THREE.BufferAttribute(indices,1));
         if(key==="triangles")geo.computeVertexNormals();
@@ -642,12 +642,13 @@ export class Viewport {
     this.markDirty();
   }
 
-  setPECVisibility(hidden){
-    const previous=this._pecSectionHidden??new Set();
-    if(previous.size!==hidden.size||[...hidden].some(k=>!previous.has(k)))this._sectionCutsDirty=true;
+  setPECVisibility(hidden,hiddenPorts=new Set()){
+    const changed=(previous,current)=>!previous||previous.size!==current.size||[...current].some(k=>!previous.has(k));
+    if(changed(this._pecSectionHidden,hidden)||changed(this._pecHiddenPorts,hiddenPorts))this._sectionCutsDirty=true;
     this._pecSectionHidden=new Set(hidden);
+    this._pecHiddenPorts=new Set(hiddenPorts);
     for(const child of this.pecView.children)for(const m of [].concat(child.material)){
-      const visible=!hidden.has(m.userData.pecOwner);
+      const visible=!hidden.has(m.userData.pecOwner)&&!hiddenPorts.has(m.userData.pecPortId);
       if(m.visible!==visible)this._sectionCutsDirty=true;
       m.visible=visible;
     }
@@ -876,7 +877,7 @@ export class Viewport {
     for(const [index,local] of (model.ports||[]).entries()){
       try{
         const p=worldPort(local);
-        if(p.type==="coaxial")coaxParts.set(index,coaxCADParts(p));
+        if(p.type==="coaxial"&&!model.hiddenPorts?.has(String(p.id??index+1)))coaxParts.set(index,coaxCADParts(p));
       }catch{/* invalid ports are reported by preflight */}
     }
     const portSolids=[...coaxParts.values()].flat().filter(part=>part.name!=="coax-dielectric"||part.material);
@@ -1038,7 +1039,7 @@ export class Viewport {
       // on-screen size, so they stay usable at any zoom.
       group.userData.ref = { kind: "port", index };
       group.userData.overlay = "ports";
-      group.visible = this.options.ports;
+      group.visible = !model.hiddenPorts?.has(String(p.id??index+1));
       this.overlays.add(group);
       if(coax){try{const c=coaxPortSpec(p);box.expandByPoint(new THREE.Vector3(...c.lo)).expandByPoint(new THREE.Vector3(...c.hi));}catch{box.expandByPoint(a).expandByPoint(b);}}
       else box.expandByPoint(a).expandByPoint(b);
@@ -1265,8 +1266,7 @@ export class Viewport {
   setOption(key, value) {
     this._dirty = true;
     this.options[key] = value;
-    if(key==="ports"&&this.sectionEnabled)this._sectionCutsDirty=true;
-    if (key === "patternQuad") this._syncRadiationQuad();
+     if (key === "patternQuad") this._syncRadiationQuad();
     if (key === "grid" && this.grid) this.grid.visible = value;
     this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value || (o.userData.ref?.kind==="refinement"&&this.selection?.kind==="refinement"&&o.userData.ref.index===this.selection.index); });
     this._syncSelectionBox();
