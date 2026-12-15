@@ -170,24 +170,55 @@ export function registerServiceWorker({ manual = false } = {}) {
 // worker, the openEMS worker) could come from the new build and run against an
 // old main.js. Offer a reload instead, and switch over only when accepted.
 export function onUpdateReady(notify) {
-  if (isNative() || !("serviceWorker" in navigator)) return;
+  if (isNative() || !("serviceWorker" in navigator) || !globalThis.isSecureContext ||
+      location.protocol === "file:" || window.top !== window.self) return;
   const sw = navigator.serviceWorker;
-  let accepted = false;
+  let accepted = false, registration, checking = false;
+  const watched = new WeakSet();
   sw.addEventListener("controllerchange", () => { if (accepted) location.reload(); });
-  const offer = worker => {
-    if (!worker || !sw.controller) return; // first install: nothing is replaced
-    notify(() => { accepted = true; worker.postMessage({ type: "skip-waiting" }); });
-  };
-  sw.getRegistration().then(registration => {
-    if (!registration) return;
-    offer(registration.waiting);
-    registration.addEventListener("updatefound", () => {
-      const installing = registration.installing;
-      installing?.addEventListener("statechange", () => {
-        if (installing.state === "installed") offer(registration.waiting || installing);
-      });
+  const offer = () => {
+    const worker = registration?.waiting;
+    if (!worker || !sw.controller || accepted) return;
+    notify(() => {
+      const waiting = registration.waiting;
+      if (!waiting) { location.reload(); return; }
+      accepted = true;
+      waiting.postMessage({ type: "skip-waiting" });
     });
-  }).catch(() => { /* storage or registration unavailable */ });
+  };
+  const observe = () => {
+    const worker = registration?.installing;
+    if (worker && !watched.has(worker)) {
+      watched.add(worker);
+      worker.addEventListener("statechange", () => { if(worker.state==="installed")offer(); });
+    }
+    offer();
+  };
+  const check = async () => {
+    if(checking || accepted || document.hidden || !navigator.onLine) return;
+    checking=true;
+    try {
+      // Join the bootstrap registration rather than racing getRegistration()
+      // against its first asynchronous register() call.
+      if(!registration){
+        await registerServiceWorker();
+        registration=await sw.getRegistration();
+        if(!registration)return;
+        registration.addEventListener("updatefound",observe);
+      }
+      observe(); // also observe workers already installing before registration
+      if(!registration.installing&&!registration.waiting)await registration.update();
+      observe();
+    } catch { /* offline or service worker disabled; retry on next focus */ }
+    finally { checking=false; }
+  };
+  void check();
+  window.addEventListener("focus",check);
+  window.addEventListener("online",check);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void check();});
+  // An open editor may stay focused for hours. Poll without switching the
+  // active worker until the user explicitly accepts the reload.
+  setInterval(check,60000);
 }
 
 // Installed Android PWAs and WebViews can report a CSS viewport taller than

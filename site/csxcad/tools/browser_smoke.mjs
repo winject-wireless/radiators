@@ -718,14 +718,17 @@ try {
   const coax=await page.evaluate(async()=>{
     const {buildCoaxPortOverlay}=await import("./js/viewport.js");
     const {Box3,Vector3}=await import("three");
-    const p={type:"coaxial",start:[3,4,-10],stop:[3,4,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,feed_shift_mm:1,measurement_shift_mm:6,excite:true};
+    const p={type:"coaxial",start:[3,4,-10],stop:[3,4,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,feed_shift_mm:1,measurement_shift_mm:6,excite:true,dielectric_material:"polyethylene"};
     const g=buildCoaxPortOverlay(p,0xff4d5e);g.updateMatrixWorld(true);
+    const air=buildCoaxPortOverlay({...p,dielectric_material:undefined},0xff4d5e);
+    const airEmpty=!air.getObjectByName("coax-dielectric");
+    air.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
     const sizes=["coax-center","coax-shield","coax-dielectric"].map(n=>new Box3().setFromObject(g.getObjectByName(n)).getSize(new Vector3()).toArray().map(v=>Math.round(v*1000)/1000));
     const planes=["coax-excitation","coax-measurement"].map(n=>g.getObjectByName(n).position.z);
     g.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
-    return {sizes,planes};
+    return {sizes,planes,airEmpty};
   });
-  assert.deepEqual(coax,{sizes:[[1,1,10],[4,4,10],[3.34,3.34,10]],planes:[-9,-4]});
+  assert.deepEqual(coax,{sizes:[[1,1,10],[4,4,10],[3.34,3.34,10]],planes:[-9,-4],airEmpty:true});
   console.log("Coax conductor, dielectric, shield and plane positions: PASS");
   // The picker must work without IndexedDB, including asynchronous helix scripts.
   const exampleContext=await browser.newContext({serviceWorkers:"block"});
@@ -950,6 +953,63 @@ try {
   await openConfig(original);
   await page.waitForFunction(()=>window.__csxcad.state.doc.mesh.grid_mode!=="uniform"&&!window.__csxcad.state.derived.checks.list.some(c=>c.level==="error"&&/cell budget/.test(c.msg)));
   console.log("Mesh budget check shield: PASS");
+  // Per-port eye controls are view-only and keep excitation unchanged.
+  const portDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
+  await page.getByRole("button",{name:"Hide feed",exact:true}).click();
+  assert.ok(await page.evaluate(()=>{
+    const {state,viewport:v}=window.__csxcad;
+    return state.hiddenPorts.has("1")&&v.overlays.children.some(g=>g.userData.ref?.kind==="port"&&!g.visible);
+  }));
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),portDoc);
+  await page.getByRole("button",{name:"Show feed",exact:true}).click();
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.overlays.children.some(g=>g.userData.ref?.kind==="port"&&g.visible)));
+  const portVisibility=await page.evaluate(async()=>{
+    const {buildPECVolume}=await import("./js/sim/pec-view.js");
+    const {attributePEC}=await import("./js/sim/pec-owners.js");
+    const v=window.__csxcad.viewport;
+    const positions=[],indices=[];
+    for(const [offset,x] of [[0,0],[8,10]]){
+      for(let i=0;i<8;i++)positions.push(x+(i&1?.1:-.1),i&2?.1:-.1,i&4?2:1);
+      for(let i=0;i<8;i++)for(const mask of [1,2,4])if(!(i&mask))indices.push(offset+i,offset+(i|mask));
+    }
+    const data={positions:Float32Array.from(positions),indices:Uint32Array.from(indices),pointCount:16};
+    data.volume=buildPECVolume(data);
+    const port=(id,x)=>({id,name:"feed"+id,type:"coaxial",start:[x,0,0],stop:[x,0,4],propagation_direction:"z",
+      inner_radius:.5,outer_inner_radius:1,outer_radius:1.5,measurement_shift_mm:2});
+    data.ownership=attributePEC(data,{ports:[port(5,0),port(9,10)],geometry:[]});
+    const ids=data.ownership.groups.filter(g=>g.edgeCount).map(g=>g.portId);
+    v.setPECGeometry(data);v.setPECMode("pec");
+    v.setSectionPlane({enabled:true,point:[0,0,1.5],azimuth:0,elevation:90});
+    const colors=data.ownership.groups.filter(g=>g.edgeCount).map(g=>g.color.slice(1));
+    const caps=()=>{v._refreshSectionCuts();return v.sectionCuts.children.filter(o=>o.name==="section-hatched-cap"&&o.renderOrder===26).map(o=>o.material.color.getHexString()).sort();};
+    const initial=caps();
+    v.setPECVisibility(new Set(),new Set(["5"]));
+    const hidden=caps();
+    const surfaces=v.pecView.children.every(o=>o.material.every(m=>m.userData.pecPortId==="5"?!m.visible:m.visible));
+    v.setPECMode("edges");
+    const edges=v.pecView.getObjectByName("native-pec-edges").material.every(m=>m.userData.pecPortId==="5"?!m.visible:m.visible);
+    v.setPECVisibility(new Set());v.setPECMode("pec");const restored=caps();
+    const sameBuffer=v.pecView.getObjectByName("native-pec-edges").geometry.index.count===indices.length;
+    v.setSectionPlane({enabled:false});v.setPECGeometry(null);v.setPECMode("cad");
+    return {ids,colors,initial,hidden,surfaces,edges,restored,sameBuffer};
+  });
+  assert.deepEqual(portVisibility.ids,["5","9"]);
+  assert.deepEqual(portVisibility.initial,portVisibility.colors.slice().sort());
+  assert.deepEqual(portVisibility.hidden,[portVisibility.colors[1]]);
+  assert.deepEqual(portVisibility.restored,portVisibility.initial);
+  assert.ok(portVisibility.surfaces&&portVisibility.edges&&portVisibility.sameBuffer);
+  console.log("Individual port CAD and PEC visibility, section colors and immutable model: PASS");
+  const assertCanvasIcons=async p=>{
+    const buttons=await p.locator(".canvas-icons > button").evaluateAll(nodes=>nodes.map(b=>{
+      const r=b.getBoundingClientRect();
+      return {name:b.getAttribute("aria-label"),icon:!!b.querySelector("svg"),text:b.textContent.trim(),width:r.width,height:r.height};
+    }));
+    assert.deepEqual(buttons.map(b=>b.name),["Domain","Grid","Mesh","X-ray"]);
+    assert.ok(buttons.every(b=>b.icon&&!b.text&&b.width>20&&b.width<=36&&b.height>20&&b.height<=36));
+    assert.equal(await p.locator('[data-toggle="ports"]').count(),0);
+  };
+  await assertCanvasIcons(page);
+
   // A disabled browser runner must not disable local PEC inspection.
   await page.locator('[data-dock="runners"]').click();
   const pecBrowserToggle=page.locator('.runner-card[data-kind="browser"]').getByRole("checkbox",{name:"Enable runner"});
@@ -1081,15 +1141,46 @@ try {
       }
       g.dispose();material.dispose();return sum;
     };
+    // Probe the actual longitudinal cut near the feed joint, including
+    // a one-degree tilt. Every sample in material must have one owner.
+    const longitudinal=(degrees)=>{
+      const angle=degrees*Math.PI/180,normal=new THREE.Vector3(0,Math.cos(angle),Math.sin(angle));
+      const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,new THREE.Vector3(0,0,15));
+      const frame=sectionFrame(plane,50);
+      const caps=[...wires,...parts].map(part=>{
+        const t=resolved.get(part).display,g=new THREE.BufferGeometry();
+        g.setAttribute("position",new THREE.BufferAttribute(t.positions,3));g.setIndex(new THREE.BufferAttribute(t.indices,1));
+        const material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(g,material);
+        const triangles=sectionContours([{mesh}],plane,frame).triangles;
+        g.dispose();material.dispose();
+        return {name:part.name,triangles};
+      });
+      const contains=(tri,x,z)=>{
+        const cross=(ax,az,bx,bz)=>(bx-ax)*(z-az)-(bz-az)*(x-ax);
+        for(let i=0;i<tri.length;i+=9){
+          const a=cross(tri[i],tri[i+2],tri[i+3],tri[i+5]);
+          const b=cross(tri[i+3],tri[i+5],tri[i+6],tri[i+8]);
+          const c=cross(tri[i+6],tri[i+8],tri[i],tri[i+2]);
+          if((a>=-1e-9&&b>=-1e-9&&c>=-1e-9)||(a<=1e-9&&b<=1e-9&&c<=1e-9)){
+            const area=(tri[i+3]-tri[i])*(tri[i+8]-tri[i+2])-(tri[i+5]-tri[i+2])*(tri[i+6]-tri[i]);
+            if(Math.abs(area)>1e-12)return true;
+          }
+        }
+        return false;
+      };
+      return [14.5,15.5].map(z=>[.23,1.05,1.6,2.05].map(x=>caps.filter(c=>contains(c.triangles,x,z)).map(c=>c.name)));
+    };
+    const axial=[longitudinal(0),longitudinal(1)];
     const materials=new Map([["copper",{name:"copper",type:"pec",editor_color:"#b87333"}],
       ["pe",{name:"pe",type:"dielectric",editor_color:"#e8dfbc",editor_opacity:.3}]]);
     const overlay=buildCoaxPortOverlay(port,0xff4d5e,{parts,resolvedCAD:resolved,materials});
     const colors=parts.map(p=>overlay.getObjectByName(p.name).material.color.getHexString());
+    const diagnosticPlanes=["coax-excitation","coax-measurement"].every(n=>overlay.getObjectByName(n).userData.coaxDiagnosticPlane);
     const result={errors:all.map(p=>[p.name,resolved.get(p)?.error]).filter(x=>x[1]),
       resolved:wires.map(w=>resolved.get(w).resolved),
       feed:wires.map(w=>area(w,14.5)),load:wires.map(w=>area(w,40.5)),
       short:area(load,40.5),portArea:parts.reduce((sum,p)=>sum+area(p,14.5),0),
-      colors,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
+      colors,axial,diagnosticPlanes,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
     overlay.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
     return result;
   });
@@ -1100,7 +1191,8 @@ try {
   }
   assert.ok(Math.abs(coaxJunction.short-coaxJunction.portArea)<.001&&coaxJunction.short>9,JSON.stringify(coaxJunction));
   assert.deepEqual(coaxJunction.colors,["b87333","b87333","e8dfbc"]);
-  assert.ok(coaxJunction.markerDepth);
+  assert.ok(coaxJunction.markerDepth&&coaxJunction.diagnosticPlanes);
+  for(const axial of coaxJunction.axial)assert.deepEqual(axial,[[["coax-center"],["coax-dielectric"],["coax-shield"],["jacket"]],[["core"],["insulation"],["shield"],["jacket"]]],"Longitudinal feed junction must have exactly one material owner at each sample");
   console.log("Coax helix feed and load-short priority-resolved sections: PASS");
   const cellCut=await page.evaluate(async()=>{
     const T=await import("three");
@@ -1766,6 +1858,7 @@ try {
   await page.waitForFunction(()=>matchMedia("(max-width:760px)").matches);
   const toolbar=await page.locator(".view-toolbar.top-left").boundingBox();
   assert.ok(toolbar.height<150,"Mobile toolbar too tall: "+toolbar.height);
+  await assertCanvasIcons(page);
   await assertNavigatorCorner(page);
   const casePatternRow=await page.evaluate(()=>{
     const a=document.querySelector("#caseWrap").getBoundingClientRect(),b=document.querySelector("#patternWrap").getBoundingClientRect();
@@ -1885,8 +1978,11 @@ try {
     for (const width of [320,390]) {
       await mobilePage.setViewportSize({width,height:844});
       await assertNavigatorCorner(mobilePage);
+      await assertCanvasIcons(mobilePage);
       const layout=await mobilePage.evaluate(()=>{
-        const buttons=[...document.querySelectorAll(".view-presets > button,.toggles > button,.mobile-nav > button")];
+        // Icon-only canvas controls have their own size and accessibility
+        // assertions. Only text controls have a .control-label to measure.
+        const buttons=[...document.querySelectorAll(".view-presets > button,.toggles:not(.canvas-icons) > button,.mobile-nav > button")];
         return buttons.map(b=>{
           const label=b.querySelector(".control-label"),br=b.getBoundingClientRect(),lr=label.getBoundingClientRect(),s=getComputedStyle(label);
           return {text:label.textContent,contained:lr.left>=br.left-1&&lr.right<=br.right+1&&lr.top>=br.top-1&&lr.bottom<=br.bottom+1,nowrap:s.whiteSpace==="nowrap",clipped:s.overflowX==="hidden",oneLine:lr.height<=parseFloat(s.lineHeight)+1};

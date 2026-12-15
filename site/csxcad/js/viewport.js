@@ -118,8 +118,10 @@ export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
     const cad=resolvedCAD?.get(part);
     const t=cad?.display??tessellate(part,{hardCaps:true});
     if(!t.indices.length)return;
-    const geo=indexedGeometry(t),m=materials?.get(part.material);
     const physical=part.name!=="coax-dielectric"||!!p.dielectric_material;
+    // An air-filled annulus is empty space, not a blue CAD solid.
+    if(!physical)return;
+    const geo=indexedGeometry(t),m=materials?.get(part.material);
     const opacity=m?materialOpacity(m):fallback.opacity??1;
     const material=new THREE.MeshBasicMaterial(m?{
       color:materialColor(m),transparent:opacity<1,opacity,depthWrite:opacity===1,side:THREE.DoubleSide
@@ -131,14 +133,14 @@ export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
     group.add(mesh);
   };
   primitive(parts[0],{color:0xd8a368});
-  primitive(parts[1],{color:0x94a3b8,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
-  primitive(parts[2],{color:0x60a5fa,transparent:true,opacity:p.dielectric_material?0.18:0.08,depthWrite:false,side:THREE.DoubleSide});
+  primitive(parts[1],{color:0xd8a368});
+  primitive(parts[2],{color:0xd1d5db,transparent:true,opacity:.18,depthWrite:false,side:THREE.DoubleSide});
   const normal=new THREE.Vector3().setComponent(c.axis,1);
   const ring=(name,position,tint)=>{
     const mesh=new THREE.Mesh(new THREE.RingGeometry(c.ri,c.ro,64),new THREE.MeshBasicMaterial({
       color:tint,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false,depthTest:true
     }));
-    mesh.name=name;mesh.position.set(...c.a).setComponent(c.axis,position);
+    mesh.name=name;mesh.userData.coaxDiagnosticPlane=true;mesh.position.set(...c.a).setComponent(c.axis,position);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);mesh.renderOrder=5;group.add(mesh);
   };
   if(p.excite??p.enabled??false)ring("coax-excitation",c.feedPosition,color);
@@ -282,7 +284,7 @@ export class Viewport {
     this.axes = new THREE.AxesHelper(1);
     this.scene.add(this.axes);
     this.grid = null;
-    this.options = { domain: false, ports: true, grid: true, xray: false, patternQuad: false };
+    this.options = { domain: false, grid: true, xray: false, patternQuad: false };
     this.selection = null;
     // A persistent, non-pickable world-space outline independent of CAD
     // materials, object groups and the camera focus animation.
@@ -483,6 +485,9 @@ export class Viewport {
     const planes=this.sectionEnabled?[this.sectionPlane]:null;
     const apply=root=>root.traverse(o=>{
       if(!o.material)return;
+      // Diagnostic planes are not material volumes. In a section their
+      // intersection is drawn as a line, never as a translucent filled ring.
+      if(o.userData.coaxDiagnosticPlane)o.visible=!this.sectionEnabled;
       // Expanded silhouette hulls would leave a false surface at the cut.
       if(o.userData.outlineHull)o.visible=!this.sectionEnabled;
       for(const m of [].concat(o.material)){
@@ -510,7 +515,7 @@ export class Viewport {
     }
     if(!this.sectionEnabled)return;
     const frame=sectionFrame(this.sectionPlane,this.bounds.getSize(new THREE.Vector3()).length()||1);
-    const addCut=({triangles=[],lines=[]},color,order=24)=>{
+    const addCut=({triangles=[],lines=[]},color,order=24,lineColor=null)=>{
       if(triangles.length){
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
@@ -522,7 +527,7 @@ export class Viewport {
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(lines,3));
         const edge=new THREE.LineSegments(g,new THREE.LineBasicMaterial({
-          color:css("--text")||"#283341",depthWrite:false,toneMapped:false
+          color:lineColor??(css("--text")||"#283341"),depthWrite:false,toneMapped:false
         }));
         edge.name="section-intersection-line";edge.renderOrder=order+1;edge.raycast=()=>{};
         this.sectionCuts.add(edge);
@@ -549,6 +554,10 @@ export class Viewport {
         if(mesh.visible&&mesh.userData.sectionSolid)cadSections.push({
           list:[{mesh}],color:mesh.material.color,priority:mesh.userData.sectionPriority??5
         });
+        if(mesh.userData.coaxDiagnosticPlane){
+          const {lines}=sectionContours([{mesh,flat:true}],this.sectionPlane,frame);
+          addCut({lines},mesh.material.color,28,mesh.material.color);
+        }
       });
     }
     // One priority order for both explicit CAD geometry and physical port solids.
@@ -560,7 +569,7 @@ export class Viewport {
         const {positions,groups}=this._pecSectionData??{};
         if(positions&&groups?.some(g=>g.cellCorners?.length)){
           for(const g of groups){
-            if(this._pecSectionHidden?.has(g.owner)||!g.cellCorners?.length)continue;
+            if(this._pecSectionHidden?.has(g.owner)||this._pecHiddenPorts?.has(g.portId)||!g.cellCorners?.length)continue;
             const triangles=pecCellSection(positions,g.cellCorners,this.sectionPlane,frame);
             addCut({triangles},g.color,26);
           }
@@ -597,7 +606,7 @@ export class Viewport {
     }
     if(data?.indices.length){
       const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets,cellCorners:data.volume?.cellCorners}];
-      this._pecSectionData={positions:data.positions,groups:groups.map(g=>({owner:g.owner,key:g.key,color:g.color,cellCorners:g.cellCorners}))};
+      this._pecSectionData={positions:data.positions,groups:groups.map(g=>({owner:g.owner,portId:g.portId,key:g.key,color:g.color,cellCorners:g.cellCorners}))};
       const add=(key,name,create,material)=>{
         const count=groups.reduce((n,g)=>n+(g[key]?.length??0),0);
         if(!count)return;
@@ -610,7 +619,7 @@ export class Viewport {
           indices.set(part,at);geo.addGroup(at,part.length,materials.length);
           if(key==="triangles"&&group.sectionSheets?.length===part.length/3)geo.userData.sectionSheets.set(group.sectionSheets,at/3);
           at+=part.length;
-          const m=material(group.color);m.userData.pecOwner=group.owner;m.userData.pecGroup=group.key;materials.push(m);
+          const m=material(group.color);m.userData.pecOwner=group.owner;m.userData.pecPortId=group.portId;m.userData.pecGroup=group.key;materials.push(m);
         }
         geo.setIndex(new THREE.BufferAttribute(indices,1));
         if(key==="triangles")geo.computeVertexNormals();
@@ -633,12 +642,13 @@ export class Viewport {
     this.markDirty();
   }
 
-  setPECVisibility(hidden){
-    const previous=this._pecSectionHidden??new Set();
-    if(previous.size!==hidden.size||[...hidden].some(k=>!previous.has(k)))this._sectionCutsDirty=true;
+  setPECVisibility(hidden,hiddenPorts=new Set()){
+    const changed=(previous,current)=>!previous||previous.size!==current.size||[...current].some(k=>!previous.has(k));
+    if(changed(this._pecSectionHidden,hidden)||changed(this._pecHiddenPorts,hiddenPorts))this._sectionCutsDirty=true;
     this._pecSectionHidden=new Set(hidden);
+    this._pecHiddenPorts=new Set(hiddenPorts);
     for(const child of this.pecView.children)for(const m of [].concat(child.material)){
-      const visible=!hidden.has(m.userData.pecOwner);
+      const visible=!hidden.has(m.userData.pecOwner)&&!hiddenPorts.has(m.userData.pecPortId);
       if(m.visible!==visible)this._sectionCutsDirty=true;
       m.visible=visible;
     }
@@ -867,7 +877,7 @@ export class Viewport {
     for(const [index,local] of (model.ports||[]).entries()){
       try{
         const p=worldPort(local);
-        if(p.type==="coaxial")coaxParts.set(index,coaxCADParts(p));
+        if(p.type==="coaxial"&&!model.hiddenPorts?.has(String(p.id??index+1)))coaxParts.set(index,coaxCADParts(p));
       }catch{/* invalid ports are reported by preflight */}
     }
     const portSolids=[...coaxParts.values()].flat().filter(part=>part.name!=="coax-dielectric"||part.material);
@@ -1029,7 +1039,7 @@ export class Viewport {
       // on-screen size, so they stay usable at any zoom.
       group.userData.ref = { kind: "port", index };
       group.userData.overlay = "ports";
-      group.visible = this.options.ports;
+      group.visible = !model.hiddenPorts?.has(String(p.id??index+1));
       this.overlays.add(group);
       if(coax){try{const c=coaxPortSpec(p);box.expandByPoint(new THREE.Vector3(...c.lo)).expandByPoint(new THREE.Vector3(...c.hi));}catch{box.expandByPoint(a).expandByPoint(b);}}
       else box.expandByPoint(a).expandByPoint(b);
@@ -1256,8 +1266,7 @@ export class Viewport {
   setOption(key, value) {
     this._dirty = true;
     this.options[key] = value;
-    if(key==="ports"&&this.sectionEnabled)this._sectionCutsDirty=true;
-    if (key === "patternQuad") this._syncRadiationQuad();
+     if (key === "patternQuad") this._syncRadiationQuad();
     if (key === "grid" && this.grid) this.grid.visible = value;
     this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value || (o.userData.ref?.kind==="refinement"&&this.selection?.kind==="refinement"&&o.userData.ref.index===this.selection.index); });
     this._syncSelectionBox();

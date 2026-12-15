@@ -49,10 +49,10 @@ function predicate(g){
 export function attributePEC(data,config,owners=[]){
   const materials=new Map((config.materials??[]).map(m=>[m.name,m.type]));
   const groups=[],byKey=new Map(),parts=[];
-  const group=(key,owner,label)=>{
+  const group=(key,owner,label,portId=null)=>{
     if(byKey.has(key))return byKey.get(key);
     const i=groups.length;byKey.set(key,i);
-    groups.push({key,owner,label,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],sectionSheets:[],cellCorners:[],edgeCount:0});
+    groups.push({key,owner,label,portId,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],sectionSheets:[],cellCorners:[],edgeCount:0});
     return i;
   };
   const unknown=group("unknown",-1,"Unattributed / shared");
@@ -76,9 +76,9 @@ export function attributePEC(data,config,owners=[]){
     const p=worldPort(raw);
     if(p.type!=="coaxial")continue;
     const c=coaxPortSpec(p),priority=Math.trunc(Number(p.priority??5)),base={start:c.a,stop:c.b,priority};
-    const label=p.name??"Port "+(p.id??i+1);
-    add({...base,shape:"cylinder",radius:c.ri},"pec",group("p"+i+"c",-2,label+" core"));
-    add({...base,shape:"cylindrical_shell",radius:(c.ro+c.rs)/2,thickness:c.rs-c.ro},"pec",group("p"+i+"s",-2,label+" shield"));
+    const label=p.name??"Port "+(p.id??i+1),portId=String(p.id??i+1);
+    add({...base,shape:"cylinder",radius:c.ri},"pec",group("p"+i+"c",-2,label+" core",portId));
+    add({...base,shape:"cylindrical_shell",radius:(c.ro+c.rs)/2,thickness:c.rs-c.ro},"pec",group("p"+i+"s",-2,label+" shield",portId));
     if(p.dielectric_material)add({...base,shape:"cylindrical_shell",radius:(c.ri+c.ro)/2,thickness:c.ro-c.ri,priority:priority-1},"dielectric",unknown);
   }
   parts.sort((a,b)=>b.priority-a.priority);

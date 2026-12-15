@@ -1208,3 +1208,11 @@ body.json-max #panelJson .panel-head.sheet-only { display: flex; }
 }
 
 @media (max-width:760px) { body:not([data-sheet=""]) .section-overlay { display:none!important; } }
+
+/* Compact canvas visibility icons; keep the case/pattern layout independent. */
+.view-toolbar .canvas-icons { width:max-content; max-width:100%; }
+.view-toolbar .canvas-icons > button { display:grid; place-items:center; flex:0 1 auto; width:30px; height:30px; min-width:0; min-height:30px; padding:5px; }
+.view-toolbar .canvas-icons > button > svg { display:block; width:20px; height:20px; max-width:100%; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
+@media (max-width:760px), (max-height:520px) and (max-width:1000px) {
+  .view-toolbar .canvas-icons > button { width:34px; height:34px; min-height:34px; padding:6px; }
+}

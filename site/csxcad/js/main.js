@@ -117,6 +117,7 @@ const state = {
   deletedArchiveKey: null, // suppress auto-saving an explicitly deleted active revision
   sel: null,            // {kind:"geometry"|"port"|"material", index}
   hidden: new Set(),
+  hiddenPorts: new Set(),
   caseIndex: 0,
   jsonMode: "source",
   dock: "params",
@@ -285,6 +286,7 @@ function loadDoc(cfg, message, caseIndex = 0) {
   for (const [k, v] of scriptRT.cache) if (!v.ok && /^timed out/.test(v.error)) scriptRT.cache.delete(k); // retry slow scripts
   state.sel = null; // open showing the whole model
   state.hidden.clear();
+  state.hiddenPorts.clear();
   state.caseIndex = Math.max(0,Math.trunc(Number(caseIndex)||0));
   history.undo = []; history.redo = [];
   if (viewport) viewport._fitted = false;
@@ -772,11 +774,18 @@ function renderTree() {
           h("span", { class: "kind-prim", text: script ? "script" : primitiveLabel(g, d.geometry[i]).startsWith("Sheet") ? "sheet" : SHORT_SHAPE[g.shape] || g.shape }), " ",
           disabled ? "disabled" : script ? `${g.script} · ${ex?.objects ? ex.objects.length + " obj" : ex?.pending ? "…" : "error"}` : summarize(d.geometry[i]))));
   });
-  const portRows = doc.ports.map((p, i) => h("li", { class: "tree-row" + (isSel("port", i) ? " active" : "") + (d.errors.port[i] ? " invalid" : "") },
-    h("span", { class: "vis" + (p.excite ? " excited" : ""), title: p.excite ? "Excited port" : "Passive port" }, icon(p.excite ? "bolt" : "dot")),
-    h("button", { type: "button", class: "tree-name", onclick: () => select({ kind: "port", index: i }) },
-      h("span", { class: "nm", text: `${p.name || "port"} #${p.id ?? i + 1}` }),
-      h("span", { class: "kind", text: p.type + (p.type === "lumped" ? ` · ${short(d.ports?.[i]?.impedance_ohm ?? 50)}Ω` : "") }))));
+  const portRows = doc.ports.map((p, i) => {
+    const key=String(d.ports?.[i]?.id??p.id??i+1),hidden=state.hiddenPorts.has(key);
+    const label=p.name||"Port "+(p.id??i+1);
+    return h("li", { class: "tree-row" + (isSel("port", i) ? " active" : "") + (d.errors.port[i] ? " invalid" : "") + (hidden?" tree-hidden":"") },
+      h("button",{type:"button",class:"vis",title:hidden?"Show port (preview only)":"Hide port (preview only)",
+        "aria-label":(hidden?"Show ":"Hide ")+label,"aria-pressed":String(!hidden),
+        onclick:()=>{hidden?state.hiddenPorts.delete(key):state.hiddenPorts.add(key);refresh({inspector:false,params:false});}},icon(hidden?"eyeOff":"eye")),
+      h("span", { class: "vis" + (p.excite ? " excited" : ""), title: p.excite ? "Excited port" : "Passive port" }, icon(p.excite ? "bolt" : "dot")),
+      h("button", { type: "button", class: "tree-name", onclick: () => select({ kind: "port", index: i }) },
+        h("span", { class: "nm", text: `${p.name || "port"} #${p.id ?? i + 1}` }),
+        h("span", { class: "kind", text: p.type + (p.type === "lumped" ? ` · ${short(d.ports?.[i]?.impedance_ohm ?? 50)}Ω` : "") })));
+  });
   const matRows = doc.materials.map((m, i) => h("li", { class: "tree-row" + (isSel("material", i) ? " active" : "") },
     h("span", { class: "vis" }, h("span", { class: "swatch", style: `background:${swatch(m)}` })),
     h("button", { type: "button", class: "tree-name", onclick: () => select({ kind: "material", index: i }) },
@@ -1058,7 +1067,7 @@ function computeHandles() {
     }
   } else if (s.kind === "port") {
     const p = state.doc.ports[s.index], rp = d.ports?.[s.index];
-    if (!rp) return out;
+    if (!rp||state.hiddenPorts.has(String(rp.id??p.id??s.index+1))) return out;
     try{
       const base=["ports",s.index],xf=gridTransform(rp,"Port");
       for(const k of ["start","stop"])point([...base,k],rp[k],p[k],xf);
@@ -1327,12 +1336,12 @@ function syncPECView(){
   $("pecGenerate").disabled=!!blocked;
   $("pecGenerate").title=blocked||"Generate native PEC without time stepping";
   $("pecMode").disabled=!data;
-  const hidden=state.hidden;
-  $("pecReadout").textContent=generating?"Generating PEC…":data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · "+data.backend+(hidden.size?" · visible objects":""):
+  const hidden=state.hidden,hiddenPorts=state.hiddenPorts;
+  $("pecReadout").textContent=generating?"Generating PEC…":data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · "+data.backend+(hidden.size||hiddenPorts.size?" · visible objects":""):
     blocked?"PEC unavailable · "+blocked:"No PEC preview";
   if(viewport){
     if(displayedPEC!==data){viewport.setPECGeometry(data);displayedPEC=data;}
-    viewport.setPECVisibility(hidden);
+    viewport.setPECVisibility(hidden,hiddenPorts);
     viewport.setPECMode(mode);
   }
   const readout=$("pecReadout");
@@ -2285,6 +2294,7 @@ function remove(kind, i) {
   edit(doc => {
     listOf(doc, kind).splice(i, 1);
     if (kind === "geometry") state.hidden = new Set([...state.hidden].filter(k => k !== i).map(k => k > i ? k - 1 : k));
+    if(kind==="port")state.hiddenPorts.delete(String(state.derived?.ports?.[i]?.id??item.id??i+1));
     if(state.sel?.kind===kind&&state.sel.index>i)state.sel.index--;
     state.handle=null;
     fixSelection();
@@ -2831,7 +2841,7 @@ function refresh(opts = {}) {
     const geometry = d.geometry.map((g, i) => d.expanded[i] ? (d.expanded[i].objects ? { __parts: d.expanded[i].objects, editor_color: state.doc.geometry[i].editor_color } : null) : g);
     viewport.setSelection(state.sel);
     const errs = viewport.update({ geometry, ports: d.ports, materials: d.resolved.materials || [],
-      domain: d.resolved.domain, mesh: d.resolved.mesh, hidden: state.hidden });
+      domain: d.resolved.domain, mesh: d.resolved.mesh, hidden: state.hidden, hiddenPorts:state.hiddenPorts });
     const ve = $("viewError");
     const unresolved = Object.keys(d.errors.geometry).filter(i => !d.expanded[i]).length;
     const msgs = [...errs.map(e => `${state.doc.geometry[e.index]?.name || "#" + (e.index + 1)}: ${e.message}`),
