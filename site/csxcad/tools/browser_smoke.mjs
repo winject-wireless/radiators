@@ -1077,6 +1077,36 @@ try {
       }
       g.dispose();material.dispose();return sum;
     };
+    // Probe the actual longitudinal cut near the feed joint, including
+    // a one-degree tilt. Every sample in material must have one owner.
+    const longitudinal=(degrees)=>{
+      const angle=degrees*Math.PI/180,normal=new THREE.Vector3(0,Math.cos(angle),Math.sin(angle));
+      const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,new THREE.Vector3(0,0,15));
+      const frame=sectionFrame(plane,50);
+      const caps=[...wires,...parts].map(part=>{
+        const t=resolved.get(part).display,g=new THREE.BufferGeometry();
+        g.setAttribute("position",new THREE.BufferAttribute(t.positions,3));g.setIndex(new THREE.BufferAttribute(t.indices,1));
+        const material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(g,material);
+        const triangles=sectionContours([{mesh}],plane,frame).triangles;
+        g.dispose();material.dispose();
+        return {name:part.name,triangles};
+      });
+      const contains=(tri,x,z)=>{
+        const cross=(ax,az,bx,bz)=>(bx-ax)*(z-az)-(bz-az)*(x-ax);
+        for(let i=0;i<tri.length;i+=9){
+          const a=cross(tri[i],tri[i+2],tri[i+3],tri[i+5]);
+          const b=cross(tri[i+3],tri[i+5],tri[i+6],tri[i+8]);
+          const c=cross(tri[i+6],tri[i+8],tri[i],tri[i+2]);
+          if((a>=-1e-9&&b>=-1e-9&&c>=-1e-9)||(a<=1e-9&&b<=1e-9&&c<=1e-9)){
+            const area=(tri[i+3]-tri[i])*(tri[i+8]-tri[i+2])-(tri[i+5]-tri[i+2])*(tri[i+6]-tri[i]);
+            if(Math.abs(area)>1e-12)return true;
+          }
+        }
+        return false;
+      };
+      return [14.5,15.5].map(z=>[.23,1.05,1.6,2.05].map(x=>caps.filter(c=>contains(c.triangles,x,z)).map(c=>c.name)));
+    };
+    const axial=[longitudinal(0),longitudinal(1)];
     const materials=new Map([["copper",{name:"copper",type:"pec",editor_color:"#b87333"}],
       ["pe",{name:"pe",type:"dielectric",editor_color:"#e8dfbc",editor_opacity:.3}]]);
     const overlay=buildCoaxPortOverlay(port,0xff4d5e,{parts,resolvedCAD:resolved,materials});
@@ -1086,7 +1116,7 @@ try {
       resolved:wires.map(w=>resolved.get(w).resolved),
       feed:wires.map(w=>area(w,14.5)),load:wires.map(w=>area(w,40.5)),
       short:area(load,40.5),portArea:parts.reduce((sum,p)=>sum+area(p,14.5),0),
-      colors,diagnosticPlanes,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
+      colors,axial,diagnosticPlanes,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
     overlay.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
     return result;
   });
@@ -1098,6 +1128,7 @@ try {
   assert.ok(Math.abs(coaxJunction.short-coaxJunction.portArea)<.001&&coaxJunction.short>9,JSON.stringify(coaxJunction));
   assert.deepEqual(coaxJunction.colors,["b87333","b87333","e8dfbc"]);
   assert.ok(coaxJunction.markerDepth&&coaxJunction.diagnosticPlanes);
+  for(const axial of coaxJunction.axial)assert.deepEqual(axial,[[["coax-center"],["coax-dielectric"],["coax-shield"],["jacket"]],[["core"],["insulation"],["shield"],["jacket"]]],"Longitudinal feed junction must have exactly one material owner at each sample");
   console.log("Coax helix feed and load-short priority-resolved sections: PASS");
   const cellCut=await page.evaluate(async()=>{
     const T=await import("three");
