@@ -52,7 +52,7 @@ export function attributePEC(data,config,owners=[]){
   const group=(key,owner,label)=>{
     if(byKey.has(key))return byKey.get(key);
     const i=groups.length;byKey.set(key,i);
-    groups.push({key,owner,label,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],sectionSheets:[],edgeCount:0});
+    groups.push({key,owner,label,color:owner===-1?"#9ca3af":colorFor(i-1),edges:[],triangles:[],wire:[],sectionSheets:[],cellCorners:[],edgeCount:0});
     return i;
   };
   const unknown=group("unknown",-1,"Unattributed / shared");
@@ -113,6 +113,14 @@ export function attributePEC(data,config,owners=[]){
       if(key==="triangles")groups[owner].sectionSheets.push(data.volume?.sectionSheets?.[i/3]??0);
     }
   }
-  for(const g of groups){for(const k of ["edges","triangles","wire"])g[k]=Uint32Array.from(g[k]);g.sectionSheets=Uint8Array.from(g.sectionSheets);}
+  // Attribute actual reconstructed cells using the same priority/material
+  // predicate as native surface edges. Ambiguous ownership stays gray.
+  const cells=data.volume?.cellCorners??[];
+  for(let i=0;i<cells.length;i+=2){
+    const a=cells[i],b=cells[i+1],p=point(a),q=point(b);
+    const owner=at(p.map((v,j)=>(v+q[j])/2));
+    groups[owner].cellCorners.push(a,b);
+  }
+  for(const g of groups){for(const k of ["edges","triangles","wire","cellCorners"])g[k]=Uint32Array.from(g[k]);g.sectionSheets=Uint8Array.from(g.sectionSheets);}
   return {groups};
 }
