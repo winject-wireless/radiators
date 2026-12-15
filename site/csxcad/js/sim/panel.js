@@ -678,6 +678,7 @@ function pecRunner(c){
   if(preferred==="browser"&&!OpenEMS.unsupportedReason()&&!sim.running)return null;
   return remotes[0]??null;
 }
+export function pecPreviewInProgress(){return !!pecTask;}
 export function pecPreviewUnavailableReason(c){
   if(pecTask)return "PEC generation in progress";
   if(pecRunner(c))return "";
