@@ -486,12 +486,12 @@ export class Viewport {
     }
     if(!this.sectionEnabled)return;
     const frame=sectionFrame(this.sectionPlane,this.bounds.getSize(new THREE.Vector3()).length()||1);
-    const add=(sources,color,opacity=1,order=24)=>{
+    const add=(sources,color,order=24)=>{
       const {triangles,lines}=sectionContours(sources,this.sectionPlane,frame);
       if(triangles.length){
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
-        const cap=new THREE.Mesh(g,hatchedSectionMaterial(color,opacity));
+        const cap=new THREE.Mesh(g,hatchedSectionMaterial(color));
         cap.name="section-hatched-cap";cap.renderOrder=order;cap.raycast=()=>{};
         this.sectionCuts.add(cap);
       }
@@ -505,28 +505,32 @@ export class Viewport {
         this.sectionCuts.add(edge);
       }
     };
+    const cadSections=[];
     if(this.parts.visible)for(const group of this.parts.children){
       if(!group.visible)continue;
       const sources=new Map();
       for(const mesh of group.children){
-        if(!mesh.isMesh||!mesh.visible||mesh.userData.outlineHull||mesh.material.visible===false)continue;
+        if(!mesh.isMesh||(!mesh.visible&&!mesh.userData.sectionOnly)||mesh.userData.outlineHull||mesh.material.visible===false)continue;
         const key=mesh.userData.sectionSource??mesh.id;
         if(!sources.has(key))sources.set(key,[]);
         sources.get(key).push({mesh,flat:!!mesh.userData.sectionFlat});
       }
       for(const list of sources.values()){
-        const m=list[0].mesh.material;
-        add(list,m.color,Math.min(1,m.opacity));
+        const mesh=list[0].mesh;
+        cadSections.push({list,color:mesh.material.color,priority:mesh.userData.sectionPriority??10});
       }
     }
+    // Equal-depth overlapping caps follow the same ascending priority as the model.
+    cadSections.sort((a,b)=>a.priority-b.priority);
+    for(const {list,color} of cadSections)add(list,color);
     for(const group of this.overlays.children)if(group.visible&&group.userData.overlay==="ports"){
       group.traverse(mesh=>{
-        if(mesh.visible&&mesh.userData.sectionSolid)add([{mesh}],mesh.material.color,Math.min(1,mesh.material.opacity));
+        if(mesh.visible&&mesh.userData.sectionSolid)add([{mesh}],mesh.material.color);
       });
     }
     if(this.pecView.visible){
       const mesh=this.pecView.getObjectByName("native-pec-volume");
-      if(mesh?.visible)add([{mesh}],0x38b9d0,this.parts.visible ? .75 : 1,26);
+      if(mesh?.visible)add([{mesh}],0x38b9d0,26);
     }
   }
 
@@ -836,15 +840,20 @@ export class Viewport {
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData.sectionFlat=t.flat;
         mesh.userData.sectionSource=mesh.id;
+        mesh.userData.sectionPriority=Number(part.priority??10);
         mesh.renderOrder = dielectric ? 2 : 1;
         group.add(mesh);
-        if(interior && opacity>0 && translucent){
+        if(interior && opacity>0){
           const inner=tessellate(interior);
           for(let j=0;j<inner.indices.length;j+=3){
             const k=inner.indices[j+1];inner.indices[j+1]=inner.indices[j+2];inner.indices[j+2]=k;
           }
           const wall=new THREE.Mesh(indexedGeometry(inner),mat);
           wall.userData.sectionSource=mesh.id;
+          // Opaque nested wires also need their true inner contour in the cut,
+          // without altering their normal unsectioned surface rendering.
+          wall.userData.sectionOnly=!translucent;
+          wall.visible=translucent;
           wall.renderOrder=mesh.renderOrder;
           group.add(wall);
         }

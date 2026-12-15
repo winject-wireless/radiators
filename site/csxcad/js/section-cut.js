@@ -86,7 +86,7 @@ export function sectionContours(sources,plane,frame){
   };
   const rings=loops.map(loop=>({loop,area:Math.abs(THREE.ShapeUtils.area(loop)),parent:-1,depth:0})).sort((a,b)=>b.area-a.area);
   for(let i=0;i<rings.length;i++){
-    for(let j=i-1;j>=0;j--)if(contains(rings[j].loop,rings[i].loop[0])){
+    for(let j=i-1;j>=0;j--)if(rings[i].loop.every(p=>contains(rings[j].loop,p))){
       rings[i].parent=j;rings[i].depth=rings[j].depth+1;break;
     }
   }
@@ -104,9 +104,11 @@ export function sectionContours(sources,plane,frame){
   return {triangles,lines};
 }
 
-export function hatchedSectionMaterial(color,opacity=1){
+// Cut faces are solid drawing surfaces even when the parent is transparent.
+// Blending them against the remaining geometry makes the cut read as an X-ray.
+export function hatchedSectionMaterial(color){
   const m=new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,toneMapped:false,
-    transparent:opacity<1,opacity,depthWrite:opacity===1,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2});
+    transparent:false,opacity:1,depthTest:true,depthWrite:true,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2});
   m.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
       float hatch = 1.0 - smoothstep(0.65, 1.35, abs(mod(gl_FragCoord.x + gl_FragCoord.y, 9.0) - 4.5));
