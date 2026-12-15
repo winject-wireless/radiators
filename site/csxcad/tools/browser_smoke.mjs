@@ -1017,6 +1017,33 @@ try {
   assert.ok(Math.abs(sectionGeometry.solid.area-24)<1e-5&&sectionGeometry.solid.lines>=4,"Solid section must have exact area and edge lines");
   assert.ok(Math.abs(sectionGeometry.shell.area-12*Math.PI)<.3&&sectionGeometry.shell.lines>8,"Hollow tube section must preserve bore");
   for(const sheet of [sectionGeometry.sheet,sectionGeometry.pecSheet])assert.ok(sheet.area===0&&sheet.lines>0,"Crossed sheet must draw lines without hatching");
+  // Real framebuffer regression: a transparent retained surface or a solid
+  // behind a hatched cap must never alter the cap pixels.
+  const capDepth=await page.evaluate(async()=>{
+    const T=await import("three");
+    const {hatchedSectionMaterial}=await import("./js/section-cut.js");
+    const scene=new T.Scene(),camera=new T.OrthographicCamera(-2,2,2,-2,.1,20);
+    camera.position.set(0,0,5);camera.lookAt(0,0,0);
+    const renderer=new T.WebGLRenderer({antialias:false}),target=new T.WebGLRenderTarget(64,64);
+    const cap=new T.Mesh(new T.PlaneGeometry(3,3),hatchedSectionMaterial(0xcc9955,.28));
+    cap.renderOrder=24;
+    const behind=new T.Mesh(new T.PlaneGeometry(3,3),new T.MeshBasicMaterial({
+      color:0x00ff00,transparent:true,opacity:.85,depthWrite:false
+    }));
+    behind.position.z=-1;behind.renderOrder=30;
+    scene.add(cap,behind);
+    const read=()=>{const p=new Uint8Array(64*64*4);renderer.setRenderTarget(target);renderer.render(scene,camera);renderer.readRenderTargetPixels(target,0,0,64,64,p);return p;};
+    behind.visible=false;const bare=read();
+    behind.visible=true;const obscured=read();
+    behind.position.z=1;const front=read();
+    const equal=(a,b)=>a.every((v,i)=>v===b[i]);
+    const result={opaque:!cap.material.transparent&&cap.material.depthWrite&&cap.material.opacity===1,
+      behind:equal(bare,obscured),front:!equal(bare,front)};
+    renderer.setRenderTarget(null);target.dispose();renderer.dispose();
+    scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    return result;
+  });
+  assert.deepEqual(capDepth,{opaque:true,behind:true,front:true},"Hatched cut faces must occlude geometry behind, not geometry in front");
   // The section plane is a view-only cut shared by every CAD and native PEC material.
   const cutDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
   await page.locator("#sectionToggle").click();
@@ -1050,6 +1077,8 @@ try {
   await page.locator('[data-cut-preset="YZ"]').click();
   await page.waitForFunction(()=>window.__csxcad.viewport.sectionCuts.children.some(o=>o.name==="section-hatched-cap")&&
     window.__csxcad.viewport.sectionCuts.children.some(o=>o.name==="section-intersection-line"));
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.sectionCuts.children.filter(o=>o.name==="section-hatched-cap")
+    .every(o=>!o.material.transparent&&o.material.opacity===1&&o.material.depthWrite)));
   await page.locator("#cutX").fill("3.5");
   const cutState=()=>page.evaluate(()=>{
     const v=window.__csxcad.viewport;
