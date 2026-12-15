@@ -953,6 +953,63 @@ try {
   await openConfig(original);
   await page.waitForFunction(()=>window.__csxcad.state.doc.mesh.grid_mode!=="uniform"&&!window.__csxcad.state.derived.checks.list.some(c=>c.level==="error"&&/cell budget/.test(c.msg)));
   console.log("Mesh budget check shield: PASS");
+  // Per-port eye controls are view-only and keep excitation unchanged.
+  const portDoc=await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc));
+  await page.getByRole("button",{name:"Hide feed",exact:true}).click();
+  assert.ok(await page.evaluate(()=>{
+    const {state,viewport:v}=window.__csxcad;
+    return state.hiddenPorts.has("1")&&v.overlays.children.some(g=>g.userData.ref?.kind==="port"&&!g.visible);
+  }));
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.__csxcad.state.doc)),portDoc);
+  await page.getByRole("button",{name:"Show feed",exact:true}).click();
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.overlays.children.some(g=>g.userData.ref?.kind==="port"&&g.visible)));
+  const portVisibility=await page.evaluate(async()=>{
+    const {buildPECVolume}=await import("./js/sim/pec-view.js");
+    const {attributePEC}=await import("./js/sim/pec-owners.js");
+    const v=window.__csxcad.viewport;
+    const positions=[],indices=[];
+    for(const [offset,x] of [[0,0],[8,10]]){
+      for(let i=0;i<8;i++)positions.push(x+(i&1?.1:-.1),i&2?.1:-.1,i&4?2:1);
+      for(let i=0;i<8;i++)for(const mask of [1,2,4])if(!(i&mask))indices.push(offset+i,offset+(i|mask));
+    }
+    const data={positions:Float32Array.from(positions),indices:Uint32Array.from(indices),pointCount:16};
+    data.volume=buildPECVolume(data);
+    const port=(id,x)=>({id,name:"feed"+id,type:"coaxial",start:[x,0,0],stop:[x,0,4],propagation_direction:"z",
+      inner_radius:.5,outer_inner_radius:1,outer_radius:1.5,measurement_shift_mm:2});
+    data.ownership=attributePEC(data,{ports:[port(5,0),port(9,10)],geometry:[]});
+    const ids=data.ownership.groups.filter(g=>g.edgeCount).map(g=>g.portId);
+    v.setPECGeometry(data);v.setPECMode("pec");
+    v.setSectionPlane({enabled:true,point:[0,0,1.5],azimuth:0,elevation:90});
+    const colors=data.ownership.groups.filter(g=>g.edgeCount).map(g=>g.color.slice(1));
+    const caps=()=>{v._refreshSectionCuts();return v.sectionCuts.children.filter(o=>o.name==="section-hatched-cap"&&o.renderOrder===26).map(o=>o.material.color.getHexString()).sort();};
+    const initial=caps();
+    v.setPECVisibility(new Set(),new Set(["5"]));
+    const hidden=caps();
+    const surfaces=v.pecView.children.every(o=>o.material.every(m=>m.userData.pecPortId==="5"?!m.visible:m.visible));
+    v.setPECMode("edges");
+    const edges=v.pecView.getObjectByName("native-pec-edges").material.every(m=>m.userData.pecPortId==="5"?!m.visible:m.visible);
+    v.setPECVisibility(new Set());v.setPECMode("pec");const restored=caps();
+    const sameBuffer=v.pecView.getObjectByName("native-pec-edges").geometry.index.count===indices.length;
+    v.setSectionPlane({enabled:false});v.setPECGeometry(null);v.setPECMode("cad");
+    return {ids,colors,initial,hidden,surfaces,edges,restored,sameBuffer};
+  });
+  assert.deepEqual(portVisibility.ids,["5","9"]);
+  assert.deepEqual(portVisibility.initial,portVisibility.colors.slice().sort());
+  assert.deepEqual(portVisibility.hidden,[portVisibility.colors[1]]);
+  assert.deepEqual(portVisibility.restored,portVisibility.initial);
+  assert.ok(portVisibility.surfaces&&portVisibility.edges&&portVisibility.sameBuffer);
+  console.log("Individual port CAD and PEC visibility, section colors and immutable model: PASS");
+  const assertCanvasIcons=async p=>{
+    const buttons=await p.locator(".canvas-icons > button").evaluateAll(nodes=>nodes.map(b=>{
+      const r=b.getBoundingClientRect();
+      return {name:b.getAttribute("aria-label"),icon:!!b.querySelector("svg"),text:b.textContent.trim(),width:r.width,height:r.height};
+    }));
+    assert.deepEqual(buttons.map(b=>b.name),["Domain","Grid","Mesh","X-ray"]);
+    assert.ok(buttons.every(b=>b.icon&&!b.text&&b.width>20&&b.width<=36&&b.height>20&&b.height<=36));
+    assert.equal(await p.locator('[data-toggle="ports"]').count(),0);
+  };
+  await assertCanvasIcons(page);
+
   // A disabled browser runner must not disable local PEC inspection.
   await page.locator('[data-dock="runners"]').click();
   const pecBrowserToggle=page.locator('.runner-card[data-kind="browser"]').getByRole("checkbox",{name:"Enable runner"});
@@ -1794,6 +1851,7 @@ try {
   await page.waitForFunction(()=>matchMedia("(max-width:760px)").matches);
   const toolbar=await page.locator(".view-toolbar.top-left").boundingBox();
   assert.ok(toolbar.height<150,"Mobile toolbar too tall: "+toolbar.height);
+  await assertCanvasIcons(page);
   await assertNavigatorCorner(page);
   const casePatternRow=await page.evaluate(()=>{
     const a=document.querySelector("#caseWrap").getBoundingClientRect(),b=document.querySelector("#patternWrap").getBoundingClientRect();
