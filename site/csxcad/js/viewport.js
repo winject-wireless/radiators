@@ -6,7 +6,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement, materialOpacity, concentricWireInterior } from "./geometry.js";
 import { planeSegments, quadGridCoordinates } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
-import { sectionFrame, sectionContours, hatchedSectionMaterial } from "./section-cut.js";
+import { sectionFrame, sectionContours, hatchedSectionMaterial, pecCellSection } from "./section-cut.js";
 import { CadPriorityCache, initCadCSG } from "./cad-priority.js";
 export { initCadCSG };
 
@@ -510,8 +510,7 @@ export class Viewport {
     }
     if(!this.sectionEnabled)return;
     const frame=sectionFrame(this.sectionPlane,this.bounds.getSize(new THREE.Vector3()).length()||1);
-    const add=(sources,color,order=24)=>{
-      const {triangles,lines}=sectionContours(sources,this.sectionPlane,frame);
+    const addCut=({triangles=[],lines=[]},color,order=24)=>{
       if(triangles.length){
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
@@ -529,6 +528,7 @@ export class Viewport {
         this.sectionCuts.add(edge);
       }
     };
+    const add=(sources,color,order=24)=>addCut(sectionContours(sources,this.sectionPlane,frame),color,order);
     const cadSections=[];
     if(this.parts.visible)for(const group of this.parts.children){
       if(!group.visible)continue;
@@ -556,17 +556,48 @@ export class Viewport {
     for(const {list,color} of cadSections)add(list,color);
     if(this.pecView.visible){
       const mesh=this.pecView.getObjectByName("native-pec-volume");
-      if(mesh?.visible)add([{mesh}],0x38b9d0,26);
+      if(mesh?.visible){
+        const {positions,groups}=this._pecSectionData??{};
+        if(positions&&groups?.some(g=>g.cellCorners?.length)){
+          for(const g of groups){
+            if(this._pecSectionHidden?.has(g.owner)||!g.cellCorners?.length)continue;
+            const triangles=pecCellSection(positions,g.cellCorners,this.sectionPlane,frame);
+            addCut({triangles},g.color,26);
+          }
+          // Retain the true exposed surface/sheet intersections; internal
+          // cell triangulation is never drawn as an outline.
+          const {lines}=sectionContours([{mesh}],this.sectionPlane,frame);
+          addCut({lines},0x9ca3af,26);
+        }else{
+          // Standalone sheets or older preview data: preserve visible
+          // owner colors rather than inventing a single global cyan cap.
+          const indices=mesh.geometry.index;
+          for(const range of mesh.geometry.groups){
+            const material=mesh.material[range.materialIndex];
+            if(!material?.visible)continue;
+            const geometry=new THREE.BufferGeometry();
+            geometry.setAttribute("position",mesh.geometry.getAttribute("position"));
+            geometry.setIndex(new THREE.BufferAttribute(indices.array.slice(range.start,range.start+range.count),1));
+            geometry.userData.sectionSheets=mesh.geometry.userData.sectionSheets?.slice(range.start/3,(range.start+range.count)/3);
+            const part=new THREE.Mesh(geometry,material);
+            part.matrixAutoUpdate=false;part.matrix.copy(mesh.matrixWorld);
+            add([{mesh:part}],material.color,26);
+            geometry.dispose();
+          }
+        }
+      }
     }
   }
 
   setPECGeometry(data){
+    this._pecSectionData=null;
     for(const child of [...this.pecView.children]){
       this.pecView.remove(child);child.geometry.dispose();
       for(const m of [].concat(child.material))m.dispose();
     }
     if(data?.indices.length){
-      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets}];
+      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets,cellCorners:data.volume?.cellCorners}];
+      this._pecSectionData={positions:data.positions,groups:groups.map(g=>({owner:g.owner,key:g.key,color:g.color,cellCorners:g.cellCorners}))};
       const add=(key,name,create,material)=>{
         const count=groups.reduce((n,g)=>n+(g[key]?.length??0),0);
         if(!count)return;
@@ -594,6 +625,8 @@ export class Viewport {
   }
 
   setPECColor(key,color){
+    for(const g of this._pecSectionData?.groups??[])if(g.key===key)g.color=color;
+    this._sectionCutsDirty=true;
     for(const child of this.pecView.children)for(const m of [].concat(child.material))if(m.userData.pecGroup===key){
       m.color.set(color);if(child.name==="native-pec-cell-grid")m.color.multiplyScalar(.65);
     }
@@ -601,6 +634,9 @@ export class Viewport {
   }
 
   setPECVisibility(hidden){
+    const previous=this._pecSectionHidden??new Set();
+    if(previous.size!==hidden.size||[...hidden].some(k=>!previous.has(k)))this._sectionCutsDirty=true;
+    this._pecSectionHidden=new Set(hidden);
     for(const child of this.pecView.children)for(const m of [].concat(child.material)){
       const visible=!hidden.has(m.userData.pecOwner);
       if(m.visible!==visible)this._sectionCutsDirty=true;
