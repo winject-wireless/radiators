@@ -960,8 +960,15 @@ try {
   // Exercise the real WASM PEC dump, its decoder and indexed viewport geometry.
   await page.locator("#meshToggle").click();
   assert.equal(await page.locator("#pecGenerate").isEnabled(),true);
-  await page.locator("#pecGenerate").click();
-  await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled,{}, {timeout:120000});
+  // Capture the synchronous running state before the asynchronous solver can finish.
+  const pecRunning=await page.locator("#pecGenerate").evaluate(button=>{
+    button.click();
+    const progress=document.querySelector("#pecProgress");
+    return {disabled:button.disabled,visible:!!progress&&!progress.hidden&&progress.getBoundingClientRect().height>0,indeterminate:!!progress&&!progress.hasAttribute("value"),readout:document.querySelector("#pecReadout").textContent};
+  });
+  assert.deepEqual(pecRunning,{disabled:true,visible:true,indeterminate:true,readout:"Generating PEC…"});
+  await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled&&document.querySelector("#pecProgress").hidden,{}, {timeout:120000});
+  assert.equal(await page.locator("#pecProgress").isVisible(),false);
   assert.match(await page.locator("#pecReadout").textContent(),/[1-9][0-9,]* native PEC edges/);
   const nativePEC=await page.evaluate(()=>{
     const v=window.__csxcad.viewport,g=v.pecView.getObjectByName("native-pec-edges")?.geometry;
