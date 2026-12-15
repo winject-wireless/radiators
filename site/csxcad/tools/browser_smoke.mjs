@@ -718,14 +718,17 @@ try {
   const coax=await page.evaluate(async()=>{
     const {buildCoaxPortOverlay}=await import("./js/viewport.js");
     const {Box3,Vector3}=await import("three");
-    const p={type:"coaxial",start:[3,4,-10],stop:[3,4,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,feed_shift_mm:1,measurement_shift_mm:6,excite:true};
+    const p={type:"coaxial",start:[3,4,-10],stop:[3,4,0],propagation_direction:"z",inner_radius:.5,outer_inner_radius:1.67,outer_radius:2,feed_shift_mm:1,measurement_shift_mm:6,excite:true,dielectric_material:"polyethylene"};
     const g=buildCoaxPortOverlay(p,0xff4d5e);g.updateMatrixWorld(true);
+    const air=buildCoaxPortOverlay({...p,dielectric_material:undefined},0xff4d5e);
+    const airEmpty=!air.getObjectByName("coax-dielectric");
+    air.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
     const sizes=["coax-center","coax-shield","coax-dielectric"].map(n=>new Box3().setFromObject(g.getObjectByName(n)).getSize(new Vector3()).toArray().map(v=>Math.round(v*1000)/1000));
     const planes=["coax-excitation","coax-measurement"].map(n=>g.getObjectByName(n).position.z);
     g.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
-    return {sizes,planes};
+    return {sizes,planes,airEmpty};
   });
-  assert.deepEqual(coax,{sizes:[[1,1,10],[4,4,10],[3.34,3.34,10]],planes:[-9,-4]});
+  assert.deepEqual(coax,{sizes:[[1,1,10],[4,4,10],[3.34,3.34,10]],planes:[-9,-4],airEmpty:true});
   console.log("Coax conductor, dielectric, shield and plane positions: PASS");
   // The picker must work without IndexedDB, including asynchronous helix scripts.
   const exampleContext=await browser.newContext({serviceWorkers:"block"});
@@ -1078,11 +1081,12 @@ try {
       ["pe",{name:"pe",type:"dielectric",editor_color:"#e8dfbc",editor_opacity:.3}]]);
     const overlay=buildCoaxPortOverlay(port,0xff4d5e,{parts,resolvedCAD:resolved,materials});
     const colors=parts.map(p=>overlay.getObjectByName(p.name).material.color.getHexString());
+    const diagnosticPlanes=["coax-excitation","coax-measurement"].every(n=>overlay.getObjectByName(n).userData.coaxDiagnosticPlane);
     const result={errors:all.map(p=>[p.name,resolved.get(p)?.error]).filter(x=>x[1]),
       resolved:wires.map(w=>resolved.get(w).resolved),
       feed:wires.map(w=>area(w,14.5)),load:wires.map(w=>area(w,40.5)),
       short:area(load,40.5),portArea:parts.reduce((sum,p)=>sum+area(p,14.5),0),
-      colors,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
+      colors,diagnosticPlanes,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
     overlay.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
     return result;
   });
@@ -1093,7 +1097,7 @@ try {
   }
   assert.ok(Math.abs(coaxJunction.short-coaxJunction.portArea)<.001&&coaxJunction.short>9,JSON.stringify(coaxJunction));
   assert.deepEqual(coaxJunction.colors,["b87333","b87333","e8dfbc"]);
-  assert.ok(coaxJunction.markerDepth);
+  assert.ok(coaxJunction.markerDepth&&coaxJunction.diagnosticPlanes);
   console.log("Coax helix feed and load-short priority-resolved sections: PASS");
   const cellCut=await page.evaluate(async()=>{
     const T=await import("three");
