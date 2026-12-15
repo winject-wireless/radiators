@@ -1095,6 +1095,23 @@ try {
   assert.deepEqual(coaxJunction.colors,["b87333","b87333","e8dfbc"]);
   assert.ok(coaxJunction.markerDepth);
   console.log("Coax helix feed and load-short priority-resolved sections: PASS");
+  const cellCut=await page.evaluate(async()=>{
+    const T=await import("three");
+    const {sectionFrame,pecCellSection}=await import("./js/section-cut.js");
+    const positions=new Float32Array([0,0,0,1,1,1,1,0,0,3,1,1]);
+    const plane=new T.Plane(new T.Vector3(0,0,1),-.5),frame=sectionFrame(plane,4);
+    const area=tri=>{
+      const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();let sum=0;
+      for(let i=0;i<tri.length;i+=9){
+        a.fromArray(tri,i);b.fromArray(tri,i+3);c.fromArray(tri,i+6);
+        sum+=b.sub(a).cross(c.sub(a)).length()/2;
+      }
+      return sum;
+    };
+    const cut=(indices,p=plane)=>area(pecCellSection(positions,indices,p,sectionFrame(p,4)));
+    return [cut([0,1]),cut([2,3]),cut([0,1,2,3]),cut([0,1,2,3],new T.Plane(new T.Vector3(1,0,0),-1))];
+  });
+  assert.deepEqual(cellCut,[1,2,3,1],"Adjacent PEC cells retain their own cross-sectional areas, including grid-aligned cuts");
   // Analytical section regressions: filled solid, hollow tube, and crossed sheet.
   const sectionGeometry=await page.evaluate(async()=>{
     const THREE=await import("three");
@@ -1185,6 +1202,26 @@ try {
     window.__csxcad.viewport.sectionCuts.children.some(o=>o.name==="section-intersection-line"));
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.sectionCuts.children.filter(o=>o.name==="section-hatched-cap")
     .every(o=>!o.material.transparent&&o.material.opacity===1&&o.material.depthWrite)));
+  const pecCutColors=await page.evaluate(async()=>{
+    const v=window.__csxcad.viewport,data=v._pecSectionData;
+    const g=data?.groups.find(g=>g.owner>=0&&g.cellCorners?.length);
+    if(!g)return {available:false};
+    const p=data.positions,a=g.cellCorners[0]*3,b=g.cellCorners[1]*3;
+    const point=[0,1,2].map(i=>(p[a+i]+p[b+i])/2);
+    const has=color=>v.sectionCuts.children.some(o=>o.name==="section-hatched-cap"&&o.renderOrder===26&&o.material.color.getHexString()===color);
+    const redraw=()=>v._refreshSectionCuts();
+    const original=g.color;
+    v.setSectionPlane({enabled:true,point,azimuth:0,elevation:90});
+    redraw();const initial=has(original.slice(1).toLowerCase());
+    v.setPECColor(g.key,"#fe03a7");redraw();
+    const recolor=has("fe03a7");
+    v.setPECVisibility(new Set([g.owner]));redraw();const hidden=!has("fe03a7");
+    v.setPECVisibility(new Set());v.setPECColor(g.key,original);redraw();
+    return {available:true,initial,recolor,hidden};
+  });
+  assert.deepEqual(pecCutColors,{available:true,initial:true,recolor:true,hidden:true},"Native PEC section colors follow surface owners and visibility");
+  await page.locator("#cutReset").click();
+  await page.locator('[data-cut-preset="YZ"]').click();
   await page.locator("#cutX").fill("3.5");
   const cutState=()=>page.evaluate(()=>{
     const v=window.__csxcad.viewport;
