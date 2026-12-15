@@ -1971,8 +1971,11 @@ try {
     for (const width of [320,390]) {
       await mobilePage.setViewportSize({width,height:844});
       await assertNavigatorCorner(mobilePage);
+      await assertCanvasIcons(mobilePage);
       const layout=await mobilePage.evaluate(()=>{
-        const buttons=[...document.querySelectorAll(".view-presets > button,.toggles > button,.mobile-nav > button")];
+        // Icon-only canvas controls have their own size and accessibility
+        // assertions. Only text controls have a .control-label to measure.
+        const buttons=[...document.querySelectorAll(".view-presets > button,.toggles:not(.canvas-icons) > button,.mobile-nav > button")];
         return buttons.map(b=>{
           const label=b.querySelector(".control-label"),br=b.getBoundingClientRect(),lr=label.getBoundingClientRect(),s=getComputedStyle(label);
           return {text:label.textContent,contained:lr.left>=br.left-1&&lr.right<=br.right+1&&lr.top>=br.top-1&&lr.bottom<=br.bottom+1,nowrap:s.whiteSpace==="nowrap",clipped:s.overflowX==="hidden",oneLine:lr.height<=parseFloat(s.lineHeight)+1};
