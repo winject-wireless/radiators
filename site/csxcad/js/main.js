@@ -3374,8 +3374,17 @@ async function boot() {
   const cutAz=$("cutAzimuth"),cutEl=$("cutElevation"),cutFlip=$("cutFlip");
   const cutShow=$("cutShowPlane");
   let cutLastPoint=[0,0,0];
+  // Mobile number keyboards may omit the minus key. Use text fields and
+  // validate signed finite decimals without treating an unfinished edit as zero.
+  function cutCoordinate(el){
+    const value=el.value.trim().replace(/\u2212/g,"-");
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)?Number(value):NaN;
+  }
   function syncCut(){
-    cutLastPoint=cutPoint.map((el,i)=>Number.isFinite(el.valueAsNumber)?el.valueAsNumber:cutLastPoint[i]);
+    cutLastPoint=cutPoint.map((el,i)=>{
+      const value=cutCoordinate(el);
+      return Number.isFinite(value)?value:cutLastPoint[i];
+    });
     $("cutAzimuthValue").textContent=cutAz.value+"°";
     $("cutElevationValue").textContent=cutEl.value+"°";
     viewport?.setSectionPlane({enabled:cutToggle.getAttribute("aria-pressed")==="true",
@@ -3387,7 +3396,16 @@ async function boot() {
     cutToggle.setAttribute("aria-pressed",String(enabled));cutTools.hidden=!enabled;syncCut();
   });
   for(const el of [...cutPoint,cutAz,cutEl,cutShow])el.addEventListener("input",syncCut);
-  for(const el of cutPoint)el.addEventListener("change",()=>{if(!Number.isFinite(el.valueAsNumber))el.value=String(cutLastPoint[cutPoint.indexOf(el)]);syncCut();});
+  for(const el of cutPoint){
+    el.addEventListener("blur",()=>{
+      const value=cutCoordinate(el);
+      el.value=String(Number.isFinite(value)?value:cutLastPoint[cutPoint.indexOf(el)]);
+      syncCut();
+    });
+    el.addEventListener("keydown",event=>{
+      if(event.key==="Enter"){event.preventDefault();el.blur();}
+    });
+  }
   cutFlip.addEventListener("click",()=>{cutFlip.setAttribute("aria-pressed",String(cutFlip.getAttribute("aria-pressed")!=="true"));syncCut();});
   for(const b of cutTools.querySelectorAll("[data-cut-preset]"))b.addEventListener("click",()=>{
     const [az,el]={XY:[0,90],YZ:[0,0],XZ:[90,0]}[b.dataset.cutPreset];
