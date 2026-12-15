@@ -929,6 +929,17 @@ try {
   assert.match(await page.locator("#meshReadout").textContent(),/Z =/);
   await page.locator("#meshSmallest").click();
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.meshView.children.some(o=>o.name==="mesh-smallest")));
+  const meshExpandedHeight=await page.locator("#meshTools").evaluate(el=>el.getBoundingClientRect().height);
+  const meshSummary=page.locator("#meshDetails > summary");
+  const savedSlice=await page.locator("#meshSlice").inputValue();
+  await meshSummary.click();
+  assert.equal(await page.locator("#meshPlane").isVisible(),false);
+  assert.equal(await page.locator("#meshToggle").getAttribute("aria-pressed"),"true");
+  assert.ok(await page.locator("#meshTools").evaluate(el=>el.getBoundingClientRect().height)<meshExpandedHeight);
+  assert.ok(await page.evaluate(()=>window.__csxcad.viewport.meshView.children.some(o=>o.name==="mesh-smallest")));
+  await meshSummary.click();
+  assert.equal(await page.locator("#meshPlane").inputValue(),"XY");
+  assert.equal(await page.locator("#meshSlice").inputValue(),savedSlice);
   await page.getByLabel("Mesh view plane").selectOption("3D");
   assert.ok(await page.getByLabel("Mesh slice index").isDisabled());
   await page.locator("#meshToggle").click();
