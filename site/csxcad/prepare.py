@@ -106,6 +106,41 @@ def fetch_codemirror():
     stamp.write_text(CM_VERSION + "\n")
 
 
+# Pinned CAD-only solid Boolean kernel. Keep it separate from openEMS and
+# distribute the JS, WASM and upstream license locally (no runtime CDN).
+MANIFOLD_VERSION = "3.1.1"
+MANIFOLD_FILES = {
+    "manifold.js": (b"WebAssembly", 50_000),
+    "manifold.wasm": (b"\x00asm", 100_000),
+    "LICENSE": (b"Apache License", 5_000),
+}
+
+
+def fetch_manifold():
+    vendor = here / "vendor" / "manifold"
+    stamp = vendor / "VERSION"
+    if stamp.is_file() and stamp.read_text().strip() == MANIFOLD_VERSION and all(
+            (vendor / name).is_file() for name in MANIFOLD_FILES):
+        return
+    vendor.mkdir(parents=True, exist_ok=True)
+    for name, (marker, min_size) in MANIFOLD_FILES.items():
+        errors = []
+        for base in ("https://cdn.jsdelivr.net/npm", "https://unpkg.com"):
+            url = f"{base}/manifold-3d@{MANIFOLD_VERSION}/{name}"
+            try:
+                with urlopen(Request(url, headers={"User-Agent": "radiators-csxcad-prepare/1.0"}), timeout=35) as response:
+                    body = response.read()
+                if len(body) < min_size or marker not in body:
+                    raise ValueError(f"unexpected content ({len(body)} bytes)")
+                (vendor / name).write_bytes(body)
+                break
+            except Exception as error:
+                errors.append(f"{url}: {error}")
+        else:
+            raise RuntimeError("Failed to vendor Manifold:\n" + "\n".join(errors))
+    stamp.write_text(MANIFOLD_VERSION + "\n")
+
+
 # openEMS compiled to WebAssembly (site/openems, built by wasm/openems): copied into the
 # editor so it is self-contained (Pages, PWA and the Android wrapper).
 OPENEMS_FILES = ("openems.js", "openems-core.js", "openems-post.js", "openems-worker.js", "webgpu-worker.js",
@@ -222,6 +257,7 @@ def main():
     args = parser.parse_args()
     fetch_vendor()
     fetch_codemirror()
+    fetch_manifold()
     copy_openems()
     collect_examples()
     build(args.out.resolve())

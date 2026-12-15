@@ -3531,7 +3531,8 @@ async function boot() {
 
   // 3D (WebGL may be unavailable in some WebViews; the editor still works).
   try {
-    const { Viewport } = await import("./viewport.js");
+    const { Viewport, initCadCSG } = await import("./viewport.js");
+    await initCadCSG();
     viewport = new Viewport($("viewport"), {
       onPick: ref => select(ref, { fromView: true }),
       onHandle: onHandleTap,

@@ -989,6 +989,57 @@ try {
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.getObjectByName("native-pec-edges").material.every(m=>m.visible)));
   await page.locator("#pecMode").selectOption("overlay");
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.pecView.visible&&window.__csxcad.viewport.parts.visible));
+  // CAD priority subtraction: true closed meshes, not depth-sorted fills.
+  const priority=await page.evaluate(async()=>{
+    const THREE=await import("three");
+    const {CadPriorityCache,initCadCSG}=await import("./js/cad-priority.js");
+    const {sectionFrame,sectionContours}=await import("./js/section-cut.js");
+    if(!await initCadCSG())throw Error("CAD Boolean kernel failed to initialize");
+    const box=(start,stop,priority)=>({shape:"box",start,stop,priority});
+    const a=box([-5,-5,-5],[5,5,5],10);
+    const b=box([-2,-2,-6],[2,2,6],20);
+    const c=box([3,-6,-6],[6,6,6],30);
+    const sheet=box([-4,-4,0],[4,4,0],100);
+    const cache=new CadPriorityCache(),parts=[a,b,c,sheet],before=JSON.stringify(parts);
+    const result=cache.resolve(parts);
+    const area=t=>{
+      const g=new THREE.BufferGeometry();
+      g.setAttribute("position",new THREE.BufferAttribute(t.positions,3));
+      g.setIndex(new THREE.BufferAttribute(t.indices,1));
+      const material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(g,material);
+      const plane=new THREE.Plane(new THREE.Vector3(0,0,1),0);
+      const cut=sectionContours([{mesh,flat:t.flat}],plane,sectionFrame(plane,20));
+      const p=new THREE.Vector3(),q=new THREE.Vector3(),r=new THREE.Vector3();
+      let sum=0;
+      for(let i=0;i<cut.triangles.length;i+=9){
+        p.fromArray(cut.triangles,i);q.fromArray(cut.triangles,i+3);r.fromArray(cut.triangles,i+6);
+        sum+=q.sub(p).cross(r.sub(p)).length()/2;
+      }
+      g.dispose();material.dispose();return sum;
+    };
+    const first=result.get(a),rebuilds=cache.rebuilds;
+    const cached=cache.resolve(structuredClone(parts));
+    const reuse=cache.rebuilds===rebuilds&&[...cached.values()][0].display===first.display;
+    const restored=cache.resolve([a]).get(a);
+    const wire=(d,priority)=>({shape:"wire",points:[[0,0,-10],[0,0,10]],wire_diameter:d,priority});
+    const jacket=wire(8,10),core=wire(4,20),wires=new CadPriorityCache().resolve([jacket,core]);
+    const outer=wires.get(jacket),inner=wires.get(core);
+    const same=box([-2,-2,-6],[2,2,6],10);
+    const equal=new CadPriorityCache().resolve([a,same]).get(a);
+    const complete=new CadPriorityCache().resolve([a,box([-6,-6,-6],[6,6,6],20)]).get(a);
+    return {resolved:first.resolved,error:first.error,area:area(first.display),raw:area(first.raw),reuse,
+      restored:!restored.resolved&&area(restored.display),unchanged:before===JSON.stringify(parts),
+      sheets:result.get(sheet).display.flat,core:area(inner.display),jacket:area(outer.display),
+      jacketResolved:outer.resolved,jacketError:outer.error,equal:!equal.resolved&&area(equal.display),
+      complete:complete.resolved&&complete.display.indices.length===0};
+  });
+  assert.equal(priority.error,null,JSON.stringify(priority));
+  assert.ok(priority.resolved&&Math.abs(priority.area-64)<1e-5,JSON.stringify(priority));
+  assert.equal(priority.raw,100);
+  assert.ok(priority.reuse&&priority.unchanged&&priority.sheets&&priority.complete,JSON.stringify(priority));
+  assert.equal(priority.restored,100);assert.equal(priority.equal,100);
+  assert.ok(priority.jacketResolved&&Math.abs(priority.jacket-3*priority.core)<.001,JSON.stringify(priority));
+  console.log("CAD priority Booleans, hollow wire sections, immutable input, visibility and cache: PASS");
   // Analytical section regressions: filled solid, hollow tube, and crossed sheet.
   const sectionGeometry=await page.evaluate(async()=>{
     const THREE=await import("three");

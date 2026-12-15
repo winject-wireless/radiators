@@ -6,7 +6,7 @@ const CACHE = "csxcad-CACHE_VERSION";
 // the openEMS build, and that must work offline too.
 const SHELL = [
   "./", "./index.html", "./help.html", "./app.css", "./manifest.webmanifest", "./icon.png", "./wordmark.png", "./app-icon-192.png", "./app-icon-512.png",
-  "./js/main.js", "./js/current-plane.js", "./js/params.js", "./js/schema.js", "./js/geometry.js",
+  "./js/main.js", "./js/current-plane.js", "./js/params.js", "./js/schema.js", "./js/geometry.js", "./js/cad-priority.js",
   "./js/checks.js", "./js/viewport.js", "./js/section-cut.js", "./js/camera-clip.js", "./js/platform.js", "./js/scriptcore.js", "./js/script-worker.js", "./js/code-editor.js",
   "./vendor/codemirror/lib/codemirror.js", "./vendor/codemirror/lib/codemirror.css", "./vendor/codemirror/mode/javascript/javascript.js",
   "./vendor/codemirror/addon/hint/show-hint.js", "./vendor/codemirror/addon/hint/show-hint.css", "./vendor/codemirror/addon/edit/closebrackets.js",
@@ -15,6 +15,7 @@ const SHELL = [
   "./vendor/openems/openems.js", "./vendor/openems/openems-core.js", "./vendor/openems/openems-post.js",
   "./vendor/openems/webgpu-worker.js", "./vendor/openems/openems-worker.js", "./vendor/openems/openems.mjs", "./vendor/openems/openems.wasm",
   "./vendor/openems/BUILD-INFO.txt",
+  "./vendor/manifold/manifold.js", "./vendor/manifold/manifold.wasm", "./vendor/manifold/LICENSE",
   "./vendor/three.module.min.js", "./vendor/addons/controls/OrbitControls.js", "./vendor/addons/environments/RoomEnvironment.js", "./vendor/addons/controls/TransformControls.js",
 ];
 const SHELL_PATHS = new Set(SHELL.map(p => p.replace(/^\.\//, "")));
