@@ -86,7 +86,7 @@ export function sectionContours(sources,plane,frame){
   };
   const rings=loops.map(loop=>({loop,area:Math.abs(THREE.ShapeUtils.area(loop)),parent:-1,depth:0})).sort((a,b)=>b.area-a.area);
   for(let i=0;i<rings.length;i++){
-    for(let j=i-1;j>=0;j--)if(contains(rings[j].loop,rings[i].loop[0])){
+    for(let j=i-1;j>=0;j--)if(rings[i].loop.every(p=>contains(rings[j].loop,p))){
       rings[i].parent=j;rings[i].depth=rings[j].depth+1;break;
     }
   }
