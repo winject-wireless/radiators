@@ -7,6 +7,8 @@ import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPort
 import { planeSegments, quadGridCoordinates } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
 import { sectionFrame, sectionContours, hatchedSectionMaterial } from "./section-cut.js";
+import { CadPriorityCache, initCadCSG } from "./cad-priority.js";
+export { initCadCSG };
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -208,6 +210,7 @@ export class Viewport {
     this.scene.add(this.camera);
 
     this.parts = new THREE.Group();
+    this.cadPriority = new CadPriorityCache();
     this.intersectionOutlines = new THREE.Group();
     this.overlays = new THREE.Group();
     this.radiation = new THREE.Group();
@@ -801,17 +804,21 @@ export class Viewport {
     // A script instance arrives as { __parts: [primitive…] }: all its pieces share one
     // group (one ref), so clicking any piece selects the whole object.
     const visibleParts=model.geometry.flatMap((g,i)=>g&&!model.hidden?.has(i)?(g.__parts||[g]):[]);
+    const resolvedCAD=this.cadPriority.resolve(visibleParts);
     model.geometry.forEach((g, index) => {
       if (!g) return; // unresolved parameters or a script still running; reported by the editor
       const group = new THREE.Group();
       for (const part of g.__parts || [g]) {
+        const cad=resolvedCAD.get(part);
         let t;
-        try { t = tessellate(part); } catch (e) { errors.push({ index, message: (g.__parts ? `${part.name}: ` : "") + e.message }); continue; }
+        try { t = cad?.display ?? tessellate(part); } catch (e) { errors.push({ index, message: (g.__parts ? `${part.name}: ` : "") + e.message }); continue; }
+        if(cad?.error)errors.push({index,message:(g.__parts ? `${part.name}: ` : "")+cad.error+" (unresolved preview)"});
+        if(!t.indices.length)continue; // fully replaced by a higher-priority solid
         // The welded geometry is useful for continuous silhouette normals;
         // cylinder caps use separate render vertices for a sharp 90° rim.
         const shape = part.shape ?? part.type;
         const welded = indexedGeometry(t);
-        const hardCaps = shape === "cylinder" || shape === "cylindrical_shell";
+        const hardCaps = !cad?.resolved && (shape === "cylinder" || shape === "cylindrical_shell");
         const geo = hardCaps ? indexedGeometry(tessellate(part, { hardCaps: true }))
           : shape === "box" ? welded.toNonIndexed() : welded;
         if (shape === "box") geo.computeVertexNormals();
@@ -820,7 +827,7 @@ export class Viewport {
         const alpha=materialOpacity(m);
         const opacity=this.options.xray?Math.min(alpha,.35):alpha;
         const translucent=opacity<1;
-        const interior=concentricWireInterior(part,visibleParts);
+        const interior=cad?.resolved?null:concentricWireInterior(part,visibleParts);
         if(interior&&interior.wire_diameter===part.wire_diameter){geo.dispose();if(welded!==geo)welded.dispose();continue;}
         if (!model.hidden?.has(index) && !translucent && !this.options.xray) {
           seamMeshes.push({ index, mesh: intersectionMesh(t) });
@@ -838,6 +845,7 @@ export class Viewport {
         });
         mat.userData.base = { transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite };
         const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.cadPriorityResolved=!!cad?.resolved;
         mesh.userData.sectionFlat=t.flat;
         mesh.userData.sectionSource=mesh.id;
         mesh.userData.sectionPriority=Number(part.priority??10);
@@ -864,7 +872,7 @@ export class Viewport {
         // Wire/helix surfaces represent smooth round conductors. Their
         // polygonal cross-section and bend rings are tessellation, not CAD
         // creases. Retain silhouettes and actual inter-object intersections.
-        if (opacity>0 && shape !== "wire" && shape !== "helix") {
+        if (opacity>0 && (cad?.resolved || shape !== "wire" && shape !== "helix")) {
           const edgeMat = new THREE.LineBasicMaterial({
             color: OUTLINE_COLOR, toneMapped: false, transparent: true,
             opacity: translucent ? Math.min(.38,opacity) : 1, depthWrite: false,
