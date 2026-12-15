@@ -84,12 +84,11 @@
       </button>
     </div>
     <div class="view-toolbar top-left">
-      <div class="seg toggles" role="group" aria-label="Show">
-        <button data-toggle="domain" aria-pressed="false" title="Simulation domain and mesh refinement boxes"><span class="control-label">Domain</span></button>
-        <button data-toggle="ports" aria-pressed="true" title="Ports"><span class="control-label">Ports</span></button>
-        <button data-toggle="grid" aria-pressed="true" title="Ground grid"><span class="control-label">Grid</span></button>
-        <button id="meshToggle" aria-pressed="false" title="Show actual FDTD mesh"><span class="control-label">Mesh</span></button>
-        <button data-toggle="xray" aria-pressed="false" title="Transparent solids"><span class="control-label">X-ray</span></button>
+      <div class="seg toggles canvas-icons" role="group" aria-label="Canvas visibility">
+        <button type="button" data-toggle="domain" aria-pressed="false" aria-label="Domain" title="Simulation domain and mesh refinement boxes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z M4 4l5 4h11 M9 8v12 M4 20l5-4h11 M16 4v4"/></svg></button>
+        <button type="button" data-toggle="grid" aria-pressed="true" aria-label="Grid" title="Ground grid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-5 9 5-9 11z M7.5 6.5l9 8 M16.5 6.5l-9 8 M5.5 12l9-5 M9 16.5l9-8"/></svg></button>
+        <button type="button" id="meshToggle" aria-pressed="false" aria-label="Mesh" title="Show actual FDTD mesh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3z M8 3v18 M13 3v18 M18 3v18 M3 8h18 M3 13h18 M3 18h18"/></svg></button>
+        <button type="button" data-toggle="xray" aria-pressed="false" aria-label="X-ray" title="Transparent solids"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21 8v9l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v9 M3 17l9-5 9 5 M12 3v9"/></svg></button>
       </div>
       <label id="caseWrap" class="case-select">
         <span>Case</span>
