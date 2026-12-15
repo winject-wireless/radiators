@@ -146,16 +146,11 @@ export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
   return group;
 }
 
-// Continuous matte lighting avoids jagged boundaries between discrete cel
-// bands while keeping the CAD palette, normals and outline rendering intact.
+// Five discrete light bands preserve the matte cel-shaded CAD identity
+// while reducing the contrast between adjacent bands.
 function toonRamp() {
-  const data = new Uint8Array(256);
-  for (let i = 0; i < data.length; i++) {
-    const t = i / (data.length - 1);
-    data[i] = Math.round(t <= 0.5 ? 72 + 166 * t : 155 + 200 * (t - 0.5));
-  }
-  const ramp = new THREE.DataTexture(data, data.length, 1, THREE.RedFormat);
-  ramp.minFilter = ramp.magFilter = THREE.LinearFilter;
+  const ramp = new THREE.DataTexture(new Uint8Array([72, 114, 155, 205, 255]), 5, 1, THREE.RedFormat);
+  ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
   ramp.generateMipmaps = false;
   ramp.needsUpdate = true;
   return ramp;
@@ -223,7 +218,7 @@ export class Viewport {
     this._basePanSpeed = this.controls.panSpeed;
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
-    // A camera-relative key and neutral fill keep curved surfaces legible.
+    // A camera-relative key and neutral fill keep the cel bands legible.
     this.toonRamp = toonRamp();
     this.outlineViewport = new THREE.Vector2(1, 1);
     this.outlineWidth = { value: 1.35 };
