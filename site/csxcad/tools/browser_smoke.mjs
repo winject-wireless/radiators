@@ -596,6 +596,19 @@ try {
   await page.waitForFunction(() => crossOriginIsolated && window.__csxcad?.viewport && document.querySelector("#sim .sim-controls"), { }, { timeout: 90000 });
   await assertDefaultIsometric(page);
   console.log("Desktop startup isometric projection: PASS");
+  // Resource settings belong to runner scheduling or native CI, not model preflight.
+  const resourceChecks=await page.evaluate(async fixture=>{
+    const {checkCase}=await import("./js/checks.js");
+    const baseline=checkCase(structuredClone(fixture));
+    return {baseline,variants:[{}, {cpus:2}, {memory_gib:5}, {cpus:0,memory_gib:0}, {cpus:2,memory_gib:5}].map(resources=>{
+      const cfg=structuredClone(fixture);
+      cfg.solver.resources=resources;
+      return checkCase(cfg);
+    })};
+  },dipoleFixture);
+  for(const checks of resourceChecks.variants)
+    assert.deepEqual(checks,resourceChecks.baseline,"solver.resources must not affect model checks");
+  console.log("Solver resource metadata does not affect model preflight: PASS");
   // Repair a thick imported current probe, then change its shared normal position.
   assert.equal(await page.evaluate(()=>window.__csxcad.state.doc.name),"Yagi 2.45 GHz");
   await page.waitForFunction(async()=>{
