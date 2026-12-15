@@ -118,3 +118,39 @@ export function hatchedSectionMaterial(color){
   m.customProgramCacheKey=()=>"section-hatch-v1";
   return m;
 }
+
+// Cut reconstructed native Yee cells directly: owner boundaries are not
+// necessarily closed surface groups, so independent contour filling would
+// lose material interfaces or invent holes. Each cell contributes at most
+// one convex polygon. No interior grid edges are drawn on the cap.
+export function pecCellSection(positions,corners,plane,frame){
+  const {n,u,v,eps}=frame,triangles=[];
+  const edges=[[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]];
+  for(let i=0;i<corners.length;i+=2){
+    const a=3*corners[i],b=3*corners[i+1];
+    const x=positions[a],y=positions[a+1],z=positions[a+2];
+    const dx=positions[b]-x,dy=positions[b+1]-y,dz=positions[b+2]-z;
+    const d0=n.x*x+n.y*y+n.z*z+plane.constant;
+    const sx=n.x*dx,sy=n.y*dy,sz=n.z*dz;
+    const min=d0+Math.min(0,sx)+Math.min(0,sy)+Math.min(0,sz);
+    const max=d0+Math.max(0,sx)+Math.max(0,sy)+Math.max(0,sz);
+    // On a grid-aligned cut choose the retained cell, not both neighbors.
+    if(min>eps||max<=eps)continue;
+    const p=Array.from({length:8},(_,k)=>new THREE.Vector3(x+(k&1?dx:0),y+(k&2?dy:0),z+(k&4?dz:0)));
+    const d=p.map(q=>{const t=plane.distanceToPoint(q);return Math.abs(t)<=eps?0:t;});
+    const hits=[];
+    const add=q=>{if(!hits.some(r=>r.distanceToSquared(q)<=eps*eps))hits.push(q);};
+    for(const [j,k] of edges){
+      if(d[j]===0)add(p[j]);
+      if(d[k]===0)add(p[k]);
+      if(d[j]*d[k]<0)add(p[j].clone().lerp(p[k],d[j]/(d[j]-d[k])));
+    }
+    if(hits.length<3)continue;
+    const center=hits.reduce((c,q)=>c.add(q),new THREE.Vector3()).multiplyScalar(1/hits.length);
+    const angle=q=>{const t=q.clone().sub(center);return Math.atan2(t.dot(v),t.dot(u));};
+    hits.sort((a,b)=>angle(a)-angle(b));
+    const push=q=>triangles.push(q.x-n.x*eps,q.y-n.y*eps,q.z-n.z*eps);
+    for(let j=1;j+1<hits.length;j++){push(hits[0]);push(hits[j]);push(hits[j+1]);}
+  }
+  return triangles;
+}

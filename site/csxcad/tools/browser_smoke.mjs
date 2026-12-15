@@ -1040,6 +1040,78 @@ try {
   assert.equal(priority.restored,100);assert.equal(priority.equal,100);
   assert.ok(priority.jacketResolved&&Math.abs(priority.jacket-3*priority.core)<.001,JSON.stringify(priority));
   console.log("CAD priority Booleans, hollow wire sections, immutable input, visibility and cache: PASS");
+  // Actual coax verification helix dimensions, including the two shorts
+  // and the port-generated physical materials at the rounded wire end.
+  const coaxJunction=await page.evaluate(async()=>{
+    const THREE=await import("three");
+    const {CadPriorityCache}=await import("./js/cad-priority.js");
+    const {coaxCADParts,buildCoaxPortOverlay}=await import("./js/viewport.js");
+    const {sectionFrame,sectionContours}=await import("./js/section-cut.js");
+    const points=[[0,0,15],[0,0,25],...Array.from({length:25},(_,i)=>[
+      15*Math.cos(i*Math.PI/12),-15*Math.sin(i*Math.PI/12),25+5*i/24]),[0,0,30],[0,0,40]];
+    // Exact endpoint coordinates, as in the saved fixture.
+    points[26]=[15,0,30];
+    const wire=(name,wire_diameter,priority,material)=>({name,shape:"wire",points,wire_diameter,priority,material});
+    const wires=[wire("jacket",5,10,"jacket"),wire("shield",3.5,20,"copper"),
+      wire("insulation",2.95,30,"pe"),wire("core",.9,40,"copper")];
+    const short=(name,z)=>({name,shape:"cylinder",start:[0,0,z],stop:[0,0,z+1],radius:1.75,priority:100,material:"copper"});
+    const load=short("load_short",40),rear=short("rear_short",-1);
+    const port={type:"coaxial",start:[0,0,0],stop:[0,0,15],propagation_direction:"z",inner_radius:.45,
+      outer_inner_radius:1.475,outer_radius:1.75,feed_shift_mm:2,measurement_shift_mm:8,
+      excite:true,priority:100,metal_material:"copper",dielectric_material:"pe"};
+    const parts=coaxCADParts(port),cache=new CadPriorityCache(),all=[...wires,load,rear,...parts];
+    const resolved=cache.resolve(all);
+    const area=(part,z)=>{
+      const t=resolved.get(part).display,g=new THREE.BufferGeometry();
+      g.setAttribute("position",new THREE.BufferAttribute(t.positions,3));g.setIndex(new THREE.BufferAttribute(t.indices,1));
+      const material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(g,material);
+      const plane=new THREE.Plane(new THREE.Vector3(0,0,1),-z);
+      const cut=sectionContours([{mesh}],plane,sectionFrame(plane,50));
+      const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();let sum=0;
+      for(let i=0;i<cut.triangles.length;i+=9){
+        a.fromArray(cut.triangles,i);b.fromArray(cut.triangles,i+3);c.fromArray(cut.triangles,i+6);
+        sum+=b.sub(a).cross(c.sub(a)).length()/2;
+      }
+      g.dispose();material.dispose();return sum;
+    };
+    const materials=new Map([["copper",{name:"copper",type:"pec",editor_color:"#b87333"}],
+      ["pe",{name:"pe",type:"dielectric",editor_color:"#e8dfbc",editor_opacity:.3}]]);
+    const overlay=buildCoaxPortOverlay(port,0xff4d5e,{parts,resolvedCAD:resolved,materials});
+    const colors=parts.map(p=>overlay.getObjectByName(p.name).material.color.getHexString());
+    const result={errors:all.map(p=>[p.name,resolved.get(p)?.error]).filter(x=>x[1]),
+      resolved:wires.map(w=>resolved.get(w).resolved),
+      feed:wires.map(w=>area(w,14.5)),load:wires.map(w=>area(w,40.5)),
+      short:area(load,40.5),portArea:parts.reduce((sum,p)=>sum+area(p,14.5),0),
+      colors,markerDepth:overlay.getObjectByName("coax-measurement").material.depthTest};
+    overlay.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    return result;
+  });
+  assert.deepEqual(coaxJunction.errors,[],JSON.stringify(coaxJunction));
+  assert.ok(coaxJunction.resolved.every(Boolean),JSON.stringify(coaxJunction));
+  for(const end of [coaxJunction.feed,coaxJunction.load]){
+    assert.ok(end[0]>0&&end.slice(1).every(a=>a<.002),JSON.stringify(coaxJunction));
+  }
+  assert.ok(Math.abs(coaxJunction.short-coaxJunction.portArea)<.001&&coaxJunction.short>9,JSON.stringify(coaxJunction));
+  assert.deepEqual(coaxJunction.colors,["b87333","b87333","e8dfbc"]);
+  assert.ok(coaxJunction.markerDepth);
+  console.log("Coax helix feed and load-short priority-resolved sections: PASS");
+  const cellCut=await page.evaluate(async()=>{
+    const T=await import("three");
+    const {sectionFrame,pecCellSection}=await import("./js/section-cut.js");
+    const positions=new Float32Array([0,0,0,1,1,1,1,0,0,3,1,1]);
+    const plane=new T.Plane(new T.Vector3(0,0,1),-.5),frame=sectionFrame(plane,4);
+    const area=tri=>{
+      const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();let sum=0;
+      for(let i=0;i<tri.length;i+=9){
+        a.fromArray(tri,i);b.fromArray(tri,i+3);c.fromArray(tri,i+6);
+        sum+=b.sub(a).cross(c.sub(a)).length()/2;
+      }
+      return sum;
+    };
+    const cut=(indices,p=plane)=>area(pecCellSection(positions,indices,p,sectionFrame(p,4)));
+    return [cut([0,1]),cut([2,3]),cut([0,1,2,3]),cut([0,1,2,3],new T.Plane(new T.Vector3(1,0,0),-1))];
+  });
+  assert.deepEqual(cellCut,[1,2,3,1],"Adjacent PEC cells retain their own cross-sectional areas, including grid-aligned cuts");
   // Analytical section regressions: filled solid, hollow tube, and crossed sheet.
   const sectionGeometry=await page.evaluate(async()=>{
     const THREE=await import("three");
@@ -1130,6 +1202,26 @@ try {
     window.__csxcad.viewport.sectionCuts.children.some(o=>o.name==="section-intersection-line"));
   assert.ok(await page.evaluate(()=>window.__csxcad.viewport.sectionCuts.children.filter(o=>o.name==="section-hatched-cap")
     .every(o=>!o.material.transparent&&o.material.opacity===1&&o.material.depthWrite)));
+  const pecCutColors=await page.evaluate(async()=>{
+    const v=window.__csxcad.viewport,data=v._pecSectionData;
+    const g=data?.groups.find(g=>g.owner>=0&&g.cellCorners?.length);
+    if(!g)return {available:false};
+    const p=data.positions,a=g.cellCorners[0]*3,b=g.cellCorners[1]*3;
+    const point=[0,1,2].map(i=>(p[a+i]+p[b+i])/2);
+    const has=color=>v.sectionCuts.children.some(o=>o.name==="section-hatched-cap"&&o.renderOrder===26&&o.material.color.getHexString()===color);
+    const redraw=()=>v._refreshSectionCuts();
+    const original=g.color;
+    v.setSectionPlane({enabled:true,point,azimuth:0,elevation:90});
+    redraw();const initial=has(original.slice(1).toLowerCase());
+    v.setPECColor(g.key,"#fe03a7");redraw();
+    const recolor=has("fe03a7");
+    v.setPECVisibility(new Set([g.owner]));redraw();const hidden=!has("fe03a7");
+    v.setPECVisibility(new Set());v.setPECColor(g.key,original);redraw();
+    return {available:true,initial,recolor,hidden};
+  });
+  assert.deepEqual(pecCutColors,{available:true,initial:true,recolor:true,hidden:true},"Native PEC section colors follow surface owners and visibility");
+  await page.locator("#cutReset").click();
+  await page.locator('[data-cut-preset="YZ"]').click();
   await page.locator("#cutX").fill("3.5");
   const cutState=()=>page.evaluate(()=>{
     const v=window.__csxcad.viewport;

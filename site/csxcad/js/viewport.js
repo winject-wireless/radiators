@@ -6,7 +6,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { tessellate, transformer, intersectionMesh, modelIntersections, coaxPortSpec, worldPort, worldRefinement, materialOpacity, concentricWireInterior } from "./geometry.js";
 import { planeSegments, quadGridCoordinates } from "./sim/radiation.js";
 import { cameraClipPlan } from "./camera-clip.js";
-import { sectionFrame, sectionContours, hatchedSectionMaterial } from "./section-cut.js";
+import { sectionFrame, sectionContours, hatchedSectionMaterial, pecCellSection } from "./section-cut.js";
 import { CadPriorityCache, initCadCSG } from "./cad-priority.js";
 export { initCadCSG };
 
@@ -98,24 +98,45 @@ export function buildLumpedPortOverlay(p, color) {
   return group;
 }
 
-// Port-generated coax is rendered from the same radii as native openEMS.
-export function buildCoaxPortOverlay(p, color) {
+// Port-generated physical solids join the CAD-only priority resolver.
+// Air without a material is not a physical dielectric primitive.
+export function coaxCADParts(p){
+  const c=coaxPortSpec(p),priority=Math.trunc(Number(p.priority??5));
+  const base={start:c.a,stop:c.b,priority,material:p.metal_material};
+  return [
+    { ...base,name:"coax-center",shape:"cylinder",radius:c.ri },
+    { ...base,name:"coax-shield",shape:"cylindrical_shell",radius:(c.ro+c.rs)/2,thickness:c.rs-c.ro },
+    { ...base,name:"coax-dielectric",shape:"cylindrical_shell",radius:(c.ri+c.ro)/2,thickness:c.ro-c.ri,
+      material:p.dielectric_material,priority:priority-1 }
+  ];
+}
+
+export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
   const group=new THREE.Group();
-  let c;try{c=coaxPortSpec(p);}catch{return group;}
-  const primitive=(name,shape,rad,thickness,material)=>{
-    const geo=indexedGeometry(tessellate({shape,start:c.a,stop:c.b,radius:rad,thickness},{hardCaps:true}));
-    const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial(material));
-    mesh.name=name;mesh.userData.sectionSolid=true;group.add(mesh);
+  let c;try{c=coaxPortSpec(p);parts??=coaxCADParts(p);}catch{return group;}
+  const primitive=(part,fallback)=>{
+    const cad=resolvedCAD?.get(part);
+    const t=cad?.display??tessellate(part,{hardCaps:true});
+    if(!t.indices.length)return;
+    const geo=indexedGeometry(t),m=materials?.get(part.material);
+    const physical=part.name!=="coax-dielectric"||!!p.dielectric_material;
+    const opacity=m?materialOpacity(m):fallback.opacity??1;
+    const material=new THREE.MeshBasicMaterial(m?{
+      color:materialColor(m),transparent:opacity<1,opacity,depthWrite:opacity===1,side:THREE.DoubleSide
+    }:fallback);
+    const mesh=new THREE.Mesh(geo,material);
+    mesh.name=part.name;mesh.userData.sectionSolid=physical;
+    mesh.userData.sectionPriority=part.priority;
+    mesh.userData.cadPriorityResolved=!!cad?.resolved;
+    group.add(mesh);
   };
-  primitive("coax-center","cylinder",c.ri,undefined,{color:0xd8a368});
-  primitive("coax-shield","cylindrical_shell",(c.ro+c.rs)/2,c.rs-c.ro,
-    {color:0x94a3b8,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
-  primitive("coax-dielectric","cylindrical_shell",(c.ri+c.ro)/2,c.ro-c.ri,
-    {color:0x60a5fa,transparent:true,opacity:p.dielectric_material?0.18:0.08,depthWrite:false,side:THREE.DoubleSide});
+  primitive(parts[0],{color:0xd8a368});
+  primitive(parts[1],{color:0x94a3b8,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
+  primitive(parts[2],{color:0x60a5fa,transparent:true,opacity:p.dielectric_material?0.18:0.08,depthWrite:false,side:THREE.DoubleSide});
   const normal=new THREE.Vector3().setComponent(c.axis,1);
   const ring=(name,position,tint)=>{
     const mesh=new THREE.Mesh(new THREE.RingGeometry(c.ri,c.ro,64),new THREE.MeshBasicMaterial({
-      color:tint,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false,depthTest:false
+      color:tint,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false,depthTest:true
     }));
     mesh.name=name;mesh.position.set(...c.a).setComponent(c.axis,position);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);mesh.renderOrder=5;group.add(mesh);
@@ -489,8 +510,7 @@ export class Viewport {
     }
     if(!this.sectionEnabled)return;
     const frame=sectionFrame(this.sectionPlane,this.bounds.getSize(new THREE.Vector3()).length()||1);
-    const add=(sources,color,order=24)=>{
-      const {triangles,lines}=sectionContours(sources,this.sectionPlane,frame);
+    const addCut=({triangles=[],lines=[]},color,order=24)=>{
       if(triangles.length){
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
@@ -508,6 +528,7 @@ export class Viewport {
         this.sectionCuts.add(edge);
       }
     };
+    const add=(sources,color,order=24)=>addCut(sectionContours(sources,this.sectionPlane,frame),color,order);
     const cadSections=[];
     if(this.parts.visible)for(const group of this.parts.children){
       if(!group.visible)continue;
@@ -523,27 +544,60 @@ export class Viewport {
         cadSections.push({list,color:mesh.material.color,priority:mesh.userData.sectionPriority??10});
       }
     }
-    // Equal-depth overlapping caps follow the same ascending priority as the model.
-    cadSections.sort((a,b)=>a.priority-b.priority);
-    for(const {list,color} of cadSections)add(list,color);
     for(const group of this.overlays.children)if(group.visible&&group.userData.overlay==="ports"){
       group.traverse(mesh=>{
-        if(mesh.visible&&mesh.userData.sectionSolid)add([{mesh}],mesh.material.color);
+        if(mesh.visible&&mesh.userData.sectionSolid)cadSections.push({
+          list:[{mesh}],color:mesh.material.color,priority:mesh.userData.sectionPriority??5
+        });
       });
     }
+    // One priority order for both explicit CAD geometry and physical port solids.
+    cadSections.sort((a,b)=>a.priority-b.priority);
+    for(const {list,color} of cadSections)add(list,color);
     if(this.pecView.visible){
       const mesh=this.pecView.getObjectByName("native-pec-volume");
-      if(mesh?.visible)add([{mesh}],0x38b9d0,26);
+      if(mesh?.visible){
+        const {positions,groups}=this._pecSectionData??{};
+        if(positions&&groups?.some(g=>g.cellCorners?.length)){
+          for(const g of groups){
+            if(this._pecSectionHidden?.has(g.owner)||!g.cellCorners?.length)continue;
+            const triangles=pecCellSection(positions,g.cellCorners,this.sectionPlane,frame);
+            addCut({triangles},g.color,26);
+          }
+          // Retain the true exposed surface/sheet intersections; internal
+          // cell triangulation is never drawn as an outline.
+          const {lines}=sectionContours([{mesh}],this.sectionPlane,frame);
+          addCut({lines},0x9ca3af,26);
+        }else{
+          // Standalone sheets or older preview data: preserve visible
+          // owner colors rather than inventing a single global cyan cap.
+          const indices=mesh.geometry.index;
+          for(const range of mesh.geometry.groups){
+            const material=mesh.material[range.materialIndex];
+            if(!material?.visible)continue;
+            const geometry=new THREE.BufferGeometry();
+            geometry.setAttribute("position",mesh.geometry.getAttribute("position"));
+            geometry.setIndex(new THREE.BufferAttribute(indices.array.slice(range.start,range.start+range.count),1));
+            geometry.userData.sectionSheets=mesh.geometry.userData.sectionSheets?.slice(range.start/3,(range.start+range.count)/3);
+            const part=new THREE.Mesh(geometry,material);
+            part.matrixAutoUpdate=false;part.matrix.copy(mesh.matrixWorld);
+            add([{mesh:part}],material.color,26);
+            geometry.dispose();
+          }
+        }
+      }
     }
   }
 
   setPECGeometry(data){
+    this._pecSectionData=null;
     for(const child of [...this.pecView.children]){
       this.pecView.remove(child);child.geometry.dispose();
       for(const m of [].concat(child.material))m.dispose();
     }
     if(data?.indices.length){
-      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets}];
+      const groups=data.ownership?.groups??[{owner:-1,color:"#38b9d0",edges:data.indices,triangles:data.volume?.triangles,wire:data.volume?.wire,sectionSheets:data.volume?.sectionSheets,cellCorners:data.volume?.cellCorners}];
+      this._pecSectionData={positions:data.positions,groups:groups.map(g=>({owner:g.owner,key:g.key,color:g.color,cellCorners:g.cellCorners}))};
       const add=(key,name,create,material)=>{
         const count=groups.reduce((n,g)=>n+(g[key]?.length??0),0);
         if(!count)return;
@@ -571,6 +625,8 @@ export class Viewport {
   }
 
   setPECColor(key,color){
+    for(const g of this._pecSectionData?.groups??[])if(g.key===key)g.color=color;
+    this._sectionCutsDirty=true;
     for(const child of this.pecView.children)for(const m of [].concat(child.material))if(m.userData.pecGroup===key){
       m.color.set(color);if(child.name==="native-pec-cell-grid")m.color.multiplyScalar(.65);
     }
@@ -578,6 +634,9 @@ export class Viewport {
   }
 
   setPECVisibility(hidden){
+    const previous=this._pecSectionHidden??new Set();
+    if(previous.size!==hidden.size||[...hidden].some(k=>!previous.has(k)))this._sectionCutsDirty=true;
+    this._pecSectionHidden=new Set(hidden);
     for(const child of this.pecView.children)for(const m of [].concat(child.material)){
       const visible=!hidden.has(m.userData.pecOwner);
       if(m.visible!==visible)this._sectionCutsDirty=true;
@@ -804,7 +863,15 @@ export class Viewport {
     // A script instance arrives as { __parts: [primitive…] }: all its pieces share one
     // group (one ref), so clicking any piece selects the whole object.
     const visibleParts=model.geometry.flatMap((g,i)=>g&&!model.hidden?.has(i)?(g.__parts||[g]):[]);
-    const resolvedCAD=this.cadPriority.resolve(visibleParts);
+    const coaxParts=new Map();
+    for(const [index,local] of (model.ports||[]).entries()){
+      try{
+        const p=worldPort(local);
+        if(p.type==="coaxial")coaxParts.set(index,coaxCADParts(p));
+      }catch{/* invalid ports are reported by preflight */}
+    }
+    const portSolids=[...coaxParts.values()].flat().filter(part=>part.name!=="coax-dielectric"||part.material);
+    const resolvedCAD=this.cadPriority.resolve([...visibleParts,...portSolids]);
     model.geometry.forEach((g, index) => {
       if (!g) return; // unresolved parameters or a script still running; reported by the editor
       const group = new THREE.Group();
@@ -945,7 +1012,7 @@ export class Viewport {
       const color = p.excite ? 0xff4d5e : 0xff9aa6;
       const lumped = p.type === "lumped" || p.type === "lumped_port";
       const coax = p.type === "coaxial";
-      const group = lumped ? buildLumpedPortOverlay(p, color) : coax ? buildCoaxPortOverlay(p,color) : new THREE.Group();
+      const group = lumped ? buildLumpedPortOverlay(p, color) : coax ? buildCoaxPortOverlay(p,color,{parts:coaxParts.get(index),resolvedCAD,materials:mats}) : new THREE.Group();
       const lo = a.clone().min(b), hi = a.clone().max(b);
       const size = hi.clone().sub(lo);
       if (!lumped && !coax && (size.x || size.y || size.z)) {
