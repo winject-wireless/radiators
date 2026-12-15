@@ -118,8 +118,10 @@ export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
     const cad=resolvedCAD?.get(part);
     const t=cad?.display??tessellate(part,{hardCaps:true});
     if(!t.indices.length)return;
-    const geo=indexedGeometry(t),m=materials?.get(part.material);
     const physical=part.name!=="coax-dielectric"||!!p.dielectric_material;
+    // An air-filled annulus is empty space, not a blue CAD solid.
+    if(!physical)return;
+    const geo=indexedGeometry(t),m=materials?.get(part.material);
     const opacity=m?materialOpacity(m):fallback.opacity??1;
     const material=new THREE.MeshBasicMaterial(m?{
       color:materialColor(m),transparent:opacity<1,opacity,depthWrite:opacity===1,side:THREE.DoubleSide
@@ -131,14 +133,14 @@ export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
     group.add(mesh);
   };
   primitive(parts[0],{color:0xd8a368});
-  primitive(parts[1],{color:0x94a3b8,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
-  primitive(parts[2],{color:0x60a5fa,transparent:true,opacity:p.dielectric_material?0.18:0.08,depthWrite:false,side:THREE.DoubleSide});
+  primitive(parts[1],{color:0xd8a368});
+  primitive(parts[2],{color:0xd1d5db,transparent:true,opacity:.18,depthWrite:false,side:THREE.DoubleSide});
   const normal=new THREE.Vector3().setComponent(c.axis,1);
   const ring=(name,position,tint)=>{
     const mesh=new THREE.Mesh(new THREE.RingGeometry(c.ri,c.ro,64),new THREE.MeshBasicMaterial({
       color:tint,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false,depthTest:true
     }));
-    mesh.name=name;mesh.position.set(...c.a).setComponent(c.axis,position);
+    mesh.name=name;mesh.userData.coaxDiagnosticPlane=true;mesh.position.set(...c.a).setComponent(c.axis,position);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);mesh.renderOrder=5;group.add(mesh);
   };
   if(p.excite??p.enabled??false)ring("coax-excitation",c.feedPosition,color);
@@ -483,6 +485,9 @@ export class Viewport {
     const planes=this.sectionEnabled?[this.sectionPlane]:null;
     const apply=root=>root.traverse(o=>{
       if(!o.material)return;
+      // Diagnostic planes are not material volumes. In a section their
+      // intersection is drawn as a line, never as a translucent filled ring.
+      if(o.userData.coaxDiagnosticPlane)o.visible=!this.sectionEnabled;
       // Expanded silhouette hulls would leave a false surface at the cut.
       if(o.userData.outlineHull)o.visible=!this.sectionEnabled;
       for(const m of [].concat(o.material)){
@@ -510,7 +515,7 @@ export class Viewport {
     }
     if(!this.sectionEnabled)return;
     const frame=sectionFrame(this.sectionPlane,this.bounds.getSize(new THREE.Vector3()).length()||1);
-    const addCut=({triangles=[],lines=[]},color,order=24)=>{
+    const addCut=({triangles=[],lines=[]},color,order=24,lineColor=null)=>{
       if(triangles.length){
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
@@ -522,7 +527,7 @@ export class Viewport {
         const g=new THREE.BufferGeometry();
         g.setAttribute("position",new THREE.Float32BufferAttribute(lines,3));
         const edge=new THREE.LineSegments(g,new THREE.LineBasicMaterial({
-          color:css("--text")||"#283341",depthWrite:false,toneMapped:false
+          color:lineColor??(css("--text")||"#283341"),depthWrite:false,toneMapped:false
         }));
         edge.name="section-intersection-line";edge.renderOrder=order+1;edge.raycast=()=>{};
         this.sectionCuts.add(edge);
@@ -549,6 +554,10 @@ export class Viewport {
         if(mesh.visible&&mesh.userData.sectionSolid)cadSections.push({
           list:[{mesh}],color:mesh.material.color,priority:mesh.userData.sectionPriority??5
         });
+        if(mesh.userData.coaxDiagnosticPlane){
+          const {lines}=sectionContours([{mesh,flat:true}],this.sectionPlane,frame);
+          addCut({lines},mesh.material.color,28,mesh.material.color);
+        }
       });
     }
     // One priority order for both explicit CAD geometry and physical port solids.
