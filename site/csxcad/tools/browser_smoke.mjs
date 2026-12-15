@@ -1295,7 +1295,15 @@ try {
   // The active PEC overlay must remain visible for the following section tests.
   await page.locator("#meshDetails > summary").click();
   assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.pecView.visible&&v.parts.visible;}));
-  // Select the actual sphere in the canvas, not a toolbar action.
+  const sectionSummary=page.locator("#sectionDetails > summary");
+  const sectionExpanded=await page.locator("#sectionTools").boundingBox();
+  await sectionSummary.click();
+  const sectionMinimized=await page.locator("#sectionTools").boundingBox();
+  assert.ok(sectionMinimized.height<sectionExpanded.height&&sectionMinimized.width<sectionExpanded.width);
+  assert.equal(await page.locator("#cutX").isVisible(),false);
+  assert.equal(await page.locator("#sectionToggle").getAttribute("aria-pressed"),"true");
+  assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.sectionEnabled&&v.sectionSphere.visible&&v.pecView.visible&&v.parts.visible;}));
+  // Select the actual sphere in the canvas with both control boxes minimized.
   await page.waitForTimeout(100);
   const pointPixel=await page.evaluate(()=>{
     const v=window.__csxcad.viewport,r=v.renderer.domElement.getBoundingClientRect();
@@ -1314,6 +1322,9 @@ try {
     v.sectionGizmo.dispatchEvent({type:"objectChange"});
   });
   assert.deepEqual(await page.evaluate(()=>window.__csxcad.viewport.sectionPoint.toArray()),[2,3,4]);
+  await sectionSummary.click();
+  assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.sectionSelected&&v.sectionGizmo.object===v.sectionPivot&&v.sectionGizmo.enabled;}));
+  assert.equal(await page.locator("#cutX").inputValue(),"2");
   assert.equal(await page.locator("#cutY").inputValue(),"3");
   assert.equal(await page.locator("#cutZ").inputValue(),"4");
   await page.locator("#cutReset").click();
@@ -1363,6 +1374,11 @@ try {
   await page.locator("#cutElevation").evaluate(el=>{el.value="30";el.dispatchEvent(new Event("input",{bubbles:true}));});
   cut=await cutState();
   assert.ok(Math.abs(cut.normal[0]-Math.sqrt(3)/2)<1e-9&&Math.abs(cut.normal[2]-.5)<1e-9);
+  await sectionSummary.click();
+  assert.deepEqual(await cutState(),cut,"Minimizing must not alter CAD or PEC clipping");
+  await sectionSummary.click();
+  assert.equal(await page.locator("#cutElevation").inputValue(),"30");
+  assert.equal(await page.locator("#cutX").inputValue(),"3.5");
   await page.locator("#cutFlip").click();
   assert.ok((await cutState()).normal[0]<0);
   await page.locator("#cutShowPlane").check();
