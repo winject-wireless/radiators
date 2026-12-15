@@ -1349,11 +1349,11 @@ function syncPECView(){
   if(!progress){
     progress=h("progress",{id:"pecProgress","aria-label":"PEC generation progress",hidden:true});
     progress.style.cssText="width:100%;height:.55rem;";
-    readout.after(progress);
+    $("meshTools").append(progress);
   }
   progress.hidden=!generating;
   let legend=$("pecLegend");
-  if(!legend){legend=h("div",{id:"pecLegend",class:"mesh-readout"});progress.after(legend);}
+  if(!legend){legend=h("div",{id:"pecLegend",class:"mesh-readout"});readout.after(legend);}
   legend.hidden=!data||mode==="cad";
   if(pecLegendData!==data){
     pecLegendData=data;legend.replaceChildren();
