@@ -1035,9 +1035,15 @@ try {
   const pecRunning=await page.locator("#pecGenerate").evaluate(button=>{
     button.click();
     const progress=document.querySelector("#pecProgress");
-    return {disabled:button.disabled,visible:!!progress&&!progress.hidden&&progress.getBoundingClientRect().height>0,indeterminate:!!progress&&!progress.hasAttribute("value"),readout:document.querySelector("#pecReadout").textContent};
+    const details=document.querySelector("#meshDetails");
+    const visible=()=>!!progress&&!progress.hidden&&progress.getBoundingClientRect().height>0;
+    const expandedVisible=visible();
+    details.open=false;
+    const minimizedVisible=visible();
+    details.open=true;
+    return {disabled:button.disabled,visible:expandedVisible,minimizedVisible,indeterminate:!!progress&&!progress.hasAttribute("value"),readout:document.querySelector("#pecReadout").textContent};
   });
-  assert.deepEqual(pecRunning,{disabled:true,visible:true,indeterminate:true,readout:"Generating PEC…"});
+  assert.deepEqual(pecRunning,{disabled:true,visible:true,minimizedVisible:true,indeterminate:true,readout:"Generating PEC…"});
   await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled&&document.querySelector("#pecProgress").hidden,{}, {timeout:120000});
   assert.equal(await page.locator("#pecProgress").isVisible(),false);
   assert.match(await page.locator("#pecReadout").textContent(),/[1-9][0-9,]* native PEC edges/);
@@ -1285,6 +1291,10 @@ try {
     return v.sectionSphere.visible&&!v.sectionSelected&&!v.sectionGizmo.object&&
       document.querySelector("#sectionTools").parentElement.classList.contains("viewport-wrap");
   }));
+  // Minimize the mesh controls so the overlay cannot intercept the sphere click.
+  // The active PEC overlay must remain visible for the following section tests.
+  await page.locator("#meshDetails > summary").click();
+  assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.pecView.visible&&v.parts.visible;}));
   // Select the actual sphere in the canvas, not a toolbar action.
   await page.waitForTimeout(100);
   const pointPixel=await page.evaluate(()=>{
@@ -1359,6 +1369,7 @@ try {
   assert.equal((await cutState()).outline,true);
   await page.locator("#cutShowPlane").uncheck();
   assert.equal((await cutState()).outline,false);
+  await page.locator("#meshDetails > summary").click();
   await page.locator("#pecMode").selectOption("edges");
   assert.ok(await page.evaluate(()=>{const v=window.__csxcad.viewport;return v.pecView.getObjectByName("native-pec-edges").visible&&!v.pecView.getObjectByName("native-pec-volume").visible;}));
   await page.locator("#pecMode").selectOption("pec");
