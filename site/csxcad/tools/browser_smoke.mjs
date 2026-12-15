@@ -1020,8 +1020,15 @@ try {
   // Exercise the real WASM PEC dump, its decoder and indexed viewport geometry.
   await page.locator("#meshToggle").click();
   assert.equal(await page.locator("#pecGenerate").isEnabled(),true);
-  await page.locator("#pecGenerate").click();
-  await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled,{}, {timeout:120000});
+  // Capture the synchronous running state before the asynchronous solver can finish.
+  const pecRunning=await page.locator("#pecGenerate").evaluate(button=>{
+    button.click();
+    const progress=document.querySelector("#pecProgress");
+    return {disabled:button.disabled,visible:!!progress&&!progress.hidden&&progress.getBoundingClientRect().height>0,indeterminate:!!progress&&!progress.hasAttribute("value"),readout:document.querySelector("#pecReadout").textContent};
+  });
+  assert.deepEqual(pecRunning,{disabled:true,visible:true,indeterminate:true,readout:"Generating PEC…"});
+  await page.waitForFunction(()=>!document.querySelector("#pecMode").disabled&&document.querySelector("#pecProgress").hidden,{}, {timeout:120000});
+  assert.equal(await page.locator("#pecProgress").isVisible(),false);
   assert.match(await page.locator("#pecReadout").textContent(),/[1-9][0-9,]* native PEC edges/);
   const nativePEC=await page.evaluate(()=>{
     const v=window.__csxcad.viewport,g=v.pecView.getObjectByName("native-pec-edges")?.geometry;
@@ -2167,7 +2174,8 @@ try {
     assert.equal(await child.evaluate(e=>e.open),true);
     assert.equal(await mobilePage.evaluate(()=>window.__csxcad.state.doc.geometry.length),4);
     await mobilePage.locator('#panelMesh .sheet-close').click();
-    const render=await mobilePage.evaluate(()=>{
+    const render=await mobilePage.evaluate(async()=>{
+      const {NearestFilter}=await import("three");
       const v=window.__csxcad.viewport;
       v.setSelection(null);v.scene.updateMatrixWorld(true);
       return v.parts.children.map((g,i)=>{
@@ -2186,13 +2194,18 @@ try {
         return {z:[bb.min.z,bb.max.z],visible:g.visible,opaque:!mesh.material.transparent&&mesh.material.opacity===1&&mesh.material.depthWrite,
           front:mesh.material.side===0,hit:hit?.point.x??null,
           toon:mesh.material.isMeshToonMaterial===true,flatCap,smoothWall,
+          celRamp:mesh.material.gradientMap?.minFilter===NearestFilter &&
+            mesh.material.gradientMap?.magFilter===NearestFilter &&
+            mesh.material.gradientMap.image.width===5 &&
+            mesh.material.gradientMap.image.height===1 &&
+            Array.from(mesh.material.gradientMap.image.data).join(",")==="72,114,155,205,255",
           outline:g.children.some(o=>o.userData.outlineHull&&o.visible),
           edges:g.children.some(o=>o.isLineSegments&&o.geometry.type==="EdgesGeometry")};
       });
     });
     assert.deepEqual(render.map(r=>r.z.map(z=>Math.round(z*1e6)/1e6)),[[4,34],[-32,-2],[2,4],[-2,0]]);
     assert.ok(render.every(r=>r.visible&&r.opaque&&r.front&&r.hit>0),"Closed metal shells must expose their near faces");
-    assert.ok(render.every(r=>r.toon&&r.outline&&r.edges),"CAD solids must have cel shading and outlines");
+    assert.ok(render.every(r=>r.toon&&r.celRamp&&r.outline&&r.edges),"CAD solids must have five-level cel shading and outlines");
     assert.ok(render.slice(0,2).every(r=>r.flatCap&&r.smoothWall),"Shell cap and wall normals must remain separate");
     // A close mobile dolly must not slice the shell/cap assembly. The depth
     // planner backs the physical eye away and compensates with lens zoom;

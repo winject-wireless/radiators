@@ -148,10 +148,10 @@ export function buildCoaxPortOverlay(p,color,{parts,resolvedCAD,materials}={}){
   return group;
 }
 
-// A nearest-filtered ramp produces three discrete light bands without
-// specular highlights. Outline weight is adapted to the projected model size.
+// Five discrete light bands preserve the matte cel-shaded CAD identity
+// while reducing the contrast between adjacent bands.
 function toonRamp() {
-  const ramp = new THREE.DataTexture(new Uint8Array([72, 155, 255]), 3, 1, THREE.RedFormat);
+  const ramp = new THREE.DataTexture(new Uint8Array([72, 114, 155, 205, 255]), 5, 1, THREE.RedFormat);
   ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
   ramp.generateMipmaps = false;
   ramp.needsUpdate = true;

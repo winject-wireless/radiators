@@ -10,7 +10,7 @@ import { SHAPES, MATERIALS, PORTS, BOUNDARIES, STARTER } from "./schema.js";
 import { currentDirection, currentPlaneAxis, currentPlaneLinked, setCurrentPosition, setCurrentDirection, moveCurrentCorner } from "./current-plane.js";
 import { checkCase } from "./checks.js";
 import { upgradeTextarea } from "./code-editor.js";
-import { renderRunPanel, renderRunnersTab, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewUnavailableReason } from "./sim/panel.js";
+import { renderRunPanel, renderRunnersTab, resultFor, clearResults, renderResults, caseRunState, restoreResults, syncSweepDownload, saveLocalProject, listLocalProjects, deleteLocalProject, importResultArchive, importResultFile, seedExampleResult, clearResultCache, resultCacheUsage, validateMesh, pecPreviewUnavailableReason, pecPreviewInProgress } from "./sim/panel.js";
 import { ARG_TYPES, SCRIPT_TEMPLATE, SCRIPT_NAME, SCRIPT_LIMITS, BUILTIN_SCRIPTS, isBuiltinScript, scriptSource,
   normalizeSpec, prepareArgs, normalizeObjects, isScriptInstance } from "./scriptcore.js";
 import { solverBounds, displayBounds, transformer, rotationMatrix, coaxCharacteristicOhm, gridTransform, worldPort, worldRefinement, portBounds } from "./geometry.js";
@@ -1331,12 +1331,13 @@ function syncPECView(){
     if(!pecPreview)$("pecMode").value="cad";
   }
   const data=pecPreview?.data??null,mode=data?$("pecMode").value:"cad";
-  const blocked=c.config?pecPreviewUnavailableReason(c):"No valid case configuration";
+  const generating=pecPreviewInProgress();
+  const blocked=generating?"PEC generation in progress":c.config?pecPreviewUnavailableReason(c):"No valid case configuration";
   $("pecGenerate").disabled=!!blocked;
   $("pecGenerate").title=blocked||"Generate native PEC without time stepping";
   $("pecMode").disabled=!data;
   const hidden=state.hidden,hiddenPorts=state.hiddenPorts;
-  $("pecReadout").textContent=data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · "+data.backend+(hidden.size||hiddenPorts.size?" · visible objects":""):
+  $("pecReadout").textContent=generating?"Generating PEC…":data?data.volume.cellCount.toLocaleString()+" complete PEC cells · "+data.lineCount.toLocaleString()+" native PEC edges · "+data.backend+(hidden.size||hiddenPorts.size?" · visible objects":""):
     blocked?"PEC unavailable · "+blocked:"No PEC preview";
   if(viewport){
     if(displayedPEC!==data){viewport.setPECGeometry(data);displayedPEC=data;}
@@ -1344,8 +1345,15 @@ function syncPECView(){
     viewport.setPECMode(mode);
   }
   const readout=$("pecReadout");
+  let progress=$("pecProgress");
+  if(!progress){
+    progress=h("progress",{id:"pecProgress","aria-label":"PEC generation progress",hidden:true});
+    progress.style.cssText="width:100%;height:.55rem;";
+    readout.after(progress);
+  }
+  progress.hidden=!generating;
   let legend=$("pecLegend");
-  if(!legend){legend=h("div",{id:"pecLegend",class:"mesh-readout"});readout.after(legend);}
+  if(!legend){legend=h("div",{id:"pecLegend",class:"mesh-readout"});progress.after(legend);}
   legend.hidden=!data||mode==="cad";
   if(pecLegendData!==data){
     pecLegendData=data;legend.replaceChildren();
