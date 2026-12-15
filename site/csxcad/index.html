@@ -98,6 +98,8 @@
         <span>Pattern</span><select id="patternSelect" aria-label="Radiation pattern frequency"></select>
       </label>
       <div id="meshTools" class="mesh-tools" hidden>
+        <details id="meshDetails" open>
+          <summary>Mesh view</summary>
         <div class="mesh-control-row">
           <select id="meshPlane" aria-label="Mesh view plane"><option>XY</option><option selected>XZ</option><option>YZ</option><option>3D</option></select>
           <button id="meshSmallest" type="button" title="Jump to the smallest mesh interval">Min cell</button>
@@ -114,6 +116,7 @@
           <select id="pecMode" aria-label="PEC display mode" disabled><option value="cad">CAD</option><option value="pec">PEC volume</option><option value="overlay">Overlay</option><option value="edges">Raw PEC edges</option></select>
         </div>
         <div id="pecReadout" class="mesh-readout" role="status">No PEC preview</div>
+        </details>
       </div>
       <div id="radiationTools" class="radiation-tools" hidden>
         <div class="seg" role="group" aria-label="Radiation display">
