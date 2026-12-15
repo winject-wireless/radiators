@@ -2071,7 +2071,8 @@ try {
     assert.equal(await child.evaluate(e=>e.open),true);
     assert.equal(await mobilePage.evaluate(()=>window.__csxcad.state.doc.geometry.length),4);
     await mobilePage.locator('#panelMesh .sheet-close').click();
-    const render=await mobilePage.evaluate(()=>{
+    const render=await mobilePage.evaluate(async()=>{
+      const {LinearFilter}=await import("three");
       const v=window.__csxcad.viewport;
       v.setSelection(null);v.scene.updateMatrixWorld(true);
       return v.parts.children.map((g,i)=>{
@@ -2090,13 +2091,20 @@ try {
         return {z:[bb.min.z,bb.max.z],visible:g.visible,opaque:!mesh.material.transparent&&mesh.material.opacity===1&&mesh.material.depthWrite,
           front:mesh.material.side===0,hit:hit?.point.x??null,
           toon:mesh.material.isMeshToonMaterial===true,flatCap,smoothWall,
+          smoothRamp:mesh.material.gradientMap?.minFilter===LinearFilter &&
+            mesh.material.gradientMap?.magFilter===LinearFilter &&
+            mesh.material.gradientMap.image.width===256 &&
+            mesh.material.gradientMap.image.data[0]===72 &&
+            mesh.material.gradientMap.image.data[255]===255 &&
+            mesh.material.gradientMap.image.data.every((value,index,data)=>
+              index===0 || (value>=data[index-1] && value-data[index-1]<=1)),
           outline:g.children.some(o=>o.userData.outlineHull&&o.visible),
           edges:g.children.some(o=>o.isLineSegments&&o.geometry.type==="EdgesGeometry")};
       });
     });
     assert.deepEqual(render.map(r=>r.z.map(z=>Math.round(z*1e6)/1e6)),[[4,34],[-32,-2],[2,4],[-2,0]]);
     assert.ok(render.every(r=>r.visible&&r.opaque&&r.front&&r.hit>0),"Closed metal shells must expose their near faces");
-    assert.ok(render.every(r=>r.toon&&r.outline&&r.edges),"CAD solids must have cel shading and outlines");
+    assert.ok(render.every(r=>r.toon&&r.smoothRamp&&r.outline&&r.edges),"CAD solids must have continuous matte shading and outlines");
     assert.ok(render.slice(0,2).every(r=>r.flatCap&&r.smoothWall),"Shell cap and wall normals must remain separate");
     // A close mobile dolly must not slice the shell/cap assembly. The depth
     // planner backs the physical eye away and compensates with lens zoom;
