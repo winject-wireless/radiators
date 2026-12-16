@@ -1015,7 +1015,7 @@ try {
       const r=b.getBoundingClientRect();
       return {name:b.getAttribute("aria-label"),icon:!!b.querySelector("svg"),text:b.textContent.trim(),width:r.width,height:r.height};
     }));
-    assert.deepEqual(buttons.map(b=>b.name),["Domain","Grid","Mesh","X-ray"]);
+    assert.deepEqual(buttons.map(b=>b.name),["Domain","Refinement boxes","Grid","Mesh","X-ray"]);
     assert.ok(buttons.every(b=>b.icon&&!b.text&&b.width>20&&b.width<=36&&b.height>20&&b.height<=36));
     assert.equal(await p.locator('[data-toggle="ports"]').count(),0);
   };
