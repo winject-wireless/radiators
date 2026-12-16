@@ -1991,6 +1991,10 @@ function feedRegion(){
   if(!p||!nums3(p.start)||!nums3(p.stop))return null;
   try{const [lo,hi]=portBounds(worldPort(p));return {start:lo.map(v=>v-5),stop:hi.map(v=>v+5),resolution_mm:.25};}catch{return null;}
 }
+function showRefinementBoxes(){
+  const toggle=document.querySelector('[data-toggle="refinements"]');
+  if(toggle?.getAttribute("aria-pressed")==="false")toggle.click();
+}
 function addRefinement(aroundFeed){
   const r=aroundFeed?feedRegion():{start:[-10,-10,-10],stop:[10,10,10],resolution_mm:.5};
   if(!r)return;
@@ -2010,6 +2014,7 @@ function addRefinement(aroundFeed){
     state.sel={kind:"refinement",index:doc.mesh.refinements.length-1};
     state.handle=null;
   });
+  showRefinementBoxes();
 }
 function selectRefinement(k,corner,view=false){
   if(!state.doc.mesh?.refinements?.[k])return;
@@ -2022,6 +2027,7 @@ function selectRefinement(k,corner,view=false){
   syncHandles();
   for(const el of document.querySelectorAll("[data-refinement]"))el.classList.toggle("selected",Number(el.dataset.refinement)===k);
   if(view){
+    showRefinementBoxes();
     if(state.simMax)setSimMax(false);
     if(mobile())closeSheet();
     viewport?.focus(state.sel);
