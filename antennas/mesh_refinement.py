@@ -7,15 +7,37 @@ None if every local spacing constraint is already satisfied.
 import math
 
 
+def mesh_priority(value=None):
+    p = 0 if value is None else value
+    if (isinstance(p, bool) or not isinstance(p, (int, float))
+            or not 0 <= p <= 9007199254740991 or p != int(p)):
+        raise ValueError("Mesh priority must be a nonnegative safe integer")
+    return int(p)
+
+
+def mesh_target(regions, resolution, matches):
+    """Highest priority wins; the finest target breaks ties."""
+    priority, target = -1, resolution
+    for lo, hi, step, *extra in regions:
+        p = extra[0] if extra else 0
+        if not (hi > lo and matches(lo, hi)):
+            continue
+        if p > priority:
+            priority, target = p, min(resolution, step)
+        elif p == priority:
+            target = min(target, step)
+    return target
+
+
+def interval_target(regions, resolution, a, b):
+    return mesh_target(regions, resolution, lambda lo, hi: lo < b and hi > a)
+
+
 def refinement_seeds(lines, protected_lines, regions, resolution, max_intervals=2500):
     lines = [float(v) for v in lines]
     targets = []
     for a,b in zip(lines,lines[1:]):
-        target = resolution
-        for lo,hi,step in regions:
-            if step < target and hi > lo and lo < b and hi > a:
-                target = step
-        targets.append(target)
+        targets.append(interval_target(regions, resolution, a, b))
     if not any(t < resolution and lines[i+1]-lines[i] > t*(1+1e-12)
                for i,t in enumerate(targets)):
         return None
@@ -102,8 +124,7 @@ def grade_mesh_axes(axes, growth, max_cells, max_intervals=2500):
 
 def grading_partition(base, hard, regions, resolution):
     base = list(map(float,base))
-    targets = [min([resolution]+[step for lo,hi,step in regions
-                               if hi>lo and lo<b and hi>a])
+    targets = [interval_target(regions,resolution,a,b)
                for a,b in zip(base,base[1:])]
     return sorted(set(list(map(float,hard))+[v for i,v in enumerate(base)
                   if 0<i<len(base)-1 and targets[i]!=targets[i-1]]))
@@ -118,8 +139,7 @@ def rebuild_graded_axis(hard, regions, resolution, growth, original, limit=2500)
     floor = min(b-a for a,b in zip(original,original[1:]))
     if not floor>0 or any(v<floor*(1-1e-8) for v in lengths):
         return None
-    targets = [min([resolution]+[step for lo,hi,step in regions
-                               if hi>lo and lo<b and hi>a])
+    targets = [interval_target(regions,resolution,a,b)
                for a,b in zip(hard,hard[1:])]
     caps = [min(v,t) for v,t in zip(lengths,targets)]
     left = [min(v,caps[i-1] if i else v) for i,v in enumerate(caps)]
@@ -251,8 +271,7 @@ def optional_wire_planes(hard, candidates, regions, resolution):
     """
     kept = set(map(float, hard))
     for value in sorted(set(map(float, candidates))):
-        target = min([resolution] + [step for lo, hi, step in regions
-                                     if lo <= value <= hi])
+        target = mesh_target(regions, resolution, lambda lo, hi: lo <= value <= hi)
         if all(abs(value - other) >= target / 2 for other in kept):
             kept.add(value)
     return sorted(kept)
@@ -269,7 +288,7 @@ def rod_sections(preview):
     return [(i,(float(a[i])+float(b[i]))/2,radius) for i in range(3) if i!=axis]
 
 
-def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False):
+def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False, rod_info=None):
     """Fixed symmetric rod cuts; use the same policy in browser mesh.js."""
     axes=[set(),set(),set()]
     for g,p in zip(geometry,previews):
@@ -282,6 +301,7 @@ def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False):
             raise ValueError("Object mesh must be an object")
         if m.get("enabled") is False or m.get("resolution_xyz_mm") is not None:
             continue
+        priority=mesh_priority(m.get("priority"))
         cells=m.get("cells_across_radius")
         step=m.get("resolution_mm")
         if cells is None and step is None:
@@ -303,7 +323,11 @@ def object_mesh_seeds(geometry, previews, max_intervals=2500, uniform=False):
             raise ValueError("Per-object mesh axis exceeds cell budget")
         n=max(1,math.ceil(count-1e-12))
         for axis,center,radius in sections:
-            axes[axis].update(center+radius*k/n for k in range(-n,n+1))
+            cuts=[center+radius*k/n for k in range(-n,n+1)]
+            axes[axis].update(cuts)
+            if rod_info is not None:
+                rod_info["regions"][axis].append([center-radius,center+radius,radius/n,priority])
+                rod_info["cuts"][axis].extend((v,priority) for v in cuts)
             if len(axes[axis])-1>max_intervals:
                 raise ValueError("Per-object mesh axis exceeds cell budget")
     return [sorted(a) for a in axes]
@@ -321,6 +345,7 @@ def object_mesh_regions(geometry, bounds, uniform=False):
         m=g.get("mesh")
         if g.get("enabled") is False or not isinstance(m,dict) or m.get("enabled") is False:
             continue
+        priority=mesh_priority(m.get("priority"))
         xyz=m.get("resolution_xyz_mm")
         if xyz is None:
             continue
@@ -338,5 +363,5 @@ def object_mesh_regions(geometry, bounds, uniform=False):
                 raise ValueError("Invalid object mesh bounds")
             if a==b:
                 a,b=a-step/2,b+step/2
-            axes[i].append([a,b,step])
+            axes[i].append([a,b,step,priority] if priority else [a,b,step])
     return axes
