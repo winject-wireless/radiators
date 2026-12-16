@@ -4,7 +4,7 @@
 
 import { solverBounds, vec3, transformer, rotationMatrix, helixPoints, tessellate, coaxPortSpec, portBounds, worldPort, worldRefinement } from "./geometry.js";
 import { installGeometry, lumpedAttributes, validateLumpedGeometry } from "./sim/model.js";
-import { setupMesh, objectMeshSeeds, objectMeshRegions, rodSections } from "./sim/mesh.js";
+import { setupMesh, objectMeshSeeds, objectMeshRegions, rodSections, meshPriority } from "./sim/mesh.js";
 
 const fin = v => typeof v === "number" && Number.isFinite(v);
 
@@ -113,13 +113,15 @@ const SPEED=299792458;
 function localSpacing(mesh,lo,hi){
   const resolution=mesh?.resolution_mm??mesh?.max_cell_mm??5;
   if((mesh?.grid_mode??"feature")==="uniform")return mesh?.uniform_step_mm>0?mesh.uniform_step_mm:resolution;
-  let spacing=resolution;
+  let spacing=resolution,priority=-1;
   if(mesh?.local_min_cell_mm>0&&Math.max(...hi.map((v,i)=>v-lo[i]))<=(mesh.auto_refine_max_span_mm??40))
-    spacing=Math.min(spacing,mesh.local_min_cell_mm);
+    {spacing=Math.min(spacing,mesh.local_min_cell_mm);priority=0;}
   for(const r of mesh?.refinements||[]){
     if(r?.enabled===false||!(r.resolution_mm>0)||!Array.isArray(r.start)||!Array.isArray(r.stop))continue;
     if(lo.every((v,i)=>v>=Math.min(r.start[i],r.stop[i])-EPS&&hi[i]<=Math.max(r.start[i],r.stop[i])+EPS))
-      spacing=Math.min(spacing,r.resolution_mm);
+      {const p=r.priority??0;
+      if(p>priority){priority=p;spacing=Math.min(resolution,r.resolution_mm);}
+      else if(p===priority)spacing=Math.min(spacing,r.resolution_mm);}
   }
   return spacing;
 }
@@ -199,8 +201,13 @@ function checkFeed(p,a,b,k,conductors,mesh,warn,getGrid){
       const neighbors=other.flatMap(i=>[-1,1].map(sign=>sample.map((v,j)=>v+(j===i?sign*delta:0))));
       let spacing=nominal;
       if(mesh?.grid_mode!=="uniform"){
-        if(mesh?.local_min_cell_mm>0&&Math.max(...hit.bounds[1].map((v,i)=>v-hit.bounds[0][i]))<=(mesh.auto_refine_max_span_mm??40))spacing=Math.min(spacing,mesh.local_min_cell_mm);
-        for(const r of mesh?.refinements||[])if(r?.enabled!==false&&r.resolution_mm>0&&r.start?.every((v,i)=>sample[i]>=v&&sample[i]<=r.stop[i]))spacing=Math.min(spacing,r.resolution_mm);
+        let priority=-1;
+        if(mesh?.local_min_cell_mm>0&&Math.max(...hit.bounds[1].map((v,i)=>v-hit.bounds[0][i]))<=(mesh.auto_refine_max_span_mm??40)){spacing=Math.min(spacing,mesh.local_min_cell_mm);priority=0;}
+        for(const r of mesh?.refinements||[])if(r?.enabled!==false&&r.resolution_mm>0&&r.start?.every((v,i)=>sample[i]>=v&&sample[i]<=r.stop[i])){
+          const p=r.priority??0;
+          if(p>priority){priority=p;spacing=Math.min(nominal,r.resolution_mm);}
+          else if(p===priority)spacing=Math.min(spacing,r.resolution_mm);
+        }
       }
       // Tangency makes the contact a point in CAD, but what the solver needs is
       // metal on the edges leaving that point along the excitation axis. Edges
@@ -308,6 +315,7 @@ export function checkCase(cfg) {
     for (const [i, r] of (mesh.refinements || []).entries()) {
       if(r?.enabled===false)continue;
       try {
+        meshPriority(r.priority);
         const a = vec3(r.start, "refinement.start"), b = vec3(r.stop, "refinement.stop");
         if (!a.every((v, k) => b[k] > v)) err("mesh", `refinement ${i + 1}: stop <= start`);
         if (!(r.resolution_mm > 0)) err("mesh", `refinement ${i + 1}: resolution_mm must be positive`);

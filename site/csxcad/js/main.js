@@ -1991,6 +1991,10 @@ function feedRegion(){
   if(!p||!nums3(p.start)||!nums3(p.stop))return null;
   try{const [lo,hi]=portBounds(worldPort(p));return {start:lo.map(v=>v-5),stop:hi.map(v=>v+5),resolution_mm:.25};}catch{return null;}
 }
+function showRefinementBoxes(){
+  const toggle=document.querySelector('[data-toggle="refinements"]');
+  if(toggle?.getAttribute("aria-pressed")==="false")toggle.click();
+}
 function addRefinement(aroundFeed){
   const r=aroundFeed?feedRegion():{start:[-10,-10,-10],stop:[10,10,10],resolution_mm:.5};
   if(!r)return;
@@ -2010,6 +2014,7 @@ function addRefinement(aroundFeed){
     state.sel={kind:"refinement",index:doc.mesh.refinements.length-1};
     state.handle=null;
   });
+  showRefinementBoxes();
 }
 function selectRefinement(k,corner,view=false){
   if(!state.doc.mesh?.refinements?.[k])return;
@@ -2022,6 +2027,7 @@ function selectRefinement(k,corner,view=false){
   syncHandles();
   for(const el of document.querySelectorAll("[data-refinement]"))el.classList.toggle("selected",Number(el.dataset.refinement)===k);
   if(view){
+    showRefinementBoxes();
     if(state.simMax)setSimMax(false);
     if(mobile())closeSheet();
     viewport?.focus(state.sel);
@@ -2047,8 +2053,9 @@ function refinementFields(k,disclosure=null){
       return row(key==="start"?"Start":"Stop",field);
     }),
     row("Resolution",numField(["mesh","refinements",k,"resolution_mm"],{unit:"mm",aria:"Refinement "+(k+1)+" resolution"})),
+    row("Priority",numField(["mesh","refinements",k,"priority"],{optional:true,int:true,def:0,aria:"Refinement "+(k+1)+" priority"})),
     ...placementFields(["mesh","refinements",k],r));
-  return disclosure?disclosure("box:"+k,attrs,"Box "+(k+1)+" · "+(enabled?valueToField(r.resolution_mm)+" mm":"Disabled"),true,content):h("div",attrs,content);
+  return disclosure?disclosure("box:"+k,attrs,"Box "+(k+1)+" · "+(enabled?valueToField(r.resolution_mm)+" mm · P"+valueToField(r.priority??0):"Disabled"),true,content):h("div",attrs,content);
 }
 function renderMeshSettings(){
   const box=$("meshSettings"),scroll=box.scrollTop,doc=state.doc;
@@ -2060,7 +2067,8 @@ function renderMeshSettings(){
   const geometry=doc.geometry||[];
   const candidates=geometry.map((g,i)=>[g,i]).filter(([g])=>g.enabled!==false);
   const meshMode=m=>m?.enabled===false?"off":m?.resolution_xyz_mm!=null?"xyz":m?.resolution_mm!=null?"absolute":m?.cells_across_radius!=null?"relative":"off";
-  const meshSummary=m=>meshMode(m)==="xyz"?(Array.isArray(m.resolution_xyz_mm)&&m.resolution_xyz_mm.length===3?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":"Invalid XYZ resolution"):meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r":"Global / box";
+  const meshSpacingSummary=m=>meshMode(m)==="xyz"?(Array.isArray(m.resolution_xyz_mm)&&m.resolution_xyz_mm.length===3?m.resolution_xyz_mm.map(v=>v==null?"–":valueToField(v)).join(" / ")+" mm":"Invalid XYZ resolution"):meshMode(m)==="absolute"?valueToField(m.resolution_mm)+" mm":meshMode(m)==="relative"?valueToField(m.cells_across_radius)+" cells/r":"Global / box";
+  const meshSummary=m=>meshSpacingSummary(m)+(meshMode(m)!=="off"?" · P"+valueToField(m?.priority??0):"");
   const meshFields=(path,name,g)=>{
     const raw=getPath(doc,path),mode=meshMode(raw);
     const options=[["off","Global / box"],["xyz","XYZ bounding box"]];
@@ -2098,6 +2106,7 @@ function renderMeshSettings(){
       write(d,next,xyz);
     }));
     const fields=[row("Mode",h("div",{class:"field"},select))];
+    if(mode!=="off")fields.push(row("Priority",numField([...path,"priority"],{optional:true,int:true,def:0,aria:name+" mesh priority"})));
     if(g&&!isScriptInstance(g)){
       try{const [lo,hi]=solverBounds(g);
         fields.push(h("p",{class:"hint",text:"World box (X × Y × Z): "+hi.map((v,i)=>short(v-lo[i])).join(" × ")+" mm"}));
@@ -2109,7 +2118,7 @@ function renderMeshSettings(){
         fields.push(row(axis+" resolution",numField(p,{optional:true,unit:"mm",placeholder:"Global",aria:name+" "+axis+" resolution",
           write:(d,v)=>{const old=getPath(d,path)?.resolution_xyz_mm;const xyz=Array.isArray(old)&&old.length===3?[...old]:[null,null,null];xyz[i]=v??null;write(d,"xyz",xyz);}})));
       }
-      fields.push(h("p",{class:"hint",text:"Blank axes inherit the global/box grid. Finest overlapping target wins."}));
+      fields.push(h("p",{class:"hint",text:"Blank axes inherit other mesh constraints. Higher priority wins; equal priority uses the finest target."}));
     }else if(mode==="relative")fields.push(row("Cells / radius",numField([...path,"cells_across_radius"],{optional:true,int:true,def:8,aria:name+" cells per radius",write:(d,v)=>write(d,"relative",v)})));
     else if(mode==="absolute")fields.push(row("Resolution",numField([...path,"resolution_mm"],{optional:true,unit:"mm",aria:name+" mesh resolution",write:(d,v)=>write(d,"absolute",v)})));
     if(mode==="relative"||mode==="absolute")fields.push(h("p",{class:"hint",text:"Transverse refinement applies to the rod cross-section; choose XYZ bounding box to refine any axis."}));
@@ -2164,7 +2173,7 @@ function renderMeshSettings(){
       doc.mesh?.grid_mode==="uniform" ? h("p",{class:"note warn",text:"Uniform grid ignores local refinements. Select Feature grid in Mesh."}):null,
       h("div",{class:"refinement-actions"},h("button",{type:"button",onclick:()=>addRefinement(false)},"+ Box"),
         h("button",{type:"button",disabled:!feedRegion(),onclick:()=>addRefinement(true)},"+ Around feed")),
-      h("p",{class:"hint",text:"Enabled boxes override the global spacing where finer. The finest overlapping box wins; equal or coarser spacing adds no lines. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
+      h("p",{class:"hint",text:"Higher priority wins across overlapping box and object refinements; equal priority uses the finest spacing. Global max cell remains a cap. Box boundaries snap outwards to existing mesh cells. Select an enabled box to drag its corners. Around feed uses 5 mm padding and 0.25 mm spacing in the current case."}),
       ...refinements.map((r,k)=>refinementFields(k,disclosure))),
     disclosure("objects",{class:"form-section"},"Per-object mesh ("+objectCount+")",true,
       h("p",{class:"hint",text:"Every object uses its transformed world-space bounding box. Set independent X, Y and Z target spacing. Blank axes inherit the grid. Lines extend across the domain."}),

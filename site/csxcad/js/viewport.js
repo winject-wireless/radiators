@@ -284,7 +284,7 @@ export class Viewport {
     this.axes = new THREE.AxesHelper(1);
     this.scene.add(this.axes);
     this.grid = null;
-    this.options = { domain: false, grid: true, xray: false, patternQuad: false };
+    this.options = { domain: false, refinements: false, grid: true, xray: false, patternQuad: false };
     this.selection = null;
     // A persistent, non-pickable world-space outline independent of CAD
     // materials, object groups and the camera focus animation.
@@ -1010,7 +1010,8 @@ export class Viewport {
       let r;try{r=worldRefinement(local);}catch{return;}
       const a=new THREE.Vector3(...r.start),b=new THREE.Vector3(...r.stop);
       const helper=new THREE.Box3Helper(new THREE.Box3(a.clone().min(b),a.clone().max(b)),0x9d7bff);
-      helper.userData.overlay="domain";
+      helper.userData.overlay="refinements";
+      helper.visible=this.options.refinements;
       helper.userData.ref={kind:"refinement",index};
       this.overlays.add(helper);
     });
@@ -1268,7 +1269,7 @@ export class Viewport {
     this.options[key] = value;
      if (key === "patternQuad") this._syncRadiationQuad();
     if (key === "grid" && this.grid) this.grid.visible = value;
-    this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value || (o.userData.ref?.kind==="refinement"&&this.selection?.kind==="refinement"&&o.userData.ref.index===this.selection.index); });
+    this.overlays.children.forEach(o => { if (o.userData.overlay === key) o.visible = value; });
     this._syncSelectionBox();
   }
 
@@ -1298,7 +1299,7 @@ export class Viewport {
       if (!r) continue;
       const on = ref && r.kind === ref.kind && r.index === ref.index;
       if(r.kind==="refinement"){
-        group.visible=!!on||this.options.domain;
+        group.visible=this.options.refinements;
         group.material.color.set(on?0xcbb6ff:0x9d7bff);
       }
       group.traverse(o => {

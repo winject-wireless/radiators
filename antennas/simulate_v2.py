@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
-from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, improve_graded_axes, grading_partition, rod_sections
+from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, improve_graded_axes, grading_partition, rod_sections, mesh_priority
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -200,9 +200,16 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
     growth=float(mesh_cfg.get("growth_ratio",1.4))
     require(1.01<=growth<=2,"mesh.growth_ratio must be 1.01..2")
     active_geometry=[g for g in cfg["geometry"] if g.get("enabled") is not False]
+    rod_info={"regions":[[],[],[]],"cuts":[[],[],[]]}
+    priorities=[mesh_priority(g["mesh"].get("priority")) for g in active_geometry
+                if isinstance(g.get("mesh"),dict) and g["mesh"].get("enabled") is not False]
+    priorities.extend(mesh_priority(r.get("priority")) for r in mesh_cfg.get("refinements",[])
+                      if r.get("enabled") is not False)
+    priority_active=any(priorities)
     fixed=object_mesh_seeds(active_geometry,geometry_previews,
                             min(2500,int(mesh_cfg.get("max_cells",5000000))),
-                            mesh_cfg.get("grid_mode","feature")=="uniform")
+                            mesh_cfg.get("grid_mode","feature")=="uniform",
+                            rod_info if priority_active else None)
     object_regions=object_mesh_regions(active_geometry,geometry_bounds,mesh_cfg.get("grid_mode","feature")=="uniform")
     if mesh_cfg.get("grid_mode", "feature") == "uniform":
         # A rectilinear grid aligned to constant spacing avoids near-coincident
@@ -281,10 +288,10 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
                 object_regions[i].append((c["lo"][i],c["hi"][i],c["step"]))
 
     regions=[]
-    def add_region(lo,hi,step):
+    def add_region(lo,hi,step,priority=0):
         step=positive(step,"mesh refinement resolution_mm")
-        if step<resolution:
-            regions.append((lo,hi,step))
+        if step<resolution or priority>0:
+            regions.append((lo,hi,step,priority))
     local_step=mesh_cfg.get("local_min_cell_mm")
     if local_step is not None:
         step=positive(local_step,"mesh.local_min_cell_mm")
@@ -299,17 +306,24 @@ def setup_mesh(mesh, cfg, geometry_bounds, source_bounds, geometry_previews, por
         a=vec3(region["start"],"mesh region start")
         b=vec3(region["stop"],"mesh region stop")
         require(np.all(b>a),"mesh refinement stop <= start")
-        add_region(a,b,region["resolution_mm"])
+        add_region(a,b,region["resolution_mm"],mesh_priority(region.get("priority")))
 
-    for i,axis in enumerate("xyz"):
-        for line in fixed[i]:
-            if domain_start[i]<line<domain_stop[i]:
-                mesh.AddLine(axis,line)
+    if not priority_active:
+        for i,axis in enumerate("xyz"):
+            for line in fixed[i]:
+                if domain_start[i]<line<domain_stop[i]:
+                    mesh.AddLine(axis,line)
     boundary = cfg["domain"].get("boundary", ["PML_8"] * 6)
     bounds = geometry_bounds + source_bounds
     partitions=[]
     for i, axis in enumerate("xyz"):
-        axis_regions=[(lo[i],hi[i],step) for lo,hi,step in regions]+object_regions[i]
+        axis_regions=[(lo[i],hi[i],step,p) for lo,hi,step,p in regions]+object_regions[i]+rod_info["regions"][i]
+        if priority_active:
+            for v,p in rod_info["cuts"][i]:
+                if domain_start[i]<v<domain_stop[i] and not any(
+                    (r[3] if len(r)>3 else 0)>p and r[1]>r[0] and r[0]<=v<=r[1]
+                    for r in axis_regions):
+                    mesh.AddLine(axis,v)
         seeds = optional_wire_planes(mesh.GetLines(axis),wire_planes[i],axis_regions,resolution)
         mesh.SetLines(axis,seeds)
         mesh.SmoothMeshLines(axis, resolution, growth)
