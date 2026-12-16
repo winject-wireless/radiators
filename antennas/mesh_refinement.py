@@ -20,7 +20,7 @@ def mesh_target(regions, resolution, matches):
     priority, target = -1, resolution
     for lo, hi, step, *extra in regions:
         p = extra[0] if extra else 0
-        if not (hi > lo and matches(lo, hi)):
+        if not matches(lo, hi):
             continue
         if p > priority:
             priority, target = p, min(resolution, step)
@@ -30,7 +30,7 @@ def mesh_target(regions, resolution, matches):
 
 
 def interval_target(regions, resolution, a, b):
-    return mesh_target(regions, resolution, lambda lo, hi: lo < b and hi > a)
+    return mesh_target(regions, resolution, lambda lo, hi: hi > lo and lo < b and hi > a)
 
 
 def refinement_seeds(lines, protected_lines, regions, resolution, max_intervals=2500):
