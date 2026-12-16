@@ -202,13 +202,13 @@ export function meshPriority(value) {
 export function meshTarget(regions,resolution,matches){
   let priority=-1,target=resolution;
   for(const [lo,hi,step,p=0] of regions){
-    if(!(hi>lo&&matches(lo,hi)))continue;
+    if(!matches(lo,hi))continue;
     if(p>priority){priority=p;target=Math.min(resolution,step);}
     else if(p===priority)target=Math.min(target,step);
   }
   return target;
 }
-const intervalTarget=(regions,resolution,a,b)=>meshTarget(regions,resolution,(lo,hi)=>lo<b&&hi>a);
+const intervalTarget=(regions,resolution,a,b)=>meshTarget(regions,resolution,(lo,hi)=>hi>lo&&lo<b&&hi>a);
 
 // Resolve a single spacing target per base cell, independent of input order.
 // Region boundaries are snapped outwards to base cell boundaries. Only hard
@@ -522,8 +522,11 @@ function setupMeshGrid(cfg, geometryBounds, sourceBounds, previews, ports, ds, d
   const activeGeometry=(cfg.geometry??[]).filter(g=>g.enabled!==false);
   const uniform=(m.grid_mode??"feature")==="uniform";
   const rodInfo={regions:[[],[],[]],cuts:[[],[],[]]};
-  const priorityActive=activeGeometry.some(g=>g.mesh?.enabled!==false&&(g.mesh?.priority??0)>0)
-    ||(m.refinements??[]).some(r=>r?.enabled!==false&&(r?.priority??0)>0);
+  const priorities=[
+    ...activeGeometry.filter(g=>g.mesh&&g.mesh.enabled!==false).map(g=>meshPriority(g.mesh.priority)),
+    ...(m.refinements??[]).filter(r=>r?.enabled!==false).map(r=>meshPriority(r?.priority))
+  ];
+  const priorityActive=priorities.some(p=>p>0);
   const fixed=objectMeshSeeds(activeGeometry,previews,Math.min(axisLimit,maxCells),uniform,priorityActive?rodInfo:null);
   const objectRegions=objectMeshRegions(activeGeometry,geometryBounds,uniform);
   if ((m.grid_mode ?? "feature") === "uniform") {
