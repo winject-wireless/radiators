@@ -1062,7 +1062,11 @@ print(json.dumps([optional_wire_planes(*args) for args in json.load(sys.stdin)])
     [lines,[...hard,50],[coarse,fine],5],
     [[0,5,5.001,10,15,20],[0,5,5.001,20],[[4.5,13,1]],5],
     [lines,hard,[[101,110,0.5]],5],
-    [lines,hard,[[40,40,0.5]],5]
+    [lines,hard,[[40,40,0.5]],5],
+    [lines,hard,[[25,75,0.5,0],[25,75,2,1]],5],
+    [lines,hard,[[25,75,2,1],[25,75,0.5,0]],5],
+    [lines,hard,[[25,75,0.5,1],[25,75,2,1]],5],
+    [lines,hard,[[25,75,0.5,0],[25,75,8,2]],5]
   ];
   const native=py(`
 import json,sys
@@ -1087,6 +1091,26 @@ print(json.dumps([refinement_seeds(*args) for args in json.load(sys.stdin)]))
   assert.ok(refined.slice(1).every((v,i)=>!(refined[i]>=45&&v<=60)||v-refined[i]<=1+1e-9));
   assert.ok(refined.slice(1).some((v,i)=>v-refined[i]>4));
   assert.throws(()=>refinementSeeds(lines,hard,[[0,100,0.00001]],5),/cell budget/);
+  const coarsePriority=[25,75,2,1],finePriority=[25,75,.5,0];
+  assert.deepEqual(refinementSeeds(lines,hard,[finePriority,coarsePriority],5),
+    refinementSeeds(lines,hard,[coarsePriority],5));
+  assert.deepEqual(refinementSeeds(lines,hard,[coarsePriority,finePriority],5),
+    refinementSeeds(lines,hard,[coarsePriority],5));
+  assert.deepEqual(refinementSeeds(lines,hard,[coarsePriority,[25,75,.5,1]],5),
+    refinementSeeds(lines,hard,[[25,75,.5,1]],5));
+  assert.equal(refinementSeeds(lines,hard,[finePriority,[25,75,8,2]],5),null);
+  const {setupMesh,meshPriority,gradingPartition,optionalWirePlanes}=await import("./js/sim/mesh.js");
+  for(const bad of [-1,1.5,true,"2"])assert.throws(()=>meshPriority(bad),/priority/);
+  assert.deepEqual(gradingPartition(lines,hard,[finePriority,coarsePriority],5),
+    gradingPartition(lines,hard,[coarsePriority],5));
+  assert.deepEqual(optionalWirePlanes([0,5,10],[4.8],[[0,10,.1],[0,10,2,1]],5),[0,5,10]);
+  const obj={shape:"box",mesh:{resolution_xyz_mm:[.1,null,null]}};
+  const box={start:[-10,-10,-10],stop:[10,10,10],resolution_mm:2,priority:1};
+  const cfg={geometry:[obj],mesh:{max_cell_mm:5,refinements:[box]},domain:{boundary:Array(6).fill("PEC")}};
+  const args=[[[box.start,box.stop]],[],[{}],[],[-30,-30,-30],[30,30,30]];
+  const withFine=setupMesh(cfg,...args).grid.lines;
+  const withoutFine=setupMesh({...cfg,geometry:[{shape:"box"}]},...args).grid.lines;
+  assert.deepEqual(withFine,withoutFine);
   console.log("Priority refinement JS/Python partition parity: PASS");
 }
 
