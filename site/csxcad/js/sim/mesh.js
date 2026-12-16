@@ -191,18 +191,31 @@ export class Grid {
   set(axis, values) { this.lines[axis] = uniqueSorted(values); }
 }
 
-// Resolve a single spacing target per base cell. Fine regions override
-// coarser regions and the global spacing, independent of their input order.
+export function meshPriority(value) {
+  const p=value??0;
+  require(Number.isSafeInteger(p)&&p>=0,"Mesh priority must be a nonnegative safe integer");
+  return p;
+}
+
+// Resolve overlaps by priority first, then by smallest spacing at equal
+// priority. The global maximum cell size remains a hard upper bound.
+export function meshTarget(regions,resolution,matches){
+  let priority=-1,target=resolution;
+  for(const [lo,hi,step,p=0] of regions){
+    if(!(hi>lo&&matches(lo,hi)))continue;
+    if(p>priority){priority=p;target=Math.min(resolution,step);}
+    else if(p===priority)target=Math.min(target,step);
+  }
+  return target;
+}
+const intervalTarget=(regions,resolution,a,b)=>meshTarget(regions,resolution,(lo,hi)=>lo<b&&hi>a);
+
+// Resolve a single spacing target per base cell, independent of input order.
 // Region boundaries are snapped outwards to base cell boundaries. Only hard
 // feature lines and target transitions survive; global/intermediate grid lines
 // inside a refined interval are replaced, not superimposed.
 export function refinementSeeds(lines, protectedLines, regions, resolution, maxIntervals=2500) {
-  const targets=diff(lines).map((width,i)=>{
-    let target=resolution;
-    for(const [lo,hi,step] of regions)
-      if(step<target&&hi>lo&&lo<lines[i+1]&&hi>lines[i])target=step;
-    return target;
-  });
+  const targets=diff(lines).map((_,i)=>intervalTarget(regions,resolution,lines[i],lines[i+1]));
   if(!targets.some((t,i)=>t<resolution&&(lines[i+1]-lines[i])>t*(1+1e-12)))return null;
   const hard=new Set(protectedLines);
   const cuts=[0];
@@ -288,7 +301,7 @@ export function gradeMeshAxes(axes,growth,maxCells,maxIntervals=2500){
 // Partition by actual fixed features and local-spacing changes, not by
 // intermediate cells created by the initial global smoothing pass.
 export function gradingPartition(base,hard,regions,resolution){
-  const targets=diff(base).map((_,i)=>Math.min(resolution,...regions.filter(([lo,hi])=>hi>lo&&lo<base[i+1]&&hi>base[i]).map(r=>r[2])));
+  const targets=diff(base).map((_,i)=>intervalTarget(regions,resolution,base[i],base[i+1]));
   return uniqueSorted([...hard,...base.filter((_,i)=>i>0&&i<base.length-1&&targets[i]!==targets[i-1])]);
 }
 
@@ -300,7 +313,7 @@ export function rebuildGradedAxis(hard,regions,resolution,growth,original,limit=
   hard=uniqueSorted(hard);
   const lengths=diff(hard),n=lengths.length,floor=Math.min(...diff(original));
   if(!(floor>0)||lengths.some(v=>v<floor*(1-1e-8)))return null;
-  const targets=lengths.map((_,i)=>Math.min(resolution,...regions.filter(([lo,hi])=>hi>lo&&lo<hard[i+1]&&hi>hard[i]).map(r=>r[2])));
+  const targets=lengths.map((_,i)=>intervalTarget(regions,resolution,hard[i],hard[i+1]));
   const caps=lengths.map((v,i)=>Math.min(v,targets[i]));
   const left=caps.map((v,i)=>Math.min(v,i?caps[i-1]:v));
   const right=caps.map((v,i)=>Math.min(v,i+1<n?caps[i+1]:v));
@@ -417,13 +430,14 @@ export function rodSections(preview) {
   return [0,1,2].filter(i=>i!==axis).map(i=>[i,(a[i]+b[i])/2,preview.radius]);
 }
 
-export function objectMeshSeeds(geometry,previews,maxIntervals=2500,uniform=false) {
+export function objectMeshSeeds(geometry,previews,maxIntervals=2500,uniform=false,rodInfo=null) {
   const axes=[new Set(),new Set(),new Set()];
   geometry.forEach((g,i)=>{
     if(g.enabled===false||g.mesh==null)return;
     const m=g.mesh;
     require(typeof m==="object"&&!Array.isArray(m),"Object mesh must be an object");
     if(m.enabled===false||m.resolution_xyz_mm!=null)return;
+    const priority=meshPriority(m.priority);
     const cells=m.cells_across_radius,step=m.resolution_mm;
     if(cells==null&&step==null)return;
     require(!uniform,"Per-object mesh requires Feature grid mode");
@@ -436,7 +450,12 @@ export function objectMeshSeeds(geometry,previews,maxIntervals=2500,uniform=fals
     require(Number.isFinite(count)&&count<=maxIntervals/2,"Per-object mesh axis exceeds cell budget");
     const n=Math.max(1,Math.ceil(count-1e-12));
     for(const [axis,center,radius] of sections){
-      for(let k=-n;k<=n;k++)axes[axis].add(center+radius*k/n);
+      if(rodInfo)rodInfo.regions[axis].push([center-radius,center+radius,radius/n,priority]);
+      for(let k=-n;k<=n;k++){
+        const v=center+radius*k/n;
+        axes[axis].add(v);
+        if(rodInfo)rodInfo.cuts[axis].push([v,priority]);
+      }
       require(axes[axis].size-1<=maxIntervals,"Per-object mesh axis exceeds cell budget");
     }
   });
@@ -450,6 +469,7 @@ export function objectMeshRegions(geometry,bounds,uniform=false){
   geometry.forEach((g,i)=>{
     const m=g.mesh;
     if(g.enabled===false||!m||m.enabled===false||m.resolution_xyz_mm==null)return;
+    const priority=meshPriority(m.priority);
     const xyz=m.resolution_xyz_mm;
     require(Array.isArray(xyz)&&xyz.length===3,"Object mesh resolution_xyz_mm must contain three X/Y/Z entries");
     xyz.forEach((step,k)=>{
@@ -459,7 +479,7 @@ export function objectMeshRegions(geometry,bounds,uniform=false){
       let a=bounds[i][0][k],b=bounds[i][1][k];
       require(Number.isFinite(a)&&Number.isFinite(b)&&a<=b,"Invalid object mesh bounds");
       if(a===b){a-=step/2;b+=step/2;}
-      axes[k].push([a,b,step]);
+      axes[k].push(priority?[a,b,step,priority]:[a,b,step]);
     });
   });
   return axes;
@@ -470,8 +490,7 @@ export function objectMeshRegions(geometry,bounds,uniform=false){
 export function optionalWirePlanes(hard,candidates,regions,resolution){
   const kept=new Set(hard);
   for(const value of uniqueSorted(candidates)){
-    let target=resolution;
-    for(const [lo,hi,step] of regions)if(lo<=value&&value<=hi)target=Math.min(target,step);
+    const target=meshTarget(regions,resolution,(lo,hi)=>lo<=value&&value<=hi);
     if([...kept].every(other=>Math.abs(value-other)>=target/2))kept.add(value);
   }
   return uniqueSorted([...kept]);
@@ -502,7 +521,10 @@ function setupMeshGrid(cfg, geometryBounds, sourceBounds, previews, ports, ds, d
   const axisLimit = diagnostic ? 20000 : 2500;
   const activeGeometry=(cfg.geometry??[]).filter(g=>g.enabled!==false);
   const uniform=(m.grid_mode??"feature")==="uniform";
-  const fixed=objectMeshSeeds(activeGeometry,previews,Math.min(axisLimit,maxCells),uniform);
+  const rodInfo={regions:[[],[],[]],cuts:[[],[],[]]};
+  const priorityActive=activeGeometry.some(g=>g.mesh?.enabled!==false&&(g.mesh?.priority??0)>0)
+    ||(m.refinements??[]).some(r=>r?.enabled!==false&&(r?.priority??0)>0);
+  const fixed=objectMeshSeeds(activeGeometry,previews,Math.min(axisLimit,maxCells),uniform,priorityActive?rodInfo:null);
   const objectRegions=objectMeshRegions(activeGeometry,geometryBounds,uniform);
   if ((m.grid_mode ?? "feature") === "uniform") {
     const step = positive(m.uniform_step_mm ?? resolution, "mesh.uniform_step_mm");
@@ -553,9 +575,9 @@ function setupMeshGrid(cfg, geometryBounds, sourceBounds, previews, ports, ds, d
       }
     }
   }
-  const addRegion=(lo,hi,step)=>{
+  const addRegion=(lo,hi,step,priority=0)=>{
     step=positive(step,"mesh refinement resolution_mm");
-    if(step<resolution)regions.push([lo,hi,step]);
+    if(step<resolution||priority>0)regions.push([lo,hi,step,priority]);
   };
   if (m.local_min_cell_mm != null) {
     const step = positive(m.local_min_cell_mm, "mesh.local_min_cell_mm");
@@ -568,14 +590,16 @@ function setupMeshGrid(cfg, geometryBounds, sourceBounds, previews, ports, ds, d
     if(local?.enabled===false)continue;
     const r=worldRefinement(local);
     require(r.stop.every((v, i) => v > r.start[i]), "mesh refinement stop <= start");
-    addRegion(r.start,r.stop,r.resolution_mm);
+    addRegion(r.start,r.stop,r.resolution_mm,meshPriority(r.priority));
   }
-  for(let i=0;i<3;i++)grid.add(i,fixed[i].filter(v=>ds[i]<v&&v<de[i]));
+  if(!priorityActive)for(let i=0;i<3;i++)grid.add(i,fixed[i].filter(v=>ds[i]<v&&v<de[i]));
   const boundary = cfg.domain.boundary ?? Array(6).fill("PML_8");
   const bounds = [...geometryBounds, ...sourceBounds];
   const partitions=[];
   for (let i = 0; i < 3; i++) {
-    const axisRegions=[...regions.map(([lo,hi,step])=>[lo[i],hi[i],step]),...objectRegions[i]];
+    const axisRegions=[...regions.map(([lo,hi,step,p])=>[lo[i],hi[i],step,p]),...objectRegions[i],...rodInfo.regions[i]];
+    if(priorityActive)grid.add(i,rodInfo.cuts[i].filter(([v,p])=>ds[i]<v&&v<de[i]&&
+      !axisRegions.some(([lo,hi,,q=0])=>q>p&&hi>lo&&lo<=v&&v<=hi)).map(([v])=>v));
     const seeds=optionalWirePlanes(grid.lines[i],wirePlanes[i],axisRegions,resolution);
     grid.set(i,seeds);
     const lines = SmoothMeshLines(seeds, resolution, growth);
