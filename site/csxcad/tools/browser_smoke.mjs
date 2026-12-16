@@ -1597,6 +1597,24 @@ try {
   const added=await page.evaluate(i=>window.__csxcad.state.doc.mesh.refinements[i],newIndex);
   assert.equal(added.resolution_mm,.25);
   assert.ok(added.start.every((v,i)=>v<added.stop[i]));
+  const refinementToggle=page.getByRole("button",{name:"Refinement boxes",exact:true});
+  const domainToggle=page.getByRole("button",{name:"Domain",exact:true});
+  const overlayState=()=>page.evaluate(i=>{
+    const {viewport,state}=window.__csxcad;
+    return {domain:viewport.overlays.children.find(o=>o.userData.overlay==="domain")?.visible,
+      refinement:viewport.overlays.children.find(o=>o.userData.ref?.kind==="refinement"&&o.userData.ref.index===i)?.visible,
+      box:structuredClone(state.doc.mesh.refinements[i])};
+  },newIndex);
+  assert.equal(await refinementToggle.getAttribute("aria-pressed"),"true");
+  const originalDomain=(await overlayState()).domain;
+  await refinementToggle.click();
+  assert.deepEqual(await overlayState(),{domain:originalDomain,refinement:false,box:added});
+  await domainToggle.click();
+  assert.deepEqual(await overlayState(),{domain:!originalDomain,refinement:false,box:added});
+  await refinementToggle.click();
+  assert.deepEqual(await overlayState(),{domain:!originalDomain,refinement:true,box:added});
+  await domainToggle.click();
+  assert.deepEqual(await overlayState(),{domain:originalDomain,refinement:true,box:added});
   await box.getByLabel("Refinement "+(newIndex+1)+" resolution",{exact:true}).fill("0.5 mm");
   await box.getByLabel("Refinement "+(newIndex+1)+" resolution",{exact:true}).press("Tab");
   assert.equal(await page.evaluate(i=>window.__csxcad.state.doc.mesh.refinements[i].resolution_mm,newIndex),.5);
@@ -1609,7 +1627,9 @@ try {
   assert.equal(await page.evaluate(i=>window.__csxcad.state.doc.mesh.refinements[i].resolution_mm,newIndex),.5);
   await enabled.check();
   assert.equal(await enabled.isChecked(),true);
+  await refinementToggle.click();
   await box.getByRole("button",{name:"Edit in 3D",exact:true}).click();
+  assert.equal(await refinementToggle.getAttribute("aria-pressed"),"true");
   assert.equal(await page.evaluate(()=>window.__csxcad.viewport.gizmo.object?.userData.handleKey),"mesh.refinements."+newIndex+".start");
   assert.equal(await page.evaluate(i=>window.__csxcad.viewport.overlays.children.find(o=>o.userData.ref?.kind==="refinement"&&o.userData.ref.index===i)?.visible,newIndex),true);
   await box.getByRole("button",{name:"Remove refinement "+(newIndex+1),exact:true}).click();
