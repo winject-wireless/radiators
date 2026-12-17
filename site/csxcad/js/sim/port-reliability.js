@@ -19,8 +19,9 @@ function gamma(ur, ui, ir, ii, z) {
   return [(a*c+b*d)/q, (b*c-a*d)/q];
 }
 export function portReliability(u, i, full, frequencies, z, solver) {
+  frequencies=Array.from(frequencies);
   const r = {frequency_hz: [...frequencies], method: "post_excitation_tail_10_percent",
-    tail_fraction: TAIL_FRACTION, accepted_power_relative_tolerance: POWER_TOLERANCE,
+    tail_fraction: TAIL_FRACTION, minimum_observed_post_excitation_cycles: 1, accepted_power_relative_tolerance: POWER_TOLERANCE,
     s11_absolute_tolerance: S11_TOLERANCE, accepted_power_relative_error: frequencies.map(()=>null),
     s11_complex_absolute_error: frequencies.map(()=>null), reliable: frequencies.map(()=>null)};
   try {
@@ -39,7 +40,7 @@ export function portReliability(u, i, full, frequencies, z, solver) {
       r.accepted_power_relative_error[k]=finite(pe);
       r.s11_complex_absolute_error[k]=finite(ge);
       r.reliable[k]=Number.isFinite(pe)&&Number.isFinite(ge)&&p>0&&pt>0&&
-        Math.hypot(full.s11.re[k],full.s11.im[k])<=1+1e-9&&pe<=POWER_TOLERANCE&&ge<=S11_TOLERANCE;
+        Math.hypot(full.s11.re[k],full.s11.im[k])<=1+1e-9&&pe<=POWER_TOLERANCE&&ge<=S11_TOLERANCE&&f>0&&(last-end)*f>=1;
     });
   } catch(e) { r.unavailable_reason=String(e.message || e); }
   return r;

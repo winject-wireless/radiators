@@ -43,7 +43,9 @@ jobs:
         run: python3 -m pip install numpy
       - name: Verify schema v2 engine, sweep expansion and remote runner
         run: |
-          python3 -m py_compile antennas/simulate_v2.py antennas/v2_validation.py
+          python3 -m py_compile antennas/simulate_v2.py antennas/v2_validation.py antennas/port_reliability.py
+          python3 -m unittest discover -s scripts -p 'test_port_reliability.py' -v
+          node site/csxcad/tools/check_port_reliability.mjs
           python3 -m unittest discover -s scripts -p 'test_sweep.py' -v
           python3 -m unittest discover -s scripts -p 'test_remote_runner.py' -v
           python3 -m unittest discover -s scripts -p 'test_v2_geometry.py' -v

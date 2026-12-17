@@ -31,7 +31,8 @@ def _tail(data, weights, freq, excitation_end, cutoff):
 def port_reliability(port, freq, solver, kind):
     freq = np.asarray(freq, dtype=float)
     result = {"frequency_hz": freq.tolist(), "method": "post_excitation_tail_10_percent",
-              "tail_fraction": TAIL_FRACTION, "accepted_power_relative_tolerance": POWER_TOLERANCE,
+              "tail_fraction": TAIL_FRACTION, "minimum_observed_post_excitation_cycles": 1,
+              "accepted_power_relative_tolerance": POWER_TOLERANCE,
               "s11_absolute_tolerance": S11_TOLERANCE,
               "accepted_power_relative_error": [None] * len(freq),
               "s11_complex_absolute_error": [None] * len(freq),
@@ -68,8 +69,9 @@ def port_reliability(port, freq, solver, kind):
         result["accepted_power_relative_error"] = [float(x) if np.isfinite(x) else None for x in pe]
         result["s11_complex_absolute_error"] = [float(x) if np.isfinite(x) else None for x in ge]
         result["reliable"] = [bool(np.isfinite(a) and np.isfinite(b) and p > 0 and pt > 0
-                                   and abs(g) <= 1 + 1e-9 and a <= POWER_TOLERANCE and b <= S11_TOLERANCE)
-                              for a, b, p, pt, g in zip(pe, ge, P, Pt, G)]
+                                   and abs(g) <= 1 + 1e-9 and a <= POWER_TOLERANCE and b <= S11_TOLERANCE
+                                   and f > 0 and (last - end) * f >= 1)
+                              for a, b, p, pt, g, f in zip(pe, ge, P, Pt, G, freq)]
     except (AttributeError, KeyError, TypeError, ValueError, IndexError, ArithmeticError) as exc:
         result["unavailable_reason"] = str(exc)
     return result

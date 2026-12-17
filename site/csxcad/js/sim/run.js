@@ -168,6 +168,8 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
       balance.record.valid=true;
       balance.record.normalization_tolerance=0.05;
       balance.warning=null;
+      const note=`Lossless efficiency normalized to 100% at ${f} Hz (raw ${(rawEta*100).toFixed(2)}%; temporal checks passed).`;
+      if(!warnings.includes(note)) warnings.push(note);
     }
     if(!efficiencyValid) balance.warning=balance.warning || (rawEta!==null&&rawEta>EFFICIENCY_LIMIT ? efficiencyWarning(rawEta) :
       "Radiation efficiency/realized gain unreliable: port temporal sensitivity or invalid power balance.");

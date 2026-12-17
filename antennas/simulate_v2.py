@@ -682,6 +682,9 @@ def _output_data(config, resultdir, started=None):
             balance["valid"]=True
             balance["normalization_tolerance"]=0.05
             balance_warning=None
+            note=f"Lossless efficiency normalized to 100% at {f:g} Hz (raw {raw_eta*100:.2f}%; temporal checks passed)."
+            if note not in solver_warnings:
+                solver_warnings.append(note)
         if not efficiency_valid:
             balance_warning=balance_warning or "Radiation efficiency/realized gain unreliable: port temporal sensitivity or invalid power balance."
         if balance_warning and balance_warning not in solver_warnings:
