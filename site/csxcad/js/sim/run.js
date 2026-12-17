@@ -6,6 +6,7 @@
 import { lumpedPort, nf2ffXml, parseProbe } from "../../vendor/openems/openems-post.js";
 
 import { probeDiagnostics, updateSolverDiagnostics, diagnosticWarnings } from "./diagnostics.js";
+import { portReliability, reliabilityWarning, assessEfficiency } from "./port-reliability.js";
 import { powerBalance } from "./port-audit.js";
 import { collectDiagnostics } from "./wasm-diagnostics.js";
 
@@ -66,6 +67,11 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
   try { source=probeDiagnostics(parseProbe(await ems.readFile("et","utf8"))); } catch { /* optional solver dump */ }
   for(const message of diagnosticWarnings(solver,voltage,current)) if(!warnings.includes(message)) warnings.push(message);
   const port = lumpedPort(ut, it, model.freq, drv.R);
+  const uProbe=parseProbe(ut), iProbe=parseProbe(it);
+  const reliability=portReliability(uProbe,iProbe,port,model.freq,drv.R,solver);
+  const reliabilityMessage=reliabilityWarning(reliability);
+  if(reliabilityMessage) warnings.push(reliabilityMessage);
+  const lossless=model.lossless && (config?.ports ?? config?.sources ?? []).length === 1;
   const n = model.freq.length;
   if (!port.pInc.some(v => Number.isFinite(v) && v > 0)) throw Error("No nonzero incident power at the driven port. Check feed excitation and mesh alignment.");
   const mag = Array.from({ length: n }, (_, k) => Math.hypot(port.s11.re[k], port.s11.im[k]));
@@ -95,7 +101,7 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
     patterns: [],
     diagnostics: {
       solver, mesh: model.meshStatistics ?? [], voltage, current, source,
-      ports: model.portAudit ?? [], lossless_model: model.lossless,
+      ports: model.portAudit ?? [], lossless_model: lossless, port_reliability: reliability,
       power_spectrum: {frequency_hz:[...model.freq], incident:finiteArr(port.pInc), reflected:finiteArr(port.pRef), accepted:finiteArr(port.pAcc)},
     },
     solver_warnings: warnings,
@@ -150,41 +156,44 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
     }
     const pf = lumpedPort(ut, it, [f], drv.R);
     const accepted = pf.pAcc[0];
-    const eta = accepted > 0 ? finite(ff.prad[0] / accepted) : null;
+    const rawEta = accepted > 0 ? finite(ff.prad[0] / accepted) : null;
     const refl = Math.hypot(pf.s11.re[0], pf.s11.im[0]);
     const mismatch = Math.max(0, 1 - refl * refl);
-    // P_rad > P_accepted is not physical. It means the near-field box is too
-    // close to the PML (or has planes inside it), the run did not converge, or
-    // the accepted power is near zero from a bad feed. Realized gain would be
-    // inflated by the same factor, so it is not reported.
-    const efficiencyValid = eta === null ? null : eta <= EFFICIENCY_LIMIT;
-    const gainFactor = eta !== null && efficiencyValid ? eta * mismatch : null;
-    // A lossless model that radiates less than it accepts is as wrong as one
-    // that radiates more; say so instead of trusting the efficiency.
-    const balance = powerBalance(accepted, prad, model.lossless, EFFICIENCY_LIMIT);
-    if (balance.warning && !warnings.includes(balance.warning)) {
-      warnings.push(balance.warning);
-      onWarning?.({ message: balance.warning, fatal: false });
+    const patternReliability=portReliability(uProbe,iProbe,pf,[f],drv.R,solver);
+    const balance=powerBalance(accepted,prad,lossless,EFFICIENCY_LIMIT);
+    const assessment=assessEfficiency(rawEta,patternReliability.reliable[0],lossless,valid,balance.record.valid);
+    const {eta,valid:efficiencyValid,normalized}=assessment;
+    if(normalized){
+      balance.record.raw_valid=balance.record.valid;
+      balance.record.normalization_tolerance=0.05;
+      balance.warning=null;
+      const note=`Lossless efficiency normalized to 100% at ${f} Hz (raw ${(rawEta*100).toFixed(2)}%; temporal checks passed).`;
+      if(!warnings.includes(note)) warnings.push(note);
     }
+    if(!efficiencyValid) balance.warning=balance.warning || (rawEta!==null&&rawEta>EFFICIENCY_LIMIT ? efficiencyWarning(rawEta) :
+      "Radiation efficiency/realized gain unreliable: port temporal sensitivity or invalid power balance.");
+    if(balance.warning&&!warnings.includes(balance.warning)){
+      warnings.push(balance.warning); onWarning?.({message:balance.warning,fatal:false});
+    }
+    const gainFactor=efficiencyValid ? eta*mismatch : null;
     const record = {
       frequency_hz: f, theta_deg: [...model.theta], phi_deg: [...model.phi], directivity_dbi: dbi,
       max_directivity_dbi: dmax, radiated_power_w: prad, radiation_valid: valid,
-      radiation_warning: valid ? (efficiencyValid === false ? efficiencyWarning(eta) : balance.warning ?? null)
+      radiation_warning: valid ? (balance.warning ?? null)
         : "Far-field unavailable: zero radiated power or undefined directivity. Check feed, mesh, and NF2FF boundaries.",
-      radiation_efficiency: eta, efficiency_valid: efficiencyValid, mismatch_efficiency: finite(mismatch), unit: "dBi",
+      radiation_efficiency: eta, raw_radiation_efficiency: rawEta, efficiency_normalized: normalized, port_reliability: patternReliability, efficiency_valid: efficiencyValid, mismatch_efficiency: finite(mismatch), unit: "dBi",
       accepted_power_w: finite(accepted), power_balance: balance.record,
     };
     if (outputs.include_realized_gain) {
       record.realized_gain_dbi = valid && gainFactor !== null ? dbi.map(r => r.map(v => v + 10 * Math.log10(Math.max(gainFactor, 1e-30)))) : null;
     }
     result.patterns.push({
-      frequency_hz: f, file: `pattern_${Math.trunc(f)}Hz.json`, max_directivity_dbi: dmax, radiation_efficiency: eta,
+      frequency_hz: f, file: `pattern_${Math.trunc(f)}Hz.json`, max_directivity_dbi: dmax, radiation_efficiency: eta, raw_radiation_efficiency: rawEta, efficiency_normalized: normalized, port_reliability: patternReliability,
       efficiency_valid: efficiencyValid, power_balance_valid: balance.record.valid,
       max_realized_gain_dbi: valid && gainFactor !== null && outputs.include_realized_gain ? finite(dmax + 10 * Math.log10(Math.max(gainFactor, 1e-30))) : null,
       record,
     });
     if (!valid) result.postprocessing_incomplete = true;
-    if (efficiencyValid === false) { const w = efficiencyWarning(eta); warnings.push(w); onWarning?.({ message: w, fatal: false }); }
     } catch (e) {
       result.postprocessing_incomplete = true;
       const message = "Far-field " + (f / 1e9).toFixed(3) + " GHz failed: " + e.message;

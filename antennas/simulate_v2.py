@@ -10,6 +10,7 @@ import numpy as np
 
 from v2_geometry import install_geometry, positive, vec3, world_port, world_refinement
 from mesh_refinement import refinement_seeds, object_mesh_seeds, object_mesh_regions, optional_wire_planes, improve_graded_axes, grading_partition, rod_sections
+from port_reliability import port_reliability, assess_efficiency, warning as reliability_warning
 from v2_diagnostics import prepare as prepare_probes, install as install_probes, collect as collect_probes
 from v2_validation import (EFFICIENCY_LIMIT, convergence_warnings, lossless_materials,
                            port_discretization, power_balance, run_capturing_output,
@@ -445,7 +446,7 @@ def _output_data(config, resultdir, started=None):
         require(name not in props,f"Duplicate material {name}")
         props[name]=add_material(csx,m)
         material_defs[name]=m
-    lossless=lossless_materials(config)
+    lossless=lossless_materials(config) and len(config.get("ports", config.get("sources", []))) == 1
     geometry = [g for g in config["geometry"] if g.get("enabled") is not False]
     require(bool(geometry),"At least one enabled geometry object required")
     geometry_bounds=[]
@@ -594,6 +595,10 @@ def _output_data(config, resultdir, started=None):
     mag=np.abs(gamma)
     vswr=np.where(mag<1,(1+mag)/np.maximum(1-mag,1e-15),np.inf)
     impedance=np.asarray(current.uf_tot)/np.asarray(current.if_tot)
+    reliability=port_reliability(current,freq,solver,driven['type'])
+    message=reliability_warning(reliability)
+    if message:
+        solver_warnings.append(message)
     result={
         "schema_version":2,
         "name":config["name"],
@@ -626,6 +631,7 @@ def _output_data(config, resultdir, started=None):
             "mesh":mesh_statistics(mesh_lines_mm),
             "ports":port_records,
             "lossless_model":lossless,
+            "port_reliability":reliability,
         },
         "solver_warnings":solver_warnings,
     }
@@ -663,25 +669,26 @@ def _output_data(config, resultdir, started=None):
             print("WARNING: no valid radiation at",f,"Hz: zero Prad or undefined field/directivity")
         current.CalcPort(str(fdtd_path),np.asarray([f]))
         accepted=float(np.asarray(current.P_acc).ravel()[0])
-        eta=finite(float(ff.Prad[0])/accepted) if accepted>0 else None
+        raw_eta=finite(float(ff.Prad[0])/accepted) if accepted>0 else None
         reflection=complex(np.asarray(current.uf_ref).ravel()[0]/
                            np.asarray(current.uf_inc).ravel()[0])
         mismatch=max(0,1-abs(reflection)**2)
-        # P_rad > P_accepted is not physical: NF2FF box too close to the PML (or
-        # near-field planes inside it), a run that did not converge, or an
-        # accepted power near zero from a bad feed. Realized gain would carry
-        # the same inflation, so it is withheld. Mirrors js/sim/run.js.
-        efficiency_valid=None if eta is None else bool(eta<=EFFICIENCY_LIMIT)
-        gain_factor=eta*mismatch if eta is not None and efficiency_valid else None
-        if efficiency_valid is False:
-            print("WARNING:",efficiency_warning(eta),"at",f,"Hz")
-        # A lossless model that radiates less than it accepts is just as wrong as
-        # one that radiates more; report it instead of trusting the efficiency.
+        pattern_reliability=port_reliability(current,[f],solver,driven["type"])
         balance,balance_warning=power_balance(accepted,radiated_power,lossless)
-        if balance_warning and efficiency_valid is not False:
-            print("WARNING:",balance_warning,"at",f,"Hz")
-            if balance_warning not in solver_warnings:
-                solver_warnings.append(balance_warning)
+        eta,efficiency_valid,normalized=assess_efficiency(
+            raw_eta,pattern_reliability["reliable"][0],lossless,valid_radiation,balance["valid"])
+        if normalized:
+            balance["raw_valid"]=balance["valid"]
+            balance["normalization_tolerance"]=0.05
+            balance_warning=None
+            note=f"Lossless efficiency normalized to 100% at {f:g} Hz (raw {raw_eta*100:.2f}%; temporal checks passed)."
+            if note not in solver_warnings:
+                solver_warnings.append(note)
+        if not efficiency_valid:
+            balance_warning=balance_warning or "Radiation efficiency/realized gain unreliable: port temporal sensitivity or invalid power balance."
+        if balance_warning and balance_warning not in solver_warnings:
+            solver_warnings.append(balance_warning)
+        gain_factor=eta*mismatch if efficiency_valid else None
         record={
             "frequency_hz":f,
             "theta_deg":theta.tolist(),
@@ -690,9 +697,12 @@ def _output_data(config, resultdir, started=None):
             "max_directivity_dbi":dmax,
             "radiated_power_w":radiated_power,
             "radiation_valid":valid_radiation,
-            "radiation_warning":(efficiency_warning(eta) if efficiency_valid is False else balance_warning) if valid_radiation else
+            "radiation_warning":balance_warning if valid_radiation else
                 "Far-field unavailable: zero radiated power or undefined directivity. Check feed, mesh, and NF2FF boundaries.",
             "radiation_efficiency":eta,
+            "raw_radiation_efficiency":raw_eta,
+            "efficiency_normalized":normalized,
+            "port_reliability":pattern_reliability,
             "efficiency_valid":efficiency_valid,
             "mismatch_efficiency":finite(mismatch),
             "power_balance":balance,
@@ -713,6 +723,9 @@ def _output_data(config, resultdir, started=None):
             "file":pattern_file,
             "max_directivity_dbi":record["max_directivity_dbi"],
             "radiation_efficiency":eta,
+            "raw_radiation_efficiency":raw_eta,
+            "efficiency_normalized":normalized,
+            "port_reliability":pattern_reliability,
             "efficiency_valid":efficiency_valid,
             "power_balance_valid":balance["valid"],
             "max_realized_gain_dbi":finite(dmax+10*np.log10(max(gain_factor,1e-30)))

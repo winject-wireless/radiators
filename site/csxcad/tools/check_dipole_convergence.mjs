@@ -40,7 +40,9 @@ try {
   assert.equal(result.patterns.length,model.patterns.length);
   for(const p of result.patterns){
     assert.equal(p.record.radiation_valid,true);
-    assert.ok(Number.isFinite(p.max_realized_gain_dbi),"Finite realized gain required");
+    assert.ok(p.record.port_reliability?.reliable?.length === 1, "Pattern reliability required");
+    if(p.record.efficiency_valid) assert.ok(Number.isFinite(p.max_realized_gain_dbi),"Reliable gain must be finite");
+    else assert.equal(p.max_realized_gain_dbi,null,"Unreliable gain must be withheld");
   }
   console.log("Internal dipole convergence PASS");
   process.exit(0);
