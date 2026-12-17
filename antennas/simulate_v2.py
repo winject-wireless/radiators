@@ -446,7 +446,7 @@ def _output_data(config, resultdir, started=None):
         require(name not in props,f"Duplicate material {name}")
         props[name]=add_material(csx,m)
         material_defs[name]=m
-    lossless=lossless_materials(config) and len(config.get("ports", [])) == 1
+    lossless=lossless_materials(config) and len(config.get("ports", config.get("sources", []))) == 1
     geometry = [g for g in config["geometry"] if g.get("enabled") is not False]
     require(bool(geometry),"At least one enabled geometry object required")
     geometry_bounds=[]
@@ -679,7 +679,6 @@ def _output_data(config, resultdir, started=None):
             raw_eta,pattern_reliability["reliable"][0],lossless,valid_radiation,balance["valid"])
         if normalized:
             balance["raw_valid"]=balance["valid"]
-            balance["valid"]=True
             balance["normalization_tolerance"]=0.05
             balance_warning=None
             note=f"Lossless efficiency normalized to 100% at {f:g} Hz (raw {raw_eta*100:.2f}%; temporal checks passed)."

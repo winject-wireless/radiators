@@ -71,7 +71,7 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
   const reliability=portReliability(uProbe,iProbe,port,model.freq,drv.R,solver);
   const reliabilityMessage=reliabilityWarning(reliability);
   if(reliabilityMessage) warnings.push(reliabilityMessage);
-  const lossless=model.lossless && (config?.ports?.length ?? 1) === 1;
+  const lossless=model.lossless && (config?.ports ?? config?.sources ?? []).length === 1;
   const n = model.freq.length;
   if (!port.pInc.some(v => Number.isFinite(v) && v > 0)) throw Error("No nonzero incident power at the driven port. Check feed excitation and mesh alignment.");
   const mag = Array.from({ length: n }, (_, k) => Math.hypot(port.s11.re[k], port.s11.im[k]));
@@ -165,7 +165,6 @@ export async function runSimulation(ems, model, { config, engine = "basic", thre
     const {eta,valid:efficiencyValid,normalized}=assessment;
     if(normalized){
       balance.record.raw_valid=balance.record.valid;
-      balance.record.valid=true;
       balance.record.normalization_tolerance=0.05;
       balance.warning=null;
       const note=`Lossless efficiency normalized to 100% at ${f} Hz (raw ${(rawEta*100).toFixed(2)}%; temporal checks passed).`;

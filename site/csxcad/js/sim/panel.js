@@ -1391,7 +1391,7 @@ export function renderResults(box, ctx, run, caseId, stale) {
     ...(r.solver_warnings ?? []).map(message=>h("div",{class:"note warn",text:message})),
     earlyExcitation ? h("div",{class:"note warn",text:recommendation}) : null,
     h("div", { class: "sim-kpis" },
-      kpi("Best S11", `${fmt(s.bestDb, 1)} dB`, ghz(s.bestHz)),
+      kpi("Best S11", `${fmt(s.bestDb, 1)} dB`, ghz(s.bestHz)+(r.diagnostics?.port_reliability ? (r.diagnostics.port_reliability.reliable[r.s11.frequency_hz.indexOf(s.bestHz)]===true ? " · temporal check passed" : " · reliability unconfirmed") : "")),
       kpi("−10 dB band", s.band ? `${fmt((s.band[1] - s.band[0]) / 1e6, 0)} MHz` : "none", s.band ? `${ghz(s.band[0])} – ${ghz(s.band[1])}` : ""),
       s.zin ? kpi("Zin", `${fmt(s.zin[0], 1)} ${s.zin[1] < 0 ? "−" : "+"} j${fmt(Math.abs(s.zin[1]), 1)} Ω`, `at ${ghz(s.zin[2])}`) : null,
       ...s.patterns.map(p => kpi(`Dmax ${ghz(p.f)}`, `${fmt(p.dmax)} dBi`, `efficiency ${p.eta === null ? "—" : fmt(p.eta * 100, 1) + "%"}${p.gain !== null ? ` · gain ${fmt(p.gain)} dBi` : ""}`)),
@@ -1435,6 +1435,7 @@ function patternCards(p) {
   const rMax = Math.ceil((p.max_directivity_dbi ?? 0) / 5) * 5;
   return h("div", { class: "sim-pattern" }, h("h4", { text: `${ghz(p.frequency_hz)} · Dmax ${fmt(p.max_directivity_dbi)} dBi` }),
     efficiencyNote,
+    rec.efficiency_normalized ? h("div",{class:"note",text:`Lossless efficiency normalized to 100% (raw ${fmt(rec.raw_radiation_efficiency*100,2)}%). Port sensitivity checks passed; raw power balance is preserved.`}) : null,
     h("div", { class: "sim-polars" },
       chartCard("φ = 0° cut (xz), angle = θ", polarChart({ series: [elevation(0, 180)], rMax, rMin: rMax - 30 })),
       chartCard("φ = 90° cut (yz), angle = θ", polarChart({ series: [elevation(90, 270)], rMax, rMin: rMax - 30 })),
@@ -1459,6 +1460,17 @@ function diagnosticCards(d) {
   const plots=[];
   for(const [label,p,unit] of [["Source excitation",d.source,"relative"],["Port voltage",v,"V"],["Port current",i,"A"]]){
     if(p?.time_s?.length>1) plots.push(chartCard(label+(p.preview_decimated?" (min/max preview)":""),lineChart({series:[{x:p.time_s.map(t=>t*1e9),y:p.value}],xLabel:"ns",yLabel:unit})));
+  }
+  const reliability=d.port_reliability;
+  if(reliability?.frequency_hz?.length){
+    const x=reliability.frequency_hz.map(f=>f/1e9);
+    const flags=reliability.reliable??[];
+    const stable=flags.filter(v=>v===true).length;
+    root.append(h("p",{class:"hint",text:`Port temporal sensitivity: ${stable}/${x.length} samples passed. This is a tail-window comparison, not a guaranteed accuracy bound.${reliability.unavailable_reason?" "+reliability.unavailable_reason:""}`}));
+    const errors=reliability.accepted_power_relative_error??[];
+    if(errors.some(Number.isFinite)) plots.push(chartCard("Accepted-power sensitivity (%)",lineChart({series:[{x,y:errors.map(v=>Number.isFinite(v)?100*v:null)}],xLabel:"GHz",yLabel:"%",hlines:[{y:100*reliability.accepted_power_relative_tolerance,label:"Tolerance"}]})));
+    const gamma=reliability.s11_complex_absolute_error??[];
+    if(gamma.some(Number.isFinite)) plots.push(chartCard("Complex S11 sensitivity",lineChart({series:[{x,y:gamma}],xLabel:"GHz",yLabel:"|ΔΓ|",hlines:[{y:reliability.s11_absolute_tolerance,label:"Tolerance"}]})));
   }
   const p=d.power_spectrum;
   if(p?.frequency_hz?.length){
